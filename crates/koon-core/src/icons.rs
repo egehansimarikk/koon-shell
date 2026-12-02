@@ -1,0 +1,231 @@
+//! Icons: a handful of built-in symbolic SVGs for shell chrome, plus a small
+//! freedesktop icon-theme resolver for application icons.
+//!
+//! The resolver is deliberately simple (no `index.theme` parsing): it probes
+//! the common directory layouts of popular themes and falls back to
+//! `hicolor` and `/usr/share/pixmaps`. Results are cached per process.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+use iced::widget::{image, svg};
+use iced::{Element, Length};
+
+/// Built-in monochrome icons (24×24, white strokes; tint with
+/// [`crate::theme::svg_tint`]).
+pub mod symbolic {
+    macro_rules! icon {
+        ($body:literal) => {
+            concat!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#,
+                $body,
+                "</svg>"
+            )
+            .as_bytes()
+        };
+    }
+
+    /// Kōon logo: an open ring around a bright core.
+    pub const LOGO: &[u8] = include_bytes!("../../../assets/icons/koon-logo.svg");
+
+    pub const VOLUME: &[u8] = icon!(
+        r#"<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 9a4 4 0 0 1 0 6"/><path d="M19 6.5a8 8 0 0 1 0 11"/>"#
+    );
+    pub const VOLUME_MUTED: &[u8] =
+        icon!(r#"<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9l5 6"/><path d="M21 9l-5 6"/>"#);
+    pub const WIFI: &[u8] = icon!(
+        r#"<path d="M2.5 8.5a14 14 0 0 1 19 0"/><path d="M5.5 12a9.5 9.5 0 0 1 13 0"/><path d="M8.7 15.4a5 5 0 0 1 6.6 0"/><circle cx="12" cy="19" r="0.8" fill="white"/>"#
+    );
+    pub const ETHERNET: &[u8] = icon!(
+        r#"<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>"#
+    );
+    pub const OFFLINE: &[u8] = icon!(
+        r#"<path d="M2.5 8.5a14 14 0 0 1 6-3.3"/><path d="M15 5.3a14 14 0 0 1 6.5 3.2"/><path d="M8.7 15.4a5 5 0 0 1 6.6 0"/><path d="M3 3l18 18"/>"#
+    );
+    pub const BATTERY: &[u8] =
+        icon!(r#"<rect x="2.5" y="7" width="16" height="10" rx="2"/><path d="M21.5 11v2"/>"#);
+    pub const BATTERY_CHARGING: &[u8] = icon!(
+        r#"<rect x="2.5" y="7" width="16" height="10" rx="2"/><path d="M21.5 11v2"/><path d="M11 9l-2.5 3h4L10 15"/>"#
+    );
+    pub const POWER: &[u8] = icon!(r#"<path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>"#);
+    pub const LOCK: &[u8] = icon!(
+        r#"<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>"#
+    );
+    pub const SUSPEND: &[u8] =
+        icon!(r#"<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>"#);
+    pub const LOGOUT: &[u8] = icon!(
+        r#"<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>"#
+    );
+    pub const RESTART: &[u8] = icon!(r#"<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>"#);
+    pub const CLOSE: &[u8] = icon!(r#"<path d="M6 6l12 12M18 6L6 18"/>"#);
+    pub const SEARCH: &[u8] = icon!(r#"<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>"#);
+    pub const APPS: &[u8] = icon!(
+        r#"<circle cx="5" cy="5" r="1.4" fill="white"/><circle cx="12" cy="5" r="1.4" fill="white"/><circle cx="19" cy="5" r="1.4" fill="white"/><circle cx="5" cy="12" r="1.4" fill="white"/><circle cx="12" cy="12" r="1.4" fill="white"/><circle cx="19" cy="12" r="1.4" fill="white"/><circle cx="5" cy="19" r="1.4" fill="white"/><circle cx="12" cy="19" r="1.4" fill="white"/><circle cx="19" cy="19" r="1.4" fill="white"/>"#
+    );
+    /// Fallback for applications without a resolvable icon.
+    pub const APP_FALLBACK: &[u8] =
+        icon!(r#"<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8 12h8M12 8v8"/>"#);
+}
+
+/// Convenience: a tinted built-in symbolic icon as an element.
+pub fn symbolic<'a, M: 'a>(bytes: &'static [u8], size: f32, color: iced::Color) -> Element<'a, M> {
+    svg(svg::Handle::from_memory(bytes))
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .style(crate::theme::svg_tint(color))
+        .into()
+}
+
+/// A ready-to-render application icon. Cheap to clone (handles are
+/// reference-counted), so build once and reuse in `view`.
+#[derive(Debug, Clone)]
+pub enum IconHandle {
+    Svg(svg::Handle),
+    Raster(image::Handle),
+    Fallback,
+}
+
+impl IconHandle {
+    /// Resolve an icon from a desktop entry's `Icon=` value.
+    pub fn from_icon_name(name: Option<&str>, size: u16) -> Self {
+        match name.and_then(|n| lookup(n, size)) {
+            Some(path) if path.extension().is_some_and(|e| e == "svg" || e == "svgz") => {
+                IconHandle::Svg(svg::Handle::from_path(path))
+            }
+            Some(path) => IconHandle::Raster(image::Handle::from_path(path)),
+            None => IconHandle::Fallback,
+        }
+    }
+
+    pub fn view<'a, M: 'a>(&self, size: f32) -> Element<'a, M> {
+        let len = Length::Fixed(size);
+        match self {
+            IconHandle::Svg(h) => svg(h.clone()).width(len).height(len).into(),
+            IconHandle::Raster(h) => image(h.clone()).width(len).height(len).into(),
+            IconHandle::Fallback => symbolic(
+                symbolic::APP_FALLBACK,
+                size,
+                crate::theme::palette::TEXT_MUTED,
+            ),
+        }
+    }
+}
+
+/// Themes probed in order after `$KOON_ICON_THEME`.
+const FALLBACK_THEMES: &[&str] = &[
+    "Papirus-Dark",
+    "Papirus",
+    "breeze-dark",
+    "breeze",
+    "Adwaita",
+    "hicolor",
+];
+
+fn icon_base_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        dirs.push(home.join(".icons"));
+    }
+    dirs.push(crate::desktop::data_home().join("icons"));
+    for d in crate::desktop::data_dirs() {
+        dirs.push(d.join("icons"));
+    }
+    dirs
+}
+
+fn themes() -> Vec<String> {
+    let mut themes = Vec::new();
+    if let Ok(t) = std::env::var("KOON_ICON_THEME")
+        && !t.is_empty()
+    {
+        themes.push(t);
+    }
+    themes.extend(FALLBACK_THEMES.iter().map(|s| s.to_string()));
+    themes
+}
+
+/// Find the best file for icon `name` at roughly `size` pixels.
+pub fn lookup(name: &str, size: u16) -> Option<PathBuf> {
+    type Cache = Mutex<HashMap<(String, u16), Option<PathBuf>>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let key = (name.to_string(), size);
+    if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return hit;
+    }
+    let found = lookup_uncached(name, size);
+    if let Ok(mut c) = cache.lock() {
+        c.insert(key, found.clone());
+    }
+    found
+}
+
+fn lookup_uncached(name: &str, size: u16) -> Option<PathBuf> {
+    let as_path = Path::new(name);
+    if as_path.is_absolute() {
+        return as_path.exists().then(|| as_path.to_path_buf());
+    }
+    // Some entries wrongly include an extension in `Icon=`.
+    let stem = name
+        .strip_suffix(".png")
+        .or_else(|| name.strip_suffix(".svg"))
+        .or_else(|| name.strip_suffix(".xpm"))
+        .unwrap_or(name);
+
+    let sizes = preferred_sizes(size);
+    let mut subdirs: Vec<String> = vec!["scalable/apps".into()];
+    for s in &sizes {
+        subdirs.push(format!("{s}x{s}/apps")); // hicolor, Papirus, Adwaita
+        subdirs.push(format!("apps/{s}")); // breeze
+    }
+    subdirs.push("symbolic/apps".into());
+
+    let bases = icon_base_dirs();
+    for theme in themes() {
+        for base in &bases {
+            let theme_dir = base.join(&theme);
+            if !theme_dir.is_dir() {
+                continue;
+            }
+            for sub in &subdirs {
+                for ext in ["svg", "png"] {
+                    let candidate = theme_dir.join(sub).join(format!("{stem}.{ext}"));
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+    }
+    for dir in crate::desktop::data_dirs() {
+        for ext in ["svg", "png"] {
+            let candidate = dir.join("pixmaps").join(format!("{stem}.{ext}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Sizes to probe, closest-but-not-smaller first, then larger, then smaller.
+fn preferred_sizes(size: u16) -> Vec<u16> {
+    const KNOWN: &[u16] = &[16, 22, 24, 32, 48, 64, 96, 128, 256, 512];
+    let mut bigger: Vec<u16> = KNOWN.iter().copied().filter(|s| *s >= size).collect();
+    let mut smaller: Vec<u16> = KNOWN.iter().copied().filter(|s| *s < size).collect();
+    smaller.reverse();
+    bigger.append(&mut smaller);
+    bigger
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn size_preference_prefers_exact_then_larger() {
+        assert_eq!(&preferred_sizes(48)[..3], &[48, 64, 96]);
+        assert_eq!(*preferred_sizes(48).last().unwrap(), 16);
+    }
+}

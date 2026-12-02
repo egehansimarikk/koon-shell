@@ -1,0 +1,91 @@
+# Kōon Dark — labwc window theme
+#
+# Installed as /usr/share/themes/Koon-Dark/labwc/themerc and copied to
+# ~/.config/koon/labwc/themerc-override on first login, so it applies even
+# when another theme name is selected in rc.xml.
+#
+# Colours mirror crates/koon-core/src/theme.rs — keep them in sync.
+#   base #111217  surface #1d1f27  hover #2a2d3a  active #343852
+#   text #e7e8f0  muted #9ea1b3    dim #6b6f82
+#   accent #9d8cff  teal #74d4c6   danger #f2848a
+
+# --- Window frame -----------------------------------------------------------
+border.width: 1
+padding.width: 8
+padding.height: 6
+titlebar.height: 30
+
+window.active.border.color: #343852
+window.inactive.border.color: #1d1f27
+window.active.indicator.toggled-keybind.color: #f2848a
+
+window.active.title.bg.color: #1d1f27
+window.inactive.title.bg.color: #16171d
+window.active.title.separator.color: #2a2d3a
+window.inactive.title.separator.color: #1d1f27
+
+window.active.label.text.color: #e7e8f0
+window.inactive.label.text.color: #6b6f82
+window.label.text.justify: center
+
+window.button.width: 26
+window.button.spacing: 2
+window.button.hover.bg.corner-radius: 6
+
+window.active.button.unpressed.image.color: #e7e8f0
+window.inactive.button.unpressed.image.color: #6b6f82
+window.active.button.hover.image.color: #ffffff
+window.active.button.close.hover.image.color: #f2848a
+
+window.active.shadow.size: 40
+window.inactive.shadow.size: 20
+window.active.shadow.color: #00000066
+window.inactive.shadow.color: #00000040
+
+# --- Menus ------------------------------------------------------------------
+menu.overlap.x: 0
+menu.overlap.y: 0
+menu.width.min: 180
+menu.width.max: 360
+menu.border.width: 1
+menu.border.color: #343852
+menu.items.padding.x: 10
+menu.items.padding.y: 6
+menu.items.bg.color: #1d1f27
+menu.items.text.color: #e7e8f0
+menu.items.active.bg.color: #343852
+menu.items.active.text.color: #ffffff
+menu.separator.width: 1
+menu.separator.padding.width: 8
+menu.separator.padding.height: 4
+menu.separator.color: #2a2d3a
+menu.title.bg.color: #16171d
+menu.title.text.color: #9ea1b3
+
+# --- On-screen display (Alt+Tab, workspace switcher) ------------------------
+osd.bg.color: #14151b
+osd.border.color: #343852
+osd.border.width: 1
+osd.label.text.color: #e7e8f0
+osd.window-switcher.width: 50%
+osd.window-switcher.padding: 6
+osd.window-switcher.item.padding.x: 10
+osd.window-switcher.item.padding.y: 6
+osd.window-switcher.item.active.border.width: 2
+osd.window-switcher.item.active.border.color: #9d8cff
+osd.window-switcher.preview.border.width: 2
+osd.window-switcher.preview.border.color: #9d8cff
+osd.workspace-switcher.boxes.width: 20
+osd.workspace-switcher.boxes.height: 20
+
+# --- Snapping overlay -------------------------------------------------------
+snapping.overlay.region.bg.enabled: yes
+snapping.overlay.region.bg.color: #9d8cff33
+snapping.overlay.region.border.enabled: yes
+snapping.overlay.region.border.width: 1
+snapping.overlay.region.border.color: #9d8cff
+snapping.overlay.edge.bg.enabled: yes
+snapping.overlay.edge.bg.color: #9d8cff33
+snapping.overlay.edge.border.enabled: yes
+snapping.overlay.edge.border.width: 1
+snapping.overlay.edge.border.color: #9d8cff

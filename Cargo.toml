@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/koon-core",
+    "crates/koon-panel",
+    "crates/koon-dock",
+    "crates/koon-launcher",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+authors = ["Egehan Şımarık <egehansimarikk@users.noreply.github.com>"]
+repository = "https://github.com/egehansimarikk/koon-shell"
+homepage = "https://github.com/egehansimarikk/koon-shell"
+
+[workspace.dependencies]
+koon-core = { path = "crates/koon-core" }
+
+# GUI: iced + wlr-layer-shell binding. Default features are disabled to keep
+# X11, theme-detection and unused codecs out of the build.
+iced = { version = "0.14", default-features = false, features = [
+    "wgpu",
+    "tiny-skia",
+    "wayland",
+    "tokio",
+    "svg",
+    "image-without-codecs",
+    "crisp",
+    "web-colors",
+] }
+iced_layershell = { version = "0.19", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+# WORKAROUND: iced_exdevtools 0.19.1 (pulled in by iced_layershell) does not
+# compile against winit-core 0.31.0-beta.4 (non-exhaustive `NativeKeyCode`).
+# Pin the prerelease until iced_layershell ships a fix; drop these afterwards.
+winit-core = "=0.31.0-beta.2"
+winit-common = "=0.31.0-beta.2"
+
+# System integration
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["process", "time", "sync"] }
+futures = "0.3"
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
+# Utilities
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "unstable-locales"] }
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, features = ["auto-color"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3

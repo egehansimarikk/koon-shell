@@ -1,0 +1,38 @@
+# Kōon Shell configuration
+#
+# Copy to ~/.config/koon/shell.toml and edit. Every key is optional;
+# anything you leave out uses the built-in default shown here.
+
+# Terminal for apps with Terminal=true (run as: <terminal> -e <command>)
+terminal = "foot"
+
+# Used by the "Lock" item of the panel's session menu
+lock_command = "swaylock -f -c 111217"
+
+[panel]
+# strftime formats (see `man strftime`); the date is localised via $LC_TIME / $LANG
+clock_format = "%H:%M"
+date_format = "%a %e %b"
+# How often (seconds) volume, network and battery are refreshed
+status_interval_secs = 3
+
+[dock]
+# Desktop file IDs, in order. Missing apps are skipped.
+pinned = [
+    "org.gnome.Nautilus.desktop",
+    "org.kde.dolphin.desktop",
+    "firefox.desktop",
+    "org.mozilla.firefox.desktop",
+    "foot.desktop",
+    "org.gnome.Console.desktop",
+    "org.gnome.TextEditor.desktop",
+    "code.desktop",
+]
+icon_size = 44
+# Reserve space at the bottom so maximised windows stay above the dock
+exclusive = true
+
+[launcher]
+width = 640
+height = 460
+max_results = 50

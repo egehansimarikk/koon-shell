@@ -1,0 +1,76 @@
+//! Spawning applications fully detached from the shell process.
+//!
+//! Commands are run through `sh -c '<cmd> &'`: the intermediate shell exits
+//! immediately (and is reaped right away), so launched apps are re-parented
+//! and never become zombies of the long-running panel or dock.
+
+use std::io;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use crate::desktop::DesktopEntry;
+
+/// Strip desktop-entry field codes (`%f`, `%U`, …) from an `Exec=` value.
+/// `%%` becomes a literal `%`.
+pub fn strip_field_codes(exec: &str) -> String {
+    let mut out = String::with_capacity(exec.len());
+    let mut chars = exec.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            // `%%` is a literal percent; any other field code is dropped.
+            if chars.next() == Some('%') {
+                out.push('%');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Run a shell command line detached from the caller.
+pub fn spawn_shell(cmdline: &str, cwd: Option<&Path>) -> io::Result<()> {
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c")
+        .arg(format!("{cmdline} &"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(dir) = cwd.filter(|d| d.is_dir()) {
+        cmd.current_dir(dir);
+    }
+    // Detach from our process group so signals to the shell don't propagate.
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let status = cmd.spawn()?.wait()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "`{cmdline}` failed to start: {status}"
+        )))
+    }
+}
+
+/// Launch a desktop entry, wrapping terminal apps in `terminal`.
+pub fn launch_entry(entry: &DesktopEntry, terminal: &str) -> io::Result<()> {
+    let exec = strip_field_codes(&entry.exec);
+    let cmdline = if entry.terminal {
+        format!("{terminal} -e {exec}")
+    } else {
+        exec
+    };
+    log::info!("launching {} ({cmdline})", entry.id);
+    spawn_shell(&cmdline, entry.working_dir.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_field_codes() {
+        assert_eq!(strip_field_codes("firefox %u"), "firefox");
+        assert_eq!(strip_field_codes("app --x %F --y"), "app --x --y");
+        assert_eq!(strip_field_codes("echo 100%%"), "echo 100%");
+    }
+}

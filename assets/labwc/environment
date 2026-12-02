@@ -1,0 +1,27 @@
+# Kōon Desktop — environment for every process started by labwc.
+# Format: KEY=value (no quotes, no `export`). See man 5 labwc-config.
+
+XDG_CURRENT_DESKTOP=Koon
+XDG_SESSION_DESKTOP=koon
+XDG_SESSION_TYPE=wayland
+
+# Prefer native Wayland in common toolkits
+MOZ_ENABLE_WAYLAND=1
+QT_QPA_PLATFORM=wayland;xcb
+QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+GDK_BACKEND=wayland,x11
+SDL_VIDEODRIVER=wayland,x11
+CLUTTER_BACKEND=wayland
+ELECTRON_OZONE_PLATFORM_HINT=auto
+_JAVA_AWT_WM_NONREPARENTING=1
+
+# Kōon shell
+# KOON_ICON_THEME=Papirus-Dark
+# KOON_WALLPAPER=/usr/share/backgrounds/koon/default.png
+# TERMINAL=foot
+
+# Keyboard layout (uncomment and adjust)
+# XKB_DEFAULT_LAYOUT=tr
+# XKB_DEFAULT_OPTIONS=caps:escape
+
+XCURSOR_SIZE=24

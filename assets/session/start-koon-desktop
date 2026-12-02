@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# start-koon-desktop — session entry point for the Kōon Desktop.
+#
+#   start-koon-desktop                 start labwc with the Kōon shell
+#   start-koon-desktop --components    (internal) supervise koon-panel and
+#                                      koon-dock; labwc runs this via -s
+#
+# Works both installed (/usr/bin) and straight from a source checkout
+# (assets/session/start-koon-desktop). From a checkout, binaries from
+# target/{release,debug} are used and a throwaway labwc config is generated
+# in $XDG_RUNTIME_DIR, so your installed config is never touched.
+#
+# When started inside an existing Wayland session, labwc opens as a nested
+# window — handy for testing.
+#
+# Environment overrides:
+#   KOON_LABWC_DIR   labwc config directory to use as-is
+#   KOON_SHARE       directory containing labwc/ (and shell.toml)
+#   KOON_LOG         log file (default: $XDG_RUNTIME_DIR/koon-desktop.log)
+
+set -euo pipefail
+
+self="$(readlink -f "${BASH_SOURCE[0]}")"
+script_dir="$(dirname "$self")"
+
+# ---------------------------------------------------------------------------
+# Locate data files and binaries
+# ---------------------------------------------------------------------------
+if [[ -f "$script_dir/../labwc/rc.xml" ]]; then
+    # Source checkout: <repo>/assets/session/start-koon-desktop
+    from_source=1
+    repo_root="$(readlink -f "$script_dir/../..")"
+    KOON_SHARE="${KOON_SHARE:-$(readlink -f "$script_dir/..")}"
+    for profile in debug release; do # release ends up first in PATH
+        [[ -d "$repo_root/target/$profile" ]] && PATH="$repo_root/target/$profile:$PATH"
+    done
+    export PATH
+else
+    from_source=0
+    KOON_SHARE="${KOON_SHARE:-$(readlink -f "$script_dir/../share/koon-shell")}"
+    case ":$PATH:" in *":$script_dir:"*) ;; *) export PATH="$script_dir:$PATH" ;; esac
+fi
+export KOON_SHARE
+
+runtime_dir="${XDG_RUNTIME_DIR:-/tmp}"
+KOON_LOG="${KOON_LOG:-$runtime_dir/koon-desktop.log}"
+
+log() { printf '[koon] %s\n' "$*" >&2; }
+
+# ---------------------------------------------------------------------------
+# --components: supervise shell components inside the running compositor
+# ---------------------------------------------------------------------------
+supervise() {
+    local name="$1" restarts=0 started status
+    if ! command -v "$name" >/dev/null 2>&1; then
+        log "$name not found in PATH; skipping"
+        return 0
+    fi
+    while :; do
+        started=$SECONDS
+        status=0
+        "$name" || status=$?
+        # Compositor gone: the session is over.
+        if [[ -z "${WAYLAND_DISPLAY:-}" || ! -S "$runtime_dir/${WAYLAND_DISPLAY##*/}" ]]; then
+            return 0
+        fi
+        [[ $status -eq 0 ]] && return 0
+        # Reset the crash counter after a minute of healthy uptime.
+        (( SECONDS - started > 60 )) && restarts=0
+        restarts=$((restarts + 1))
+        if (( restarts > 5 )); then
+            log "$name keeps crashing (exit $status); giving up"
+            return 1
+        fi
+        log "$name exited with status $status; restarting ($restarts/5)"
+        sleep 1
+    done
+}
+
+if [[ "${1:-}" == "--components" ]]; then
+    supervise koon-panel &
+    supervise koon-dock &
+    wait
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Session environment
+# ---------------------------------------------------------------------------
+export XDG_CURRENT_DESKTOP=Koon
+export XDG_SESSION_DESKTOP=koon
+export XDG_SESSION_TYPE=wayland
+export DESKTOP_SESSION=koon
+
+if ! command -v labwc >/dev/null 2>&1; then
+    log "labwc is not installed; cannot start the Kōon Desktop"
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# labwc configuration directory
+# ---------------------------------------------------------------------------
+seed_config() {
+    local dest="$1" src="$KOON_SHARE/labwc"
+    mkdir -p "$dest"
+    for f in rc.xml autostart environment menu.xml; do
+        [[ -f "$src/$f" ]] && cp "$src/$f" "$dest/$f"
+    done
+    # labwc always applies <config-dir>/themerc-override on top of the
+    # selected theme, so Kōon Dark works even if the theme isn't installed.
+    [[ -f "$src/themerc" ]] && cp "$src/themerc" "$dest/themerc-override"
+    return 0
+}
+
+if [[ -n "${KOON_LABWC_DIR:-}" ]]; then
+    config_dir="$KOON_LABWC_DIR"
+elif (( from_source )); then
+    config_dir="$runtime_dir/koon-dev/labwc"
+    rm -rf "$config_dir"
+    seed_config "$config_dir"
+else
+    config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/koon/labwc"
+    if [[ ! -f "$config_dir/rc.xml" ]]; then
+        log "creating default labwc config in $config_dir"
+        seed_config "$config_dir"
+    fi
+fi
+
+log "config: $config_dir  share: $KOON_SHARE  log: $KOON_LOG"
+
+# Run the component supervisor once labwc is up (WAYLAND_DISPLAY is set by
+# then). printf %q keeps paths with spaces intact through labwc's sh -c.
+startup="$(printf '%q --components' "$self")"
+
+exec labwc --config-dir "$config_dir" --startup "$startup" >>"$KOON_LOG" 2>&1
