@@ -1,0 +1,6 @@
+#%PAM-1.0
+# PAM service for koon-lock, the Kōon lock screen.
+# Installed to /etc/pam.d/koon-lock by scripts/install.sh. koon-lock only
+# authenticates (no account/session stacks); reuse the system login stack so
+# fingerprint, faillock, sssd… behave as they do at the console.
+auth include login

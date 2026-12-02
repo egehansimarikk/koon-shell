@@ -7,6 +7,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Every binary scripts/install.sh ships; keep in sync with it.
+  BINARIES: koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter
 
 jobs:
   check:
@@ -14,6 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build dependencies
+        # PAM is loaded at runtime (koon_core::pam), so no libpam0g-dev here.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev
@@ -28,7 +31,37 @@ jobs:
         run: |
           bash -n assets/session/start-koon-desktop scripts/install.sh
           sh -n assets/labwc/autostart
-      - name: Validate XML
+      - name: Validate XML and TOML
         run: |
           python3 -c "import xml.dom.minidom,sys; [xml.dom.minidom.parse(f) for f in sys.argv[1:]]" \
             assets/labwc/rc.xml assets/labwc/menu.xml
+          python3 -c "import tomllib,sys; [tomllib.load(open(f,'rb')) for f in sys.argv[1:]]" \
+            assets/config/shell.toml assets/greeter/greetd.toml
+
+  build:
+    name: Release build (6 binaries)
+    runs-on: ubuntu-24.04
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --workspace --release --locked
+      - name: Stage with install.sh
+        run: scripts/install.sh --prefix /usr --destdir dist/root --bin-dir target/release
+      - name: Verify staged binaries
+        run: |
+          for b in $BINARIES; do
+            test -x "dist/root/usr/bin/$b" || { echo "missing $b"; exit 1; }
+          done
+          test -f dist/root/etc/pam.d/koon-lock
+          ldd dist/root/usr/bin/koon-lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: koon-shell-ci-x86_64
+          path: dist/root
+          retention-days: 7

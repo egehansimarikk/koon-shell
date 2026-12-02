@@ -1,70 +1,96 @@
-//! koon-panel: the thin status bar anchored to the top edge.
+//! koon-panel: the thin status bar anchored to the top edge, plus the
+//! surfaces it opens.
 //!
 //! Left: Kōon logo (opens the launcher) and the focused window's title.
 //! Centre: date and clock.
-//! Right: volume, network, battery and the session/power menu.
+//! Right: notification bell, then the system area (volume, network,
+//! battery). Clicking the system area opens **Quick Settings**; scrolling
+//! over it changes the volume.
+//!
+//! The panel runs as an iced_layershell daemon so it can own several
+//! layer surfaces: the bar itself, the Quick Settings popover (with a
+//! transparent click-catcher behind it) and the volume/brightness OSD.
+//!
+//! `koon-panel --ctl <command>` forwards a command to the running panel
+//! (media keys in labwc's `rc.xml` use it); see [`ctl`].
+
+mod ctl;
+mod osd;
+mod quick_settings;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Locale};
+use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{Space, button, container, mouse_area, row, svg, text};
-use iced::{Alignment, Element, Length, Subscription, Task, mouse};
-use iced_layershell::application;
+use iced::window::Id;
+use iced::{Alignment, Element, Event, Length, Subscription, Task, event, mouse};
+use iced_layershell::build_pattern::daemon;
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
 use koon_core::audio::{self, Volume};
 use koon_core::config::Config;
 use koon_core::dbus::battery::{self, Battery};
-use koon_core::dbus::network::{self, NetworkStatus};
-use koon_core::dbus::session::{self, SessionAction};
+use koon_core::dbus::bluetooth::BluetoothState;
+use koon_core::dbus::mpris::MediaCommand;
+use koon_core::dbus::network::{self, AccessPoint, NetworkStatus};
+use koon_core::dbus::notify_center::{self, CenterState};
+use koon_core::dbus::session::SessionAction;
 use koon_core::icons::{self, symbolic};
+use koon_core::ipc;
 use koon_core::theme::{self, metrics, palette};
 use koon_core::toplevel::{self, Toplevel, ToplevelEvent};
+use koon_core::widgets::{SEMIBOLD, truncate};
+
+use ctl::Command;
+use osd::OsdKind;
+use quick_settings::{QuickSettings, Snapshot};
 
 const TEXT_SIZE: f32 = 13.0;
 const ICON_SIZE: f32 = 16.0;
 const TITLE_MAX_CHARS: usize = 72;
+pub(crate) const IPC_NAME: &str = "panel";
 
 fn main() -> Result<(), iced_layershell::Error> {
     koon_core::init_logging();
-    iced_layershell::disable_clipboard();
 
-    application(
-        Panel::new,
-        || "koon-panel".to_string(),
-        Panel::update,
-        Panel::view,
-    )
-    .theme(|_: &Panel| theme::theme())
-    .style(theme::transparent_surface)
-    .subscription(Panel::subscription)
-    .settings(Settings {
-        layer_settings: LayerShellSettings {
-            anchor: Anchor::Top | Anchor::Left | Anchor::Right,
-            layer: Layer::Top,
-            exclusive_zone: metrics::PANEL_HEIGHT as i32,
-            size: Some((0, metrics::PANEL_HEIGHT)),
-            keyboard_interactivity: KeyboardInteractivity::None,
-            start_mode: start_mode_from_args(),
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(pos) = args.iter().position(|a| a == "--ctl") {
+        let code = ctl::run(args.get(pos + 1).map(String::as_str));
+        std::process::exit(code);
+    }
+
+    daemon(Panel::new, "koon-panel", Panel::update, Panel::view)
+        .theme(|_: &Panel, _| theme::theme())
+        .style(theme::transparent_surface)
+        .subscription(Panel::subscription)
+        .settings(Settings {
+            layer_settings: LayerShellSettings {
+                anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+                layer: Layer::Top,
+                exclusive_zone: metrics::PANEL_HEIGHT as i32,
+                size: Some((0, metrics::PANEL_HEIGHT)),
+                keyboard_interactivity: KeyboardInteractivity::None,
+                start_mode: start_mode_from_args(&args),
+                ..Default::default()
+            },
+            default_text_size: TEXT_SIZE.into(),
+            antialiasing: true,
             ..Default::default()
-        },
-        default_text_size: TEXT_SIZE.into(),
-        antialiasing: true,
-        ..Default::default()
-    })
-    .run()
+        })
+        .run()
 }
 
 /// `koon-panel --output DP-1` pins the panel to one monitor.
-fn start_mode_from_args() -> StartMode {
-    let mut args = std::env::args().skip(1);
+fn start_mode_from_args(args: &[String]) -> StartMode {
+    let mut args = args.iter();
     while let Some(arg) = args.next() {
         if arg == "--output"
             && let Some(name) = args.next()
         {
-            return StartMode::TargetScreen(name);
+            return StartMode::TargetScreen(name.clone());
         }
     }
     StartMode::Active
@@ -75,17 +101,25 @@ struct Status {
     volume: Option<Volume>,
     network: NetworkStatus,
     battery: Option<Battery>,
+    center: Option<CenterState>,
 }
 
 async fn fetch_status() -> Status {
+    let (volume, network, battery, center) = futures::join!(
+        audio::get(),
+        network::status(),
+        battery::status(),
+        notify_center::state()
+    );
     Status {
-        volume: audio::get().await,
-        network: network::status().await,
-        battery: battery::status().await,
+        volume,
+        network,
+        battery,
+        center,
     }
 }
 
-#[to_layer_message]
+#[to_layer_message(multi)]
 #[derive(Debug, Clone)]
 enum Message {
     Tick,
@@ -93,11 +127,47 @@ enum Message {
     Status(Status),
     Toplevel(ToplevelEvent),
     OpenLauncher,
-    ToggleMenu,
-    Session(SessionAction),
-    SessionDone(Result<(), String>),
     VolumeScroll(mouse::ScrollDelta),
+    Bell,
+    Ipc(String),
+    /// Result of a key command: show the OSD with the new level.
+    Osd(OsdKind, Option<u8>, bool),
+    OsdTimeout(u64),
+
+    // Quick Settings
+    ToggleQuickSettings,
+    CloseQuickSettings,
+    QsRefresh,
+    QsSnapshot(Box<Snapshot>),
+    QsBack,
+    VolumeDrag(u8),
+    VolumeRelease,
     ToggleMute,
+    ToggleSinks,
+    SelectSink(String),
+    BrightnessDrag(u8),
+    BrightnessRelease,
+    WifiToggle,
+    WifiOpen,
+    WifiList(Vec<AccessPoint>),
+    WifiPick(String),
+    WifiPassword(String),
+    WifiConnect,
+    WifiResult(Result<(), String>),
+    BluetoothToggle,
+    BluetoothOpen,
+    BluetoothState(BluetoothState),
+    BluetoothDevice(String, bool),
+    DndToggle,
+    ProfileCycle,
+    Media(MediaCommand),
+    TogglePowerMenu,
+    Session(SessionAction),
+
+    Escape(Id),
+    WindowClosed(Id),
+    /// Fire-and-forget system call finished; log failures and refresh.
+    Done(Result<(), String>),
 }
 
 struct Panel {
@@ -106,41 +176,56 @@ struct Panel {
     now: DateTime<Local>,
     windows: Arc<Vec<Toplevel>>,
     status: Option<Status>,
-    menu_open: bool,
-}
-
-/// Map `$LC_TIME` / `$LANG` (e.g. `tr_TR.UTF-8`) to a chrono locale.
-fn system_locale() -> Locale {
-    ["LC_ALL", "LC_TIME", "LANG"]
-        .iter()
-        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
-        .and_then(|v| {
-            let base = v.split(['.', '@']).next().unwrap_or_default().to_string();
-            Locale::try_from(base.as_str()).ok()
-        })
-        .unwrap_or(Locale::en_US)
+    qs: QuickSettings,
+    qs_surface: Option<Id>,
+    qs_height: u32,
+    catcher: Option<Id>,
+    osd_surface: Option<Id>,
+    osd: Option<(OsdKind, u8, bool)>,
+    osd_generation: u64,
+    last_live_apply: Instant,
 }
 
 impl Panel {
     fn new() -> (Self, Task<Message>) {
         let panel = Panel {
             config: Config::load(),
-            locale: system_locale(),
+            locale: koon_core::locale::system_locale(),
             now: Local::now(),
             windows: Arc::default(),
             status: None,
-            menu_open: false,
+            qs: QuickSettings::default(),
+            qs_surface: None,
+            qs_height: 0,
+            catcher: None,
+            osd_surface: None,
+            osd: None,
+            osd_generation: 0,
+            last_live_apply: Instant::now(),
         };
         (panel, Task::done(Message::Refresh))
     }
 
     fn subscription(&self) -> Subscription<Message> {
         let interval = Duration::from_secs(self.config.panel.status_interval_secs.max(1));
-        Subscription::batch([
+        let mut subs = vec![
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             iced::time::every(interval).map(|_| Message::Refresh),
             Subscription::run(toplevel::stream).map(Message::Toplevel),
-        ])
+            Subscription::run_with(IPC_NAME, ipc::listen).map(Message::Ipc),
+            iced::window::close_events().map(Message::WindowClosed),
+            event::listen_with(|event, _status, id| match event {
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: Key::Named(Named::Escape),
+                    ..
+                }) => Some(Message::Escape(id)),
+                _ => None,
+            }),
+        ];
+        if self.qs_surface.is_some() {
+            subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::QsRefresh));
+        }
+        Subscription::batch(subs)
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -169,24 +254,6 @@ impl Panel {
                 }
                 Task::none()
             }
-            Message::ToggleMenu => {
-                self.menu_open = !self.menu_open;
-                Task::none()
-            }
-            Message::Session(action) => {
-                self.menu_open = false;
-                let lock = self.config.lock_command.clone();
-                Task::perform(
-                    async move { session::perform(action, &lock).await },
-                    Message::SessionDone,
-                )
-            }
-            Message::SessionDone(result) => {
-                if let Err(err) = result {
-                    log::error!("session action failed: {err}");
-                }
-                Task::none()
-            }
             Message::VolumeScroll(delta) => {
                 let y = match delta {
                     mouse::ScrollDelta::Lines { y, .. } => y,
@@ -195,17 +262,98 @@ impl Panel {
                 if y == 0.0 {
                     return Task::none();
                 }
-                let step: i8 = if y > 0.0 { 5 } else { -5 };
-                Task::perform(audio::change(step), |_| Message::Refresh)
+                let cmd = if y > 0.0 {
+                    Command::VolumeUp
+                } else {
+                    Command::VolumeDown
+                };
+                self.run_command(cmd)
             }
-            Message::ToggleMute => Task::perform(audio::toggle_mute(), |_| Message::Refresh),
-            // Layer-shell control messages generated by `to_layer_message`
-            // are consumed by the runtime before reaching `update`.
-            _ => Task::none(),
+            Message::Bell => Task::perform(notify_center::toggle_drawer(), Message::Done),
+            Message::Ipc(line) => match Command::parse(&line) {
+                Some(cmd) => self.run_command(cmd),
+                None => {
+                    log::warn!("unknown panel command: {line}");
+                    Task::none()
+                }
+            },
+            Message::Osd(kind, level, muted) => {
+                let refresh = Task::done(Message::Refresh);
+                let Some(level) = level else {
+                    return refresh;
+                };
+                Task::batch([self.show_osd(kind, level, muted), refresh])
+            }
+            Message::OsdTimeout(generation) => {
+                if generation != self.osd_generation {
+                    return Task::none();
+                }
+                self.osd = None;
+                match self.osd_surface.take() {
+                    Some(id) => Task::done(Message::RemoveWindow(id)),
+                    None => Task::none(),
+                }
+            }
+            Message::Escape(id) if Some(id) == self.qs_surface => self.close_quick_settings(),
+            Message::Escape(_) => Task::none(),
+            Message::WindowClosed(id) => {
+                if Some(id) == self.qs_surface {
+                    self.qs_surface = None;
+                }
+                if Some(id) == self.catcher {
+                    self.catcher = None;
+                }
+                if Some(id) == self.osd_surface {
+                    self.osd_surface = None;
+                }
+                Task::none()
+            }
+            Message::Done(result) => {
+                if let Err(err) = result {
+                    log::warn!("{err}");
+                }
+                Task::batch([Task::done(Message::Refresh), Task::done(Message::QsRefresh)])
+            }
+            message => self.update_quick_settings(message),
         }
     }
 
-    fn view(&self) -> Element<'_, Message> {
+    /// Execute a media-key style command and show the OSD for it.
+    fn run_command(&mut self, cmd: Command) -> Task<Message> {
+        let step = self.config.osd.step.clamp(1, 50) as i8;
+        match cmd {
+            Command::QuickSettings => self.toggle_quick_settings(),
+            Command::Notifications => Task::done(Message::Bell),
+            cmd => Task::perform(ctl::execute(cmd, step), |(kind, level, muted)| {
+                Message::Osd(kind, level, muted)
+            }),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Bar
+    // -----------------------------------------------------------------------
+
+    fn view(&self, id: Id) -> Element<'_, Message> {
+        if Some(id) == self.qs_surface {
+            self.quick_settings_view()
+        } else if Some(id) == self.catcher {
+            mouse_area(
+                container(Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(theme::click_catcher),
+            )
+            .on_press(Message::CloseQuickSettings)
+            .into()
+        } else if Some(id) == self.osd_surface {
+            self.osd_view()
+        } else {
+            self.bar_view()
+        }
+    }
+
+    fn bar_view(&self) -> Element<'_, Message> {
         let left = row![self.logo(), self.window_title()]
             .spacing(6)
             .align_y(Alignment::Center);
@@ -217,19 +365,16 @@ impl Panel {
         let time = self.now.format(&self.config.panel.clock_format).to_string();
         let center = row![
             text(date).color(palette::TEXT_MUTED),
-            text(time).font(iced::Font {
-                weight: iced::font::Weight::Semibold,
-                ..iced::Font::DEFAULT
-            }),
+            text(time).font(SEMIBOLD),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
 
-        let right: Element<'_, Message> = if self.menu_open {
-            self.session_menu()
-        } else {
-            self.status_area()
-        };
+        let mut right = row![].spacing(2).align_y(Alignment::Center);
+        if let Some(bell) = self.bell() {
+            right = right.push(bell);
+        }
+        right = right.push(self.status_area());
 
         let bar = row![
             container(left).width(Length::Fill).align_left(Length::Fill),
@@ -278,8 +423,34 @@ impl Panel {
             .into()
     }
 
+    /// Bell for the notification drawer; hidden unless koon-notify runs.
+    fn bell(&self) -> Option<Element<'_, Message>> {
+        let center = self.status.as_ref()?.center?;
+        let (icon, color) = if center.dnd {
+            (symbolic::MOON, palette::TEXT_MUTED)
+        } else if center.count > 0 {
+            (symbolic::BELL, palette::ACCENT)
+        } else {
+            (symbolic::BELL, palette::TEXT)
+        };
+        let mut content = row![icons::symbolic(icon, ICON_SIZE, color)]
+            .spacing(4)
+            .align_y(Alignment::Center);
+        if center.count > 0 {
+            content = content.push(text(center.count.to_string()).size(11).color(color));
+        }
+        Some(
+            button(content)
+                .padding([4, 8])
+                .style(theme::ghost_button)
+                .on_press(Message::Bell)
+                .into(),
+        )
+    }
+
+    /// Volume, network and battery; one button that opens Quick Settings.
     fn status_area(&self) -> Element<'_, Message> {
-        let mut items = row![].spacing(2).align_y(Alignment::Center);
+        let mut items = row![].spacing(10).align_y(Alignment::Center);
 
         if let Some(status) = &self.status {
             if let Some(vol) = status.volume {
@@ -288,17 +459,14 @@ impl Panel {
                 } else {
                     (symbolic::VOLUME, palette::TEXT)
                 };
-                let content = row![
-                    icons::symbolic(icon, ICON_SIZE, color),
-                    text(format!("{}%", vol.percent)).color(color)
-                ]
-                .spacing(5)
-                .align_y(Alignment::Center);
-                let volume = button(content)
-                    .padding([4, 8])
-                    .style(theme::ghost_button)
-                    .on_press(Message::ToggleMute);
-                items = items.push(mouse_area(volume).on_scroll(Message::VolumeScroll));
+                items = items.push(
+                    row![
+                        icons::symbolic(icon, ICON_SIZE, color),
+                        text(format!("{}%", vol.percent)).color(color)
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                );
             }
 
             let (icon, color) = match &status.network {
@@ -314,99 +482,56 @@ impl Panel {
                 label = format!("{} · {strength}%", truncate(&label, 18));
             }
             items = items.push(
-                container(
-                    row![
-                        icons::symbolic(icon, ICON_SIZE, color),
-                        text(label).color(palette::TEXT_MUTED)
-                    ]
-                    .spacing(5)
-                    .align_y(Alignment::Center),
-                )
-                .padding([4, 8]),
+                row![
+                    icons::symbolic(icon, ICON_SIZE, color),
+                    text(label).color(palette::TEXT_MUTED)
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
             );
 
             if let Some(bat) = status.battery {
-                let icon = if bat.charging {
-                    symbolic::BATTERY_CHARGING
-                } else {
-                    symbolic::BATTERY
-                };
-                let color = match bat.percent {
-                    _ if bat.charging => palette::SUCCESS,
-                    0..=15 => palette::DANGER,
-                    16..=30 => palette::WARNING,
-                    _ => palette::TEXT,
-                };
+                let (icon, color) = battery_look(bat);
                 items = items.push(
-                    container(
-                        row![
-                            icons::symbolic(icon, ICON_SIZE, color),
-                            text(format!("{}%", bat.percent)).color(color)
-                        ]
-                        .spacing(5)
-                        .align_y(Alignment::Center),
-                    )
-                    .padding([4, 8]),
+                    row![
+                        icons::symbolic(icon, ICON_SIZE, color),
+                        text(format!("{}%", bat.percent)).color(color)
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
                 );
             }
         }
 
-        items = items.push(
-            button(icons::symbolic(symbolic::POWER, ICON_SIZE, palette::TEXT))
-                .padding([4, 8])
-                .style(theme::ghost_button)
-                .on_press(Message::ToggleMenu),
-        );
-        items.into()
-    }
+        items = items.push(icons::symbolic(symbolic::POWER, ICON_SIZE, palette::TEXT));
 
-    fn session_menu(&self) -> Element<'_, Message> {
-        let mut items = row![].spacing(2).align_y(Alignment::Center);
-        for action in SessionAction::ALL {
-            let icon = match action {
-                SessionAction::Lock => symbolic::LOCK,
-                SessionAction::Suspend => symbolic::SUSPEND,
-                SessionAction::Logout => symbolic::LOGOUT,
-                SessionAction::Reboot => symbolic::RESTART,
-                SessionAction::PowerOff => symbolic::POWER,
-            };
-            let destructive = matches!(action, SessionAction::Reboot | SessionAction::PowerOff);
-            let color = if destructive {
-                palette::DANGER
-            } else {
-                palette::TEXT
-            };
-            let content = row![icons::symbolic(icon, 14.0, color), text(action.label())]
-                .spacing(5)
-                .align_y(Alignment::Center);
-            items = items.push(
-                button(content)
-                    .padding([4, 8])
-                    .style(if destructive {
-                        theme::danger_button
-                    } else {
-                        theme::ghost_button
-                    })
-                    .on_press(Message::Session(action)),
-            );
-        }
-        items = items.push(Space::new().width(Length::Fixed(4.0)));
-        items = items.push(
-            button(icons::symbolic(symbolic::CLOSE, 14.0, palette::TEXT_MUTED))
-                .padding([4, 8])
-                .style(theme::ghost_button)
-                .on_press(Message::ToggleMenu),
-        );
-        items.into()
+        let active = self.qs_surface.is_some();
+        let area = button(items)
+            .padding([4, 10])
+            .style(move |t, s| {
+                let mut style = theme::ghost_button(t, s);
+                if active {
+                    style.background = Some(iced::Background::Color(palette::SURFACE_ACTIVE));
+                }
+                style
+            })
+            .on_press(Message::ToggleQuickSettings);
+        mouse_area(area).on_scroll(Message::VolumeScroll).into()
     }
 }
 
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
+/// Icon and colour for a battery level.
+pub(crate) fn battery_look(bat: Battery) -> (&'static [u8], iced::Color) {
+    let icon = if bat.charging {
+        symbolic::BATTERY_CHARGING
     } else {
-        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
-        out.push('…');
-        out
-    }
+        symbolic::BATTERY
+    };
+    let color = match bat.percent {
+        _ if bat.charging => palette::SUCCESS,
+        0..=15 => palette::DANGER,
+        16..=30 => palette::WARNING,
+        _ => palette::TEXT,
+    };
+    (icon, color)
 }

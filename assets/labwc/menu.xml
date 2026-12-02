@@ -17,7 +17,7 @@
       <action name="Reconfigure" />
     </item>
     <item label="Lock Screen">
-      <action name="Execute" command="swaylock -f -c 111217" />
+      <action name="Execute" command="koon-lock" />
     </item>
     <item label="Log Out">
       <action name="Exit" />

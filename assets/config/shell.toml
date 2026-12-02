@@ -6,8 +6,8 @@
 # Terminal for apps with Terminal=true (run as: <terminal> -e <command>)
 terminal = "foot"
 
-# Used by the "Lock" item of the panel's session menu
-lock_command = "swaylock -f -c 111217"
+# Used by the "Lock" items of Quick Settings and the power menu
+lock_command = "koon-lock"
 
 [panel]
 # strftime formats (see `man strftime`); the date is localised via $LC_TIME / $LANG
@@ -36,3 +36,35 @@ exclusive = true
 width = 640
 height = 460
 max_results = 50
+
+[notify]
+# Popup lifetime when the app doesn't choose one (milliseconds)
+default_timeout_ms = 5000
+# Popups stacked at once in the top-right corner
+max_visible = 3
+# Notifications kept in the history drawer (bell icon / Super+N)
+history_limit = 100
+# Start with Do Not Disturb on (critical notifications still pop up)
+do_not_disturb = false
+
+[osd]
+# How long the volume/brightness indicator stays visible (milliseconds)
+timeout_ms = 1500
+# Percent step of the volume and brightness keys
+step = 5
+
+[lock]
+# PAM service used by koon-lock (/etc/pam.d/koon-lock; falls back to "login")
+pam_service = "koon-lock"
+# Background image; empty = $KOON_WALLPAPER, then the Kōon gradient
+wallpaper = ""
+clock_format = "%H:%M"
+date_format = "%A, %e %B"
+
+[greeter]
+# Read from /etc/xdg/koon/shell.toml (the greeter has no user config).
+# Session preselected on first boot (file stem in /usr/share/wayland-sessions)
+default_session = "koon-desktop"
+wallpaper = ""
+clock_format = "%H:%M"
+date_format = "%A, %e %B"

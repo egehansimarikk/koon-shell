@@ -2,8 +2,9 @@
 # start-koon-desktop — session entry point for the Kōon Desktop.
 #
 #   start-koon-desktop                 start labwc with the Kōon shell
-#   start-koon-desktop --components    (internal) supervise koon-panel and
-#                                      koon-dock; labwc runs this via -s
+#   start-koon-desktop --components    (internal) supervise koon-panel,
+#                                      koon-dock and koon-notify; labwc runs
+#                                      this via -s
 #
 # Works both installed (/usr/bin) and straight from a source checkout
 # (assets/session/start-koon-desktop). From a checkout, binaries from
@@ -80,6 +81,9 @@ supervise() {
 if [[ "${1:-}" == "--components" ]]; then
     supervise koon-panel &
     supervise koon-dock &
+    # Notification centre (org.freedesktop.Notifications). It exits cleanly
+    # if another daemon already owns the name, so it is never restarted then.
+    supervise koon-notify &
     wait
     exit 0
 fi

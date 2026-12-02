@@ -1,0 +1,336 @@
+//! Password verification through Linux-PAM, loaded at runtime.
+//!
+//! `libpam.so.0` is opened with `dlopen` the first time it is needed, the
+//! same way Wayland and EGL are loaded: building needs no PAM headers, no
+//! bindgen/libclang, and binaries keep linking only libc. Only the handful
+//! of client functions a screen locker needs are bound.
+//!
+//! [`authenticate`] blocks (PAM modules may sleep after a failure, query
+//! sssd, …); call [`authenticate_async`] from iced so `update()` never
+//! blocks.
+
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::path::Path;
+use std::ptr;
+use std::sync::OnceLock;
+
+use libloading::Library;
+
+const PAM_SUCCESS: c_int = 0;
+const PAM_PROMPT_ECHO_OFF: c_int = 1;
+const PAM_PROMPT_ECHO_ON: c_int = 2;
+const PAM_ERROR_MSG: c_int = 3;
+const PAM_TEXT_INFO: c_int = 4;
+const PAM_BUF_ERR: c_int = 5;
+const PAM_CONV_ERR: c_int = 19;
+const PAM_REFRESH_CRED: c_int = 0x0010;
+
+#[repr(C)]
+struct PamMessage {
+    msg_style: c_int,
+    msg: *const c_char,
+}
+
+#[repr(C)]
+struct PamResponse {
+    resp: *mut c_char,
+    resp_retcode: c_int,
+}
+
+type ConvFn = unsafe extern "C" fn(
+    num_msg: c_int,
+    msg: *mut *const PamMessage,
+    resp: *mut *mut PamResponse,
+    appdata: *mut c_void,
+) -> c_int;
+
+#[repr(C)]
+struct PamConv {
+    conv: ConvFn,
+    appdata_ptr: *mut c_void,
+}
+
+#[repr(C)]
+struct PamHandle {
+    _private: [u8; 0],
+}
+
+type StartFn = unsafe extern "C" fn(
+    service: *const c_char,
+    user: *const c_char,
+    conv: *const PamConv,
+    handle: *mut *mut PamHandle,
+) -> c_int;
+type HandleFlagsFn = unsafe extern "C" fn(handle: *mut PamHandle, flags: c_int) -> c_int;
+type EndFn = unsafe extern "C" fn(handle: *mut PamHandle, status: c_int) -> c_int;
+type StrErrorFn = unsafe extern "C" fn(handle: *mut PamHandle, errnum: c_int) -> *const c_char;
+
+struct Pam {
+    start: StartFn,
+    authenticate: HandleFlagsFn,
+    setcred: HandleFlagsFn,
+    end: EndFn,
+    strerror: StrErrorFn,
+    // Keeps the function pointers above valid for the life of the process.
+    _lib: Library,
+}
+
+fn load() -> Result<Pam, String> {
+    // SAFETY: libpam has no library constructors with preconditions, and the
+    // symbol types below match the Linux-PAM <security/pam_appl.h> ABI.
+    unsafe {
+        let lib = Library::new("libpam.so.0").map_err(|e| format!("cannot load libpam: {e}"))?;
+        fn get<T: Copy>(lib: &Library, name: &[u8]) -> Result<T, String> {
+            // SAFETY: caller guarantees `T` matches the symbol's C signature.
+            unsafe { lib.get::<T>(name).map(|s| *s) }.map_err(|e| format!("libpam: {e}"))
+        }
+        Ok(Pam {
+            start: get::<StartFn>(&lib, b"pam_start\0")?,
+            authenticate: get::<HandleFlagsFn>(&lib, b"pam_authenticate\0")?,
+            setcred: get::<HandleFlagsFn>(&lib, b"pam_setcred\0")?,
+            end: get::<EndFn>(&lib, b"pam_end\0")?,
+            strerror: get::<StrErrorFn>(&lib, b"pam_strerror\0")?,
+            _lib: lib,
+        })
+    }
+}
+
+fn pam() -> Result<&'static Pam, String> {
+    static PAM: OnceLock<Result<Pam, String>> = OnceLock::new();
+    PAM.get_or_init(load).as_ref().map_err(Clone::clone)
+}
+
+/// Is libpam available at runtime?
+pub fn available() -> bool {
+    pam().is_ok()
+}
+
+/// A password buffer that is wiped when dropped.
+pub struct Secret(Vec<u8>);
+
+impl Secret {
+    pub fn new(password: &str) -> Self {
+        Secret(password.as_bytes().to_vec())
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        for b in self.0.iter_mut() {
+            // SAFETY: `b` is a valid, aligned &mut u8.
+            unsafe { ptr::write_volatile(b, 0) };
+        }
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+/// Data shared with the conversation callback.
+struct Conversation {
+    password: CString,
+    /// Info/error texts PAM wants shown (e.g. "account locked for 10 min").
+    messages: Vec<String>,
+}
+
+unsafe extern "C" fn converse(
+    num_msg: c_int,
+    msg: *mut *const PamMessage,
+    resp: *mut *mut PamResponse,
+    appdata: *mut c_void,
+) -> c_int {
+    if num_msg <= 0 || msg.is_null() || resp.is_null() || appdata.is_null() {
+        return PAM_CONV_ERR;
+    }
+    let n = num_msg as usize;
+    // SAFETY: PAM passes the `Conversation` we registered in `authenticate`;
+    // the response array is allocated with calloc because PAM frees it (and
+    // every `resp` string) with free().
+    unsafe {
+        let conv = &mut *(appdata as *mut Conversation);
+        let replies = libc::calloc(n, size_of::<PamResponse>()) as *mut PamResponse;
+        if replies.is_null() {
+            return PAM_BUF_ERR;
+        }
+        for i in 0..n {
+            // Linux-PAM passes an array of pointers to messages.
+            let m = &**msg.add(i);
+            let text = if m.msg.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(m.msg).to_string_lossy().into_owned()
+            };
+            match m.msg_style {
+                // Any echo-off prompt is the password; an echo-on prompt
+                // (user name) gets an empty answer since the user is fixed.
+                PAM_PROMPT_ECHO_OFF => {
+                    (*replies.add(i)).resp = libc::strdup(conv.password.as_ptr());
+                }
+                PAM_PROMPT_ECHO_ON => {
+                    (*replies.add(i)).resp = libc::strdup(c"".as_ptr());
+                }
+                PAM_ERROR_MSG | PAM_TEXT_INFO => {
+                    if !text.trim().is_empty() {
+                        conv.messages.push(text.trim().to_string());
+                    }
+                }
+                _ => {
+                    for j in 0..i {
+                        let r = (*replies.add(j)).resp;
+                        if !r.is_null() {
+                            libc::free(r as *mut c_void);
+                        }
+                    }
+                    libc::free(replies as *mut c_void);
+                    return PAM_CONV_ERR;
+                }
+            }
+            if matches!(m.msg_style, PAM_PROMPT_ECHO_OFF | PAM_PROMPT_ECHO_ON)
+                && (*replies.add(i)).resp.is_null()
+            {
+                libc::free(replies as *mut c_void);
+                return PAM_BUF_ERR;
+            }
+        }
+        *resp = replies;
+    }
+    PAM_SUCCESS
+}
+
+/// Why authentication failed, ready to show to the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthError(pub String);
+
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Pick the PAM service: `preferred` if `/etc/pam.d` or `/usr/lib/pam.d`
+/// has a file for it, else `login` (present on every distribution).
+pub fn resolve_service(preferred: &str) -> String {
+    let exists = |name: &str| {
+        ["/etc/pam.d", "/usr/lib/pam.d", "/usr/share/pam.d"]
+            .iter()
+            .any(|dir| Path::new(dir).join(name).is_file())
+    };
+    if !preferred.is_empty() && exists(preferred) {
+        preferred.to_string()
+    } else {
+        log::warn!("PAM service '{preferred}' not installed; falling back to 'login'");
+        "login".to_string()
+    }
+}
+
+/// Verify `password` for `user` against PAM `service` (blocking).
+///
+/// Runs `pam_authenticate`, then refreshes credentials (`PAM_REFRESH_CRED`,
+/// e.g. Kerberos tickets). Like other screen lockers it deliberately skips
+/// `pam_acct_mgmt`: an expired password must not lock a user out of the
+/// session they are already logged into.
+pub fn authenticate(service: &str, user: &str, password: &Secret) -> Result<(), AuthError> {
+    let pam = pam().map_err(AuthError)?;
+    let service_c = CString::new(service).map_err(|_| AuthError("invalid service".into()))?;
+    let user_c = CString::new(user).map_err(|_| AuthError("invalid user name".into()))?;
+    let password_c = CString::new(password.0.clone())
+        .map_err(|_| AuthError("password contains a NUL byte".into()))?;
+
+    let mut conversation = Box::new(Conversation {
+        password: password_c,
+        messages: Vec::new(),
+    });
+    let conv = PamConv {
+        conv: converse,
+        appdata_ptr: &mut *conversation as *mut Conversation as *mut c_void,
+    };
+
+    let mut handle: *mut PamHandle = ptr::null_mut();
+    // SAFETY: all pointers are valid for the duration of the PAM transaction;
+    // `conversation` outlives `pam_end`.
+    let result = unsafe {
+        let rc = (pam.start)(service_c.as_ptr(), user_c.as_ptr(), &conv, &mut handle);
+        if rc != PAM_SUCCESS || handle.is_null() {
+            return Err(AuthError(format!("pam_start failed ({rc})")));
+        }
+        let rc = (pam.authenticate)(handle, 0);
+        if rc == PAM_SUCCESS {
+            // Failure to refresh credentials must not keep the user locked out.
+            let _ = (pam.setcred)(handle, PAM_REFRESH_CRED);
+        }
+        let message = if rc == PAM_SUCCESS {
+            None
+        } else {
+            let s = (pam.strerror)(handle, rc);
+            Some(if s.is_null() {
+                format!("authentication failed ({rc})")
+            } else {
+                CStr::from_ptr(s).to_string_lossy().into_owned()
+            })
+        };
+        (pam.end)(handle, rc);
+        match message {
+            None => Ok(()),
+            Some(m) => Err(m),
+        }
+    };
+
+    // Wipe our copy of the password.
+    let mut bytes = std::mem::take(&mut conversation.password).into_bytes_with_nul();
+    for b in bytes.iter_mut() {
+        // SAFETY: valid &mut u8.
+        unsafe { ptr::write_volatile(b, 0) };
+    }
+
+    result.map_err(|generic| {
+        // Prefer a module's own explanation ("account locked…") if it gave one.
+        AuthError(conversation.messages.pop().unwrap_or(generic))
+    })
+}
+
+/// [`authenticate`] on tokio's blocking pool.
+pub async fn authenticate_async(
+    service: String,
+    user: String,
+    password: Secret,
+) -> Result<(), AuthError> {
+    tokio::task::spawn_blocking(move || authenticate(&service, &user, &password))
+        .await
+        .unwrap_or_else(|e| Err(AuthError(format!("authentication task failed: {e}"))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_debug_hides_content() {
+        let s = Secret::new("hunter2");
+        assert_eq!(format!("{s:?}"), "Secret(…)");
+    }
+
+    #[test]
+    fn loads_libpam_when_installed() {
+        let installed = ["/lib", "/usr/lib", "/lib64", "/usr/lib64"]
+            .iter()
+            .flat_map(|d| {
+                [
+                    format!("{d}/libpam.so.0"),
+                    format!("{d}/x86_64-linux-gnu/libpam.so.0"),
+                ]
+            })
+            .any(|p| Path::new(&p).exists());
+        if installed {
+            // dlopen + every symbol resolves.
+            assert!(available(), "{:?}", pam().err());
+        }
+    }
+
+    #[test]
+    fn unknown_service_falls_back_to_login() {
+        assert_eq!(resolve_service("koon-definitely-missing"), "login");
+    }
+}

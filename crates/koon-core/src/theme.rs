@@ -5,8 +5,11 @@
 //! when changing colours here so window decorations match the shell.
 
 use iced::border::Radius;
-use iced::widget::{button, container, scrollable, svg, text_input};
-use iced::{Background, Border, Color, Shadow, Theme, Vector};
+use iced::widget::{
+    button, container, progress_bar, scrollable, slider as iced_slider, svg, text_input,
+    toggler as iced_toggler,
+};
+use iced::{Background, Border, Color, Gradient, Radians, Shadow, Theme, Vector, gradient};
 
 /// Build a colour from a `0xRRGGBB` literal and an alpha in `0.0..=1.0`.
 pub const fn hex(rgb: u32, alpha: f32) -> Color {
@@ -66,6 +69,10 @@ pub mod metrics {
     pub const RADIUS: f32 = 10.0;
     /// Gap between the dock and the bottom screen edge.
     pub const DOCK_MARGIN: i32 = 8;
+    /// Gap between popovers (Quick Settings, toasts, drawer) and screen edges.
+    pub const POPOVER_MARGIN: i32 = 8;
+    /// Width of Quick Settings and the notification drawer.
+    pub const POPOVER_WIDTH: u32 = 380;
 }
 
 use palette::*;
@@ -219,4 +226,237 @@ pub fn thin_scrollable(theme: &Theme, status: scrollable::Status) -> scrollable:
 /// Tint a monochrome SVG icon with `color`.
 pub fn svg_tint(color: Color) -> impl Fn(&Theme, svg::Status) -> svg::Style {
     move |_, _| svg::Style { color: Some(color) }
+}
+
+// ---------------------------------------------------------------------------
+// Quick Settings, notifications, lock screen and greeter
+// ---------------------------------------------------------------------------
+
+/// Faint inner panel inside a glass card (sections, list groups).
+pub fn section(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(hex(0xffffff, 0.045))),
+        text_color: Some(TEXT),
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: Radius::from(metrics::RADIUS + 4.0),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Small rounded chip for status read-outs (battery, layout, Caps Lock).
+pub fn pill(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(hex(0xffffff, 0.06))),
+        text_color: Some(TEXT),
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: Radius::from(999.0),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Warning chip (Caps Lock on).
+pub fn warning_pill(theme: &Theme) -> container::Style {
+    let mut style = pill(theme);
+    style.background = Some(Background::Color(hex(0xf0c674, 0.14)));
+    style.border.color = hex(0xf0c674, 0.35);
+    style.text_color = Some(WARNING);
+    style
+}
+
+/// Quick-toggle tile; `active` tiles are tinted with the accent.
+pub fn tile(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let (bg, border) = match (active, hovered) {
+            (true, false) => (hex(0x9d8cff, 0.26), hex(0x9d8cff, 0.45)),
+            (true, true) => (hex(0x9d8cff, 0.34), hex(0x9d8cff, 0.6)),
+            (false, false) => (hex(0xffffff, 0.06), BORDER),
+            (false, true) => (hex(0xffffff, 0.10), BORDER_STRONG),
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: TEXT,
+            border: Border {
+                color: border,
+                width: 1.0,
+                radius: Radius::from(metrics::RADIUS + 4.0),
+            },
+            ..button::Style::default()
+        }
+    }
+}
+
+/// Filled accent button (primary action: Unlock, Log In, Connect).
+pub fn accent_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let alpha = match status {
+        button::Status::Hovered => 0.9,
+        button::Status::Pressed => 0.75,
+        button::Status::Disabled => 0.35,
+        button::Status::Active => 1.0,
+    };
+    button::Style {
+        background: Some(Background::Color(hex(0x9d8cff, alpha))),
+        text_color: BASE,
+        border: Border {
+            radius: Radius::from(metrics::RADIUS),
+            ..Border::default()
+        },
+        ..button::Style::default()
+    }
+}
+
+/// Round icon button with a faint fill (media controls, submit arrow).
+pub fn round_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let alpha = match status {
+        button::Status::Hovered => 0.14,
+        button::Status::Pressed => 0.2,
+        _ => 0.07,
+    };
+    button::Style {
+        background: Some(Background::Color(hex(0xffffff, alpha))),
+        text_color: TEXT,
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: Radius::from(999.0),
+        },
+        ..button::Style::default()
+    }
+}
+
+/// Volume / brightness slider.
+pub fn slider(_theme: &Theme, status: iced_slider::Status) -> iced_slider::Style {
+    let handle = match status {
+        iced_slider::Status::Hovered | iced_slider::Status::Dragged => TEXT,
+        iced_slider::Status::Active => hex(0xe7e8f0, 0.92),
+    };
+    iced_slider::Style {
+        rail: iced_slider::Rail {
+            backgrounds: (
+                Background::Color(ACCENT),
+                Background::Color(hex(0xffffff, 0.12)),
+            ),
+            width: 6.0,
+            border: Border {
+                radius: Radius::from(3.0),
+                ..Border::default()
+            },
+        },
+        handle: iced_slider::Handle {
+            shape: iced_slider::HandleShape::Circle { radius: 8.0 },
+            background: Background::Color(handle),
+            border_width: 2.0,
+            border_color: ACCENT,
+        },
+    }
+}
+
+/// On/off switch.
+pub fn toggler(_theme: &Theme, status: iced_toggler::Status) -> iced_toggler::Style {
+    let on = match status {
+        iced_toggler::Status::Active { is_toggled }
+        | iced_toggler::Status::Hovered { is_toggled }
+        | iced_toggler::Status::Disabled { is_toggled } => is_toggled,
+    };
+    iced_toggler::Style {
+        background: Background::Color(if on { ACCENT } else { hex(0xffffff, 0.16) }),
+        background_border_width: 0.0,
+        background_border_color: Color::TRANSPARENT,
+        foreground: Background::Color(if on { BASE } else { TEXT }),
+        foreground_border_width: 0.0,
+        foreground_border_color: Color::TRANSPARENT,
+        text_color: Some(TEXT),
+        border_radius: None,
+        padding_ratio: 0.12,
+    }
+}
+
+/// Thin progress bar (OSD level, notification timeout).
+pub fn progress(_theme: &Theme) -> progress_bar::Style {
+    progress_bar::Style {
+        background: Background::Color(hex(0xffffff, 0.10)),
+        bar: Background::Color(ACCENT),
+        border: Border {
+            radius: Radius::from(999.0),
+            ..Border::default()
+        },
+    }
+}
+
+/// Large password field of the lock screen and greeter; `error` paints the
+/// border red after a failed attempt.
+pub fn password_input(error: bool) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    move |theme, status| {
+        let mut style = search_input(theme, status);
+        style.background = Background::Color(hex(0xffffff, 0.07));
+        style.border.radius = Radius::from(metrics::RADIUS + 4.0);
+        if error {
+            style.border.color = DANGER;
+            style.border.width = 1.5;
+        }
+        style
+    }
+}
+
+/// Notification toast card; critical notifications get a red edge.
+pub fn toast(critical: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let mut style = glass_card(theme);
+        style.border.radius = Radius::from(metrics::RADIUS + 6.0);
+        if critical {
+            style.border.color = hex(0xf2848a, 0.6);
+        }
+        style
+    }
+}
+
+/// Fully transparent full-screen surface that closes popovers on click.
+pub fn click_catcher(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::TRANSPARENT)),
+        ..container::Style::default()
+    }
+}
+
+/// Lock screen / greeter background when no wallpaper is set: a slow
+/// anthracite-to-indigo gradient.
+pub fn backdrop(_theme: &Theme) -> container::Style {
+    let gradient = gradient::Linear::new(Radians(2.4))
+        .add_stop(0.0, BASE)
+        .add_stop(0.6, hex(0x171826, 1.0))
+        .add_stop(1.0, hex(0x231f3d, 1.0));
+    container::Style {
+        background: Some(Background::Gradient(Gradient::Linear(gradient))),
+        text_color: Some(TEXT),
+        ..container::Style::default()
+    }
+}
+
+/// Dark veil drawn over a wallpaper so text stays readable.
+pub fn scrim(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(hex(0x0b0c10, 0.55))),
+        text_color: Some(TEXT),
+        ..container::Style::default()
+    }
+}
+
+/// Circular frame for placeholder avatars of `size` pixels.
+pub fn avatar_frame(size: f32) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(SURFACE_ACTIVE)),
+        text_color: Some(TEXT),
+        border: Border {
+            color: BORDER_STRONG,
+            width: 1.0,
+            radius: Radius::from(size / 2.0),
+        },
+        ..container::Style::default()
+    }
 }

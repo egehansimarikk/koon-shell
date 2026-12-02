@@ -5,8 +5,9 @@
 //! others (or a second instance of itself) call [`send`]. Sockets are scoped
 //! per Wayland display so nested test sessions don't interfere.
 //!
-//! Used today for launcher toggling: the second `koon-launcher` invocation
-//! sends `toggle` to the running one and exits.
+//! Used for launcher toggling (the second `koon-launcher` invocation sends
+//! `toggle` to the running one and exits), for `koon-panel --ctl …` (media
+//! keys → OSD, Quick Settings) and to keep `koon-lock` single-instance.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -65,6 +66,20 @@ where
             }
         })?;
     Ok(())
+}
+
+/// Serve `name` and yield every received line as a stream, ready for
+/// `iced::Subscription::run_with(name, ipc::listen)`. If the socket can't be
+/// bound the stream simply never yields.
+pub fn listen(name: &&'static str) -> impl futures::Stream<Item = String> + use<> {
+    let name: &'static str = name;
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    if let Err(err) = serve(name, move |line| {
+        let _ = tx.unbounded_send(line);
+    }) {
+        log::warn!("IPC socket '{name}' unavailable: {err}");
+    }
+    rx
 }
 
 /// Remove the socket for `name` (call on clean shutdown).

@@ -18,6 +18,10 @@ pub struct Config {
     pub panel: PanelConfig,
     pub dock: DockConfig,
     pub launcher: LauncherConfig,
+    pub notify: NotifyConfig,
+    pub osd: OsdConfig,
+    pub lock: LockConfig,
+    pub greeter: GreeterConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -51,14 +55,63 @@ pub struct LauncherConfig {
     pub max_results: usize,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct NotifyConfig {
+    /// Popup lifetime when the sender doesn't set one (milliseconds).
+    pub default_timeout_ms: u32,
+    /// Popups shown at once; older ones stay in history only.
+    pub max_visible: usize,
+    /// Notifications kept in the history drawer.
+    pub history_limit: usize,
+    /// Start with Do Not Disturb enabled.
+    pub do_not_disturb: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct OsdConfig {
+    /// How long the volume/brightness OSD stays up (milliseconds).
+    pub timeout_ms: u64,
+    /// Percentage step of the volume and brightness keys.
+    pub step: u8,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct LockConfig {
+    /// PAM service; `/etc/pam.d/<service>` must exist, otherwise `login`
+    /// is used.
+    pub pam_service: String,
+    /// Background image; empty uses `$KOON_WALLPAPER`, then a gradient.
+    pub wallpaper: String,
+    pub clock_format: String,
+    pub date_format: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct GreeterConfig {
+    /// Session (file stem in `/usr/share/wayland-sessions`) preselected.
+    pub default_session: String,
+    /// Background image; empty uses a gradient.
+    pub wallpaper: String,
+    pub clock_format: String,
+    pub date_format: String,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
             terminal: "foot".into(),
-            lock_command: "swaylock -f -c 111217".into(),
+            lock_command: "koon-lock".into(),
             panel: PanelConfig::default(),
             dock: DockConfig::default(),
             launcher: LauncherConfig::default(),
+            notify: NotifyConfig::default(),
+            osd: OsdConfig::default(),
+            lock: LockConfig::default(),
+            greeter: GreeterConfig::default(),
         }
     }
 }
@@ -106,6 +159,59 @@ impl Default for LauncherConfig {
             max_results: 50,
         }
     }
+}
+
+impl Default for NotifyConfig {
+    fn default() -> Self {
+        Self {
+            default_timeout_ms: 5000,
+            max_visible: 3,
+            history_limit: 100,
+            do_not_disturb: false,
+        }
+    }
+}
+
+impl Default for OsdConfig {
+    fn default() -> Self {
+        Self {
+            timeout_ms: 1500,
+            step: 5,
+        }
+    }
+}
+
+impl Default for LockConfig {
+    fn default() -> Self {
+        Self {
+            pam_service: "koon-lock".into(),
+            wallpaper: String::new(),
+            clock_format: "%H:%M".into(),
+            date_format: "%A, %e %B".into(),
+        }
+    }
+}
+
+impl Default for GreeterConfig {
+    fn default() -> Self {
+        Self {
+            default_session: crate::sessions::DEFAULT_SESSION_ID.into(),
+            wallpaper: String::new(),
+            clock_format: "%H:%M".into(),
+            date_format: "%A, %e %B".into(),
+        }
+    }
+}
+
+/// Resolve a wallpaper setting: the configured path, then `$KOON_WALLPAPER`.
+pub fn wallpaper_path(configured: &str) -> Option<PathBuf> {
+    let configured = configured.trim();
+    let from_env = std::env::var("KOON_WALLPAPER").unwrap_or_default();
+    [configured, from_env.trim()]
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
 }
 
 fn config_home() -> PathBuf {
@@ -159,6 +265,9 @@ mod tests {
         assert_eq!(cfg.dock.icon_size, 32);
         assert_eq!(cfg.panel.clock_format, "%H:%M");
         assert_eq!(cfg.terminal, "foot");
+        assert_eq!(cfg.lock_command, "koon-lock");
+        assert_eq!(cfg.notify.max_visible, 3);
+        assert_eq!(cfg.osd.timeout_ms, 1500);
     }
 
     #[test]

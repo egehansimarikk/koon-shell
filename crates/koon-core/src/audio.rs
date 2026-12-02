@@ -1,4 +1,4 @@
-//! Default audio sink volume.
+//! Default audio sink volume and output-device selection.
 //!
 //! PipeWire (and pipewire-pulse) expose no standard D-Bus volume API, so this
 //! module talks to the sound server through its CLI: `wpctl` first, `pactl`
@@ -71,6 +71,128 @@ pub async fn change(delta: i8) {
     }
 }
 
+/// Set the default-sink volume to `percent` (0–100).
+pub async fn set_volume(percent: u8) {
+    let percent = percent.min(100);
+    let level = format!("{:.2}", f32::from(percent) / 100.0);
+    if output("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", &level])
+        .await
+        .is_none()
+    {
+        let pa = format!("{percent}%");
+        let _ = output("pactl", &["set-sink-volume", "@DEFAULT_SINK@", &pa]).await;
+    }
+}
+
+/// An audio output device (DAC, headphones, HDMI, speakers…).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sink {
+    /// `wpctl` node id or `pactl` sink name; pass to [`set_default_sink`].
+    pub key: String,
+    /// Human-readable description.
+    pub name: String,
+    pub default: bool,
+}
+
+/// All output devices, default first.
+pub async fn sinks() -> Vec<Sink> {
+    let mut list = match output("wpctl", &["status"]).await {
+        Some(status) => parse_wpctl_sinks(&status),
+        None => pactl_sinks().await,
+    };
+    list.sort_by_key(|s| !s.default);
+    list
+}
+
+/// Make `key` (from [`Sink::key`]) the default output.
+pub async fn set_default_sink(key: &str) -> Result<(), String> {
+    if key.parse::<u32>().is_ok() && output("wpctl", &["set-default", key]).await.is_some() {
+        return Ok(());
+    }
+    output("pactl", &["set-default-sink", key])
+        .await
+        .map(|_| ())
+        .ok_or_else(|| format!("cannot switch output to {key}"))
+}
+
+/// Parse the `Audio → Sinks` section of `wpctl status`.
+pub fn parse_wpctl_sinks(status: &str) -> Vec<Sink> {
+    let tree = |c: char| matches!(c, '│' | '├' | '└' | '─' | ' ' | '\t');
+    let mut in_audio = false;
+    let mut in_sinks = false;
+    let mut sinks = Vec::new();
+    for line in status.lines() {
+        if !line.starts_with([' ', '│', '├', '└']) {
+            // Top-level section header: "Audio", "Video", "Settings"…
+            in_audio = line.trim() == "Audio";
+            in_sinks = false;
+            continue;
+        }
+        if !in_audio {
+            continue;
+        }
+        let body = line.trim_start_matches(tree);
+        if body.is_empty() {
+            continue;
+        }
+        if body.ends_with(':') {
+            in_sinks = body == "Sinks:";
+            continue;
+        }
+        if !in_sinks {
+            continue;
+        }
+        let (default, rest) = match body.strip_prefix('*') {
+            Some(rest) => (true, rest.trim_start()),
+            None => (false, body),
+        };
+        let Some((id, rest)) = rest.split_once('.') else {
+            continue;
+        };
+        if id.trim().parse::<u32>().is_err() {
+            continue;
+        }
+        let name = rest.split(" [vol:").next().unwrap_or(rest).trim();
+        sinks.push(Sink {
+            key: id.trim().to_string(),
+            name: name.to_string(),
+            default,
+        });
+    }
+    sinks
+}
+
+async fn pactl_sinks() -> Vec<Sink> {
+    let default = output("pactl", &["get-default-sink"])
+        .await
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let Some(list) = output("pactl", &["list", "sinks"]).await else {
+        return Vec::new();
+    };
+    parse_pactl_sinks(&list, &default)
+}
+
+/// Parse `pactl list sinks` (`Name:` / `Description:` pairs).
+fn parse_pactl_sinks(list: &str, default: &str) -> Vec<Sink> {
+    let mut sinks = Vec::new();
+    let mut name: Option<String> = None;
+    for line in list.lines().map(str::trim) {
+        if let Some(n) = line.strip_prefix("Name:") {
+            name = Some(n.trim().to_string());
+        } else if let Some(desc) = line.strip_prefix("Description:")
+            && let Some(key) = name.take()
+        {
+            sinks.push(Sink {
+                default: key == default,
+                name: desc.trim().to_string(),
+                key,
+            });
+        }
+    }
+    sinks
+}
+
 /// Toggle mute on the default sink.
 pub async fn toggle_mute() {
     if output("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
@@ -102,6 +224,58 @@ mod tests {
             })
         );
         assert_eq!(parse_wpctl("garbage"), None);
+    }
+
+    const WPCTL_STATUS: &str = "PipeWire 'pipewire-0' [1.2.7, u@host, cookie:1]
+ └─ Clients:
+        33. WirePlumber                         [1.2.7, u@host, pid:1]
+
+Audio
+ ├─ Devices:
+ │      45. Built-in Audio                      [alsa]
+ │  
+ ├─ Sinks:
+ │  *   47. Built-in Audio Analog Stereo        [vol: 0.45]
+ │      52. FiiO K3 DAC                         [vol: 1.00 MUTED]
+ │  
+ ├─ Sources:
+ │  *   48. Built-in Audio Analog Stereo        [vol: 1.00]
+ │  
+ └─ Streams:
+
+Video
+ ├─ Devices:
+ ├─ Sinks:
+ │      60. Fake video sink
+";
+
+    #[test]
+    fn parses_wpctl_sinks() {
+        let sinks = parse_wpctl_sinks(WPCTL_STATUS);
+        assert_eq!(
+            sinks,
+            vec![
+                Sink {
+                    key: "47".into(),
+                    name: "Built-in Audio Analog Stereo".into(),
+                    default: true
+                },
+                Sink {
+                    key: "52".into(),
+                    name: "FiiO K3 DAC".into(),
+                    default: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_pactl_sinks() {
+        let list = "Sink #1\n\tState: RUNNING\n\tName: alsa_output.a\n\tDescription: Speakers\n\nSink #2\n\tName: bluez.b\n\tDescription: Buds\n";
+        let sinks = parse_pactl_sinks(list, "bluez.b");
+        assert_eq!(sinks.len(), 2);
+        assert_eq!(sinks[1].name, "Buds");
+        assert!(sinks[1].default && !sinks[0].default);
     }
 
     #[test]

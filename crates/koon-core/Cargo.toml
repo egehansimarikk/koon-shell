@@ -1,13 +1,12 @@
 [package]
 name = "koon-core"
-description = "Shared theme, desktop-entry, IPC and D-Bus helpers for the Kōon shell"
+description = "Shared theme, widgets, desktop-entry, IPC, D-Bus, audio and PAM helpers for the Kōon shell"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 
 [dependencies]
 iced.workspace = true
@@ -19,6 +18,9 @@ wayland-client.workspace = true
 wayland-protocols-wlr.workspace = true
 serde.workspace = true
 toml.workspace = true
+chrono.workspace = true
+libc.workspace = true
+libloading.workspace = true
 log.workspace = true
 env_logger.workspace = true
 # Version pins only (see workspace Cargo.toml); not used directly.

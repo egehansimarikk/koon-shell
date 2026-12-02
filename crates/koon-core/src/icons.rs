@@ -63,6 +63,55 @@ pub mod symbolic {
     pub const APPS: &[u8] = icon!(
         r#"<circle cx="5" cy="5" r="1.4" fill="white"/><circle cx="12" cy="5" r="1.4" fill="white"/><circle cx="19" cy="5" r="1.4" fill="white"/><circle cx="5" cy="12" r="1.4" fill="white"/><circle cx="12" cy="12" r="1.4" fill="white"/><circle cx="19" cy="12" r="1.4" fill="white"/><circle cx="5" cy="19" r="1.4" fill="white"/><circle cx="12" cy="19" r="1.4" fill="white"/><circle cx="19" cy="19" r="1.4" fill="white"/>"#
     );
+    pub const BELL: &[u8] = icon!(
+        r#"<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>"#
+    );
+    /// Do Not Disturb (crescent moon).
+    pub const MOON: &[u8] =
+        icon!(r#"<path d="M19.5 14.5A8 8 0 1 1 9.5 4.5a6.5 6.5 0 0 0 10 10z"/>"#);
+    pub const BLUETOOTH: &[u8] = icon!(r#"<path d="M7 7l10 10-5 4V3l5 4L7 17"/>"#);
+    /// Brightness (sun).
+    pub const SUN: &[u8] = icon!(
+        r#"<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>"#
+    );
+    /// Power profile (gauge).
+    pub const GAUGE: &[u8] = icon!(
+        r#"<path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="M12 13l4-4"/><circle cx="12" cy="13" r="1.2" fill="white"/>"#
+    );
+    pub const LEAF: &[u8] =
+        icon!(r#"<path d="M5 19c0-9 5-14 15-14 0 10-5 15-14 15"/><path d="M5 19l7-7"/>"#);
+    pub const MUSIC: &[u8] = icon!(
+        r#"<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>"#
+    );
+    pub const PLAY: &[u8] = icon!(r#"<path d="M7 4.5v15l12-7.5z" fill="white"/>"#);
+    pub const PAUSE: &[u8] = icon!(
+        r#"<rect x="6" y="4.5" width="4" height="15" rx="1" fill="white"/><rect x="14" y="4.5" width="4" height="15" rx="1" fill="white"/>"#
+    );
+    pub const NEXT: &[u8] = icon!(r#"<path d="M5 5v14l10-7z" fill="white"/><path d="M19 5v14"/>"#);
+    pub const PREVIOUS: &[u8] =
+        icon!(r#"<path d="M19 5v14L9 12z" fill="white"/><path d="M5 5v14"/>"#);
+    pub const CHEVRON_RIGHT: &[u8] = icon!(r#"<path d="M9 5l7 7-7 7"/>"#);
+    pub const CHEVRON_LEFT: &[u8] = icon!(r#"<path d="M15 5l-7 7 7 7"/>"#);
+    pub const CHEVRON_DOWN: &[u8] = icon!(r#"<path d="M5 9l7 7 7-7"/>"#);
+    pub const CHECK: &[u8] = icon!(r#"<path d="M4.5 12.5l5 5L19.5 7"/>"#);
+    pub const ARROW_RIGHT: &[u8] = icon!(r#"<path d="M4 12h15"/><path d="M13 6l6 6-6 6"/>"#);
+    pub const HEADPHONES: &[u8] = icon!(
+        r#"<path d="M4 17v-5a8 8 0 0 1 16 0v5"/><rect x="3" y="14" width="4" height="7" rx="1.5"/><rect x="17" y="14" width="4" height="7" rx="1.5"/>"#
+    );
+    pub const KEYBOARD: &[u8] = icon!(
+        r#"<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>"#
+    );
+    pub const USER: &[u8] =
+        icon!(r#"<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>"#);
+    /// Warning triangle (Caps Lock on, errors).
+    pub const ALERT: &[u8] = icon!(
+        r#"<path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.3" r="0.6" fill="white"/>"#
+    );
+    pub const TRASH: &[u8] =
+        icon!(r#"<path d="M4 7h16"/><path d="M9 7V4.5h6V7"/><path d="M6 7l1 13h10l1-13"/>"#);
+    pub const SETTINGS: &[u8] = icon!(
+        r#"<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>"#
+    );
     /// Fallback for applications without a resolvable icon.
     pub const APP_FALLBACK: &[u8] =
         icon!(r#"<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8 12h8M12 8v8"/>"#);

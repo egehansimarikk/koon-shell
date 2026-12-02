@@ -1,8 +1,9 @@
 # Kōon Desktop — labwc autostart (executed by labwc with sh).
 #
-# koon-panel and koon-dock are NOT started here: start-koon-desktop runs and
-# supervises them (restarting on crash). Add your own background services
-# below; every line is guarded so missing tools are simply skipped.
+# koon-panel, koon-dock and koon-notify are NOT started here:
+# start-koon-desktop runs and supervises them (restarting on crash). Add your
+# own background services below; every line is guarded so missing tools are
+# simply skipped.
 
 # Wallpaper: Kōon anthracite, or an image if you set KOON_WALLPAPER in
 # ~/.config/koon/labwc/environment
@@ -14,9 +15,6 @@ if command -v swaybg >/dev/null 2>&1; then
     fi
 fi
 
-# Notifications
-command -v mako >/dev/null 2>&1 && mako >/dev/null 2>&1 &
-
 # Polkit authentication agent (needed for privileged actions in apps)
 for agent in \
     /usr/libexec/polkit-gnome-authentication-agent-1 \
@@ -26,9 +24,14 @@ for agent in \
     if [ -x "$agent" ]; then "$agent" >/dev/null 2>&1 & break; fi
 done
 
-# Lock the screen before suspend and after 10 minutes idle
-if command -v swayidle >/dev/null 2>&1 && command -v swaylock >/dev/null 2>&1; then
+# Lock the screen with koon-lock after 10 minutes idle, before suspend and on
+# `loginctl lock-session`. swayidle only detects idleness; koon-lock stays in
+# the foreground until unlocked, so it is backgrounded here (the short sleep
+# lets the lock surface appear before the machine suspends). A second
+# koon-lock while locked exits immediately.
+if command -v swayidle >/dev/null 2>&1 && command -v koon-lock >/dev/null 2>&1; then
     swayidle -w \
-        timeout 600 'swaylock -f -c 111217' \
-        before-sleep 'swaylock -f -c 111217' >/dev/null 2>&1 &
+        timeout 600 'koon-lock &' \
+        before-sleep 'koon-lock & sleep 1' \
+        lock 'koon-lock &' >/dev/null 2>&1 &
 fi

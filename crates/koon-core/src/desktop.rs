@@ -92,7 +92,7 @@ pub fn application_dirs() -> Vec<PathBuf> {
 
 /// Locale candidates for localised keys, most specific first
 /// (`tr_TR.UTF-8` → `["tr_TR", "tr"]`).
-fn locale_candidates() -> Vec<String> {
+pub(crate) fn locale_candidates() -> Vec<String> {
     let raw = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
@@ -162,26 +162,8 @@ fn collect_dir(
 /// Parse a desktop file. Returns `None` for hidden, non-application or
 /// otherwise unlaunchable entries.
 pub fn parse(id: &str, path: &Path, content: &str, locales: &[String]) -> Option<DesktopEntry> {
-    let mut in_main = false;
-    let mut keys: HashMap<&str, &str> = HashMap::new();
-    for line in content.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') {
-            in_main = line == "[Desktop Entry]";
-            continue;
-        }
-        if !in_main {
-            continue;
-        }
-        if let Some((k, v)) = line.split_once('=') {
-            keys.entry(k.trim()).or_insert(v.trim());
-        }
-    }
-
-    let get = |k: &str| keys.get(k).copied();
+    let keys = main_group(content);
+    let get = |k: &str| keys.get(k).map(String::as_str);
     let localized = |k: &str| -> Option<String> {
         locales
             .iter()
@@ -231,6 +213,30 @@ pub fn parse(id: &str, path: &Path, content: &str, locales: &[String]) -> Option
         startup_wm_class: get("StartupWMClass").map(str::to_string),
         working_dir: get("Path").filter(|s| !s.is_empty()).map(PathBuf::from),
     })
+}
+
+/// Key/value pairs of the `[Desktop Entry]` group (first occurrence wins).
+pub(crate) fn main_group(content: &str) -> HashMap<String, String> {
+    let mut in_main = false;
+    let mut keys = HashMap::new();
+    for line in content.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_main = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_main {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            keys.entry(k.trim().to_string())
+                .or_insert_with(|| v.trim().to_string());
+        }
+    }
+    keys
 }
 
 fn unescape(s: &str) -> String {

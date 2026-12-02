@@ -1,0 +1,16 @@
+[package]
+name = "koon-lock"
+description = "ext-session-lock-v1 lock screen with PAM authentication for the Kōon desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+koon-core.workspace = true
+iced.workspace = true
+iced_sessionlock.workspace = true
+log.workspace = true
+chrono.workspace = true
