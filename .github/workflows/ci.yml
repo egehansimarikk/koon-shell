@@ -9,17 +9,45 @@ env:
   CARGO_TERM_COLOR: always
   # Every binary scripts/install.sh ships; keep in sync with it.
   BINARIES: koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-welcome koon-settings
+  # Build dependencies the self-hosted runner must already have (it is never
+  # apt-installed into from CI). PAM is loaded at runtime (koon_core::pam).
+  SELF_HOSTED_DEPS: pkg-config libwayland-dev libxkbcommon-dev libssl-dev python3
 
+# Pull requests (possibly from forks) run on GitHub-hosted runners only; pushes
+# to main run on our persistent self-hosted VDS runner (Ubuntu 26.04).
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || 'self-hosted' }}
     steps:
+      - name: Reclaim workspace (self-hosted)
+        # A root-owned leftover (e.g. from a manual `sudo scripts/install.sh`)
+        # would make checkout's `git clean` fail on the persistent runner.
+        if: runner.environment == 'self-hosted'
+        run: |
+          if find . -mindepth 1 ! -user "$(id -u)" -print -quit | grep -q .; then
+            sudo -n chown -R "$(id -u):$(id -g)" . || {
+              echo "::error::$PWD has files not owned by $(id -un); chown them and re-run"
+              exit 1
+            }
+          fi
       - uses: actions/checkout@v4
       - name: Install build dependencies
-        # PAM is loaded at runtime (koon_core::pam), so no libpam0g-dev here.
+        if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev
+      - name: Check build dependencies (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          missing=""
+          for p in $SELF_HOSTED_DEPS; do
+            dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::self-hosted runner lacks:$missing (sudo apt-get install$missing)"
+            exit 1
+          fi
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -40,19 +68,44 @@ jobs:
 
   build:
     name: Release build (7 binaries)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || 'self-hosted' }}
     needs: check
     steps:
+      - name: Reclaim workspace (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if find . -mindepth 1 ! -user "$(id -u)" -print -quit | grep -q .; then
+            sudo -n chown -R "$(id -u):$(id -g)" . || {
+              echo "::error::$PWD has files not owned by $(id -un); chown them and re-run"
+              exit 1
+            }
+          fi
       - uses: actions/checkout@v4
       - name: Install build dependencies
+        if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev
+      - name: Check build dependencies (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          missing=""
+          for p in $SELF_HOSTED_DEPS; do
+            dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::self-hosted runner lacks:$missing (sudo apt-get install$missing)"
+            exit 1
+          fi
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --release --locked
       - name: Stage with install.sh
-        run: scripts/install.sh --prefix /usr --destdir dist/root --bin-dir target/release
+        # Start from an empty staging tree; the runner may be persistent.
+        run: |
+          rm -rf dist
+          scripts/install.sh --prefix /usr --destdir dist/root --bin-dir target/release
       - name: Verify staged binaries
         run: |
           for b in $BINARIES; do
