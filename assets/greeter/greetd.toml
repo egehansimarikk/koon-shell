@@ -1,18 +1,23 @@
 # Example greetd configuration for the Kōon login screen.
 #
 # Install: sudo cp /usr/share/koon-shell/greeter/greetd.toml /etc/greetd/config.toml
+#          sudo cp /usr/share/koon/labwc-greeter.xml /etc/greetd/labwc-greeter.xml
 #          sudo systemctl enable greetd.service   (disable sddm/gdm first)
 #
 # greetd runs the greeter as `user` on `vt`; labwc provides the Wayland
 # compositor and koon-greeter runs as its startup command. After a
 # successful login koon-greeter exits labwc and greetd starts the chosen
 # session (Kōon Desktop by default, see [greeter] in shell.toml).
+#
+# `-c` (a single rc.xml file; `-C` would expect a directory) loads the
+# locked-down kiosk config: without it labwc's default key bindings apply
+# and Super+Enter would open a terminal on the login screen.
 
 [terminal]
 vt = 1
 
 [default_session]
-command = "labwc -s koon-greeter"
+command = "labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter"
 # Account the greeter runs as. The greetd package creates it and the name
 # varies by distribution (e.g. "_greetd" on Debian/PikaOS, "greeter" on
 # Arch); check with `getent passwd | grep greet` and adjust.

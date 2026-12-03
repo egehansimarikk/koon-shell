@@ -33,6 +33,17 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## Yayımlanmamış değişiklikler (v0.1.1'den sonra)
+
+- **Sistem tepsisi** (`koon-panel`). Panel artık oturumun `org.kde.StatusNotifierWatcher` servisi ve tepsi sunucusudur (host). StatusNotifierItem / AppIndicator kullanan arka plan uygulamalarının (Steam, Discord, Tailscale, VPN istemcileri…) ikonları bildirim zilinin solunda görünür. Sol tık uygulamayı etkinleştirir, orta tık ikincil eylemini çalıştırır, sağ tık uygulamanın menüsünü (DBusMenu) Kōon Dark cam efektli bir açılır pencerede gösterir. Bu adı başka bir watcher zaten almışsa panel ona host olarak bağlanır.
+- **`koon-welcome`**: İlk girişte açılan, üç sayfalı karşılama penceresi:
+  - **Dil ve Klavye:** Dil (`TR`/`EN`) ve klavye düzeni (`tr`/`us`) seçilir. Seçim `~/.config/koon/labwc/environment` dosyasına kaydedilir; klavye düzeni hemen değişir, dil bir sonraki girişte uygulanır.
+  - **Kısayollar:** Klavye kısayolları rehberi.
+  - **Sistem ve Sürücüler:** NVIDIA sürücüleri için tek tıkla Secure Boot (MOK) anahtarı kaydı (terminalde `ujust enroll-secure-boot-key` çalıştırır), ayrıca yazılım merkezi ve Flathub kısayolları.
+
+  **Başlangıçta göster** işareti kaldırılana kadar `start-koon-desktop` onu her girişte açar. İşaret kaldırılınca `~/.config/koon/welcome-shown` dosyası oluşturulur. Pencereyi başlatıcıdan (**Welcome to Kōon**) yeniden açabilirsiniz.
+- **Kilitli giriş ekranı.** `assets/greeter/labwc-greeter.xml`, giriş ekranında labwc'nin bütün varsayılan klavye ve fare kısayollarını devre dışı bırakır. Böylece giriş ekranından terminal (`Super+Enter`), kök menü veya pencere değiştirici açılamaz. greetd örneği artık `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter` komutunu çalıştırır.
+
 ## v0.1.1'deki yenilikler
 
 - **`koon-notify`**: Yerel bildirim merkezi. D-Bus üzerinde `org.freedesktop.Notifications` sunucusu olarak çalışır. Bildirimleri sağ üst köşede baloncuk olarak gösterir: aynı anda en fazla üç tane, her birinde ikon, aksiyon butonları ve zaman aşımı çubuğu bulunur. Geçmiş çekmecesinde **Tümünü Temizle** ve **Rahatsız Etme** seçenekleri yer alır.
@@ -47,13 +58,14 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 
 | Crate | Tür | Görev |
 |---|---|---|
-| `koon-core` | kütüphane | Kōon Dark paleti, widget stilleri ve yeniden kullanılabilir widget'lar; sembolik ikonlar ve ikon teması çözümleme; `.desktop` ve Wayland oturumu ayrıştırma; süreç başlatma; `shell.toml` yapılandırması; Unix soket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, bildirim merkezi); ses seviyesi ve çıkış cihazları; ekran parlaklığı; çalışma zamanında yüklenen PAM; kullanıcı hesapları ve avatarlar; `wlr-foreign-toplevel` pencere takibi |
-| `koon-panel` | program | Üst kenara sabit, alan ayıran (exclusive zone) ince durum çubuğu. **Solda** Kōon logosu (başlatıcıyı açar) ve aktif pencere başlığı, **ortada** tarih ve saat, **sağda** bildirim zili (sayı, Rahatsız Etme) ve sistem alanı (ses, ağ, pil) bulunur. Sistem alanına tıklayınca **Hızlı Ayarlar** açılır, üzerinde fare tekerleğini çevirince ses değişir. Ses ve parlaklık **OSD**'sini de panel çizer |
+| `koon-core` | kütüphane | Kōon Dark paleti, widget stilleri ve yeniden kullanılabilir widget'lar; sembolik ikonlar ve ikon teması çözümleme; `.desktop` ve Wayland oturumu ayrıştırma; süreç başlatma; `shell.toml` yapılandırması; Unix soket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, bildirim merkezi, StatusNotifierItem sistem tepsisi); ses seviyesi ve çıkış cihazları; ekran parlaklığı; çalışma zamanında yüklenen PAM; kullanıcı hesapları ve avatarlar; `wlr-foreign-toplevel` pencere takibi; ilk kurulum (oturum dili ve klavyesi, karşılama bayrağı) |
+| `koon-panel` | program | Üst kenara sabit, alan ayıran (exclusive zone) ince durum çubuğu. **Solda** Kōon logosu (başlatıcıyı açar) ve aktif pencere başlığı, **ortada** tarih ve saat, **sağda** sistem tepsisi ikonları (StatusNotifierItem; sağ tık uygulamanın menüsünü açar), bildirim zili (sayı, Rahatsız Etme) ve sistem alanı (ses, ağ, pil) bulunur. Sistem alanına tıklayınca **Hızlı Ayarlar** açılır, üzerinde fare tekerleğini çevirince ses değişir. Ses ve parlaklık **OSD**'sini de panel çizer |
 | `koon-dock` | program | Alt kenarda ortalanmış, yuvarlak köşeli, yarı saydam dock. Sabitlenmiş uygulamaları ve sabitlenmemiş çalışan uygulamaları gösterir; çalışan uygulamalar için gösterge vardır. Tıklama davranışı: çalışmıyorsa başlatır, çalışıyorsa öne getirir, odaktaysa simge durumuna küçültür, birden fazla penceresi varsa aralarında geçiş yapar |
 | `koon-launcher` | program | `Overlay` katmanında, klavyeyi tamamen alan hızlı başlatıcı. Yazdıkça filtreler (ad, açıklama, anahtar kelime, bulanık eşleşme). Açıkken tekrar çağrılırsa kapanır |
 | `koon-notify` | program | Bildirim sunucusu (`org.freedesktop.Notifications`): baloncuklar, geçmiş çekmecesi, Rahatsız Etme |
 | `koon-lock` | program | Oturum kilidi (`ext-session-lock-v1`), PAM ile doğrulama, her monitörde ayrı yüzey |
 | `koon-greeter` | program | greetd giriş ekranı: kullanıcı seçici, oturum seçici, klavye düzeni göstergesi, güç menüsü |
+| `koon-welcome` | program | İlk girişte açılan karşılama penceresi (katman yüzeyi değil, normal pencere): dil ve klavye düzeni, kısayol rehberi, Secure Boot anahtarı kaydı, yazılım merkezi kısayolları |
 
 ### Sistem entegrasyonu
 
@@ -68,6 +80,8 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | Parlaklık | `/sys/class/backlight`'tan okunur, logind `Session.SetBrightness` ile yazılır (yedek: `brightnessctl`). Arka ışığı olmayan makinelerde kaydırıcı gizlenir |
 | Medya | MPRIS2 (`org.mpris.MediaPlayer2.*`), oturum D-Bus'ı |
 | Bildirimler | `org.freedesktop.Notifications` adını `koon-notify` alır. Panel onunla `org.koon.NotificationCenter` arayüzü üzerinden konuşur |
+| Sistem tepsisi | StatusNotifierItem: oturum D-Bus'ında `org.kde.StatusNotifierWatcher` adını `koon-panel` alır; menüler `com.canonical.dbusmenu` üzerinden okunur |
+| Dil, klavye düzeni | `koon-welcome`, labwc'nin `environment` dosyasına `LANG` / `XKB_DEFAULT_LAYOUT` yazar ve `labwc --reconfigure` çalıştırır |
 | Kilitleme | `koon-lock`: `ext-session-lock-v1` + `koon-lock` PAM servisi |
 | Giriş | `koon-greeter` ↔ greetd (`$GREETD_SOCK`) |
 | Aktif pencere, çalışan uygulamalar | Wayland `zwlr_foreign_toplevel_manager_v1` (labwc destekler) |
@@ -104,6 +118,8 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | `foot` (veya `TERMINAL` değişkeni) | terminal kısayolu ve `Terminal=true` uygulamalar | isteğe bağlı |
 | `grim`, `slurp` | ekran görüntüsü | isteğe bağlı |
 | `brightnessctl` | logind izin vermezse parlaklık için yedek | isteğe bağlı |
+| `ujust` (Universal Blue tabanlı imajlar) | `koon-welcome` içinde Secure Boot anahtarı kaydı (yoksa buton devre dışıdır) | isteğe bağlı |
+| `bazaar`, `gnome-software` veya `plasma-discover` | `koon-welcome` içindeki **Open software centre** butonu (yoksa yalnızca Flathub bağlantısı görünür) | isteğe bağlı |
 | Papirus / Adwaita / Breeze ikon teması | uygulama ikonları (`hicolor` ve `pixmaps` yedek olarak kullanılır) | önerilir |
 
 `mako`, `swaylock` ve SDDM artık gerekli değildir.
@@ -113,7 +129,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 ```sh
 git clone https://github.com/egehansimarikk/koon-shell.git
 cd koon-shell
-cargo build --release      # target/release/koon-{panel,dock,launcher,notify,lock,greeter}
+cargo build --release      # target/release/koon-{panel,dock,launcher,notify,lock,greeter,welcome}
 cargo test --workspace
 ```
 
@@ -133,6 +149,7 @@ Kaynak klasöründen çalıştırıldığında betik şunları yapar:
 - `target/release` ve `target/debug` içindeki programları `PATH`'in başına ekler.
 - `assets/labwc/` dosyalarından geçici bir labwc yapılandırması üretir: `$XDG_RUNTIME_DIR/koon-dev/labwc`. Kendi `~/.config` klasörünüze dokunmaz.
 - labwc'yi başlatır ve onun içinde `koon-panel`, `koon-dock` ve `koon-notify`'ı çalıştırır. Bu programlar çökerse yeniden başlatılır.
+- `~/.config/koon/welcome-shown` yoksa `koon-welcome`'u açar. Dil ve klavye ayarları geçici yapılandırmaya yazılır.
 - Günlükleri `$XDG_RUNTIME_DIR/koon-desktop.log` dosyasına yazar.
 
 İç içe pencerede `Super` tuşunu host compositor yakalayabilir. Bu durumda `Alt+Space` kullanın. Çıkmak için Hızlı Ayarlar → güç menüsünden **Log Out** seçin ya da pencereyi kapatın.
@@ -148,6 +165,7 @@ cargo run -p koon-dock
 cargo run -p koon-notify                     # önce mako/dunst'ı kapatın
 notify-send -u critical "Merhaba" "koon-notify'dan"
 cargo run -p koon-greeter                    # greetd olmadan demo modu; Esc ile çıkılır
+cargo run -p koon-welcome                    # karşılama penceresi (normal pencere, her compositor'de)
 ```
 
 > **`koon-lock`'a dikkat:** Oturumunuzu gerçekten kilitler ve yalnızca gerçek şifrenizle açılır. İlk denemeyi iç içe labwc içinde yapın (`Super+L`).
@@ -168,23 +186,26 @@ Oturumu kapatın. Giriş ekranında oturum listesinden **Kōon Desktop**'u seçi
 ```sh
 sudo apt install greetd            # Fedora: sudo dnf install greetd
 sudo cp /usr/share/koon-shell/greeter/greetd.toml /etc/greetd/config.toml
+sudo cp /usr/share/koon/labwc-greeter.xml /etc/greetd/labwc-greeter.xml
 # dosyadaki `user` değerini dağıtımınızın greeter hesabına göre ayarlayın, sonra:
 sudo systemctl disable sddm gdm 2>/dev/null; sudo systemctl enable greetd
 ```
 
-greetd, `labwc -s koon-greeter` komutunu çalıştırır. Başarılı girişten sonra giriş ekranı labwc'yi kapatır ve greetd seçilen oturumu başlatır. Giriş ekranının kendine ait bir kullanıcı yapılandırması olmadığı için `[greeter]` ayarlarını `/etc/xdg/koon/shell.toml` dosyasından okur.
+greetd, `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter` komutunu çalıştırır. Bu labwc yapılandırması kilitlidir: giriş ekranında labwc'nin varsayılan kısayollarının (terminal, kök menü, pencere değiştirici…) hiçbiri çalışmaz. Başarılı girişten sonra giriş ekranı labwc'yi kapatır ve greetd seçilen oturumu başlatır. Giriş ekranının kendine ait bir kullanıcı yapılandırması olmadığı için `[greeter]` ayarlarını `/etc/xdg/koon/shell.toml` dosyasından okur.
 
 ## Kurulum düzeni
 
 `scripts/install.sh` dosyaları şu yerlere kurar (`--prefix /usr` ile):
 
 ```
-/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter}
+/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome}
 /usr/bin/start-koon-desktop
 /usr/share/wayland-sessions/koon-desktop.desktop
 /usr/share/koon-shell/labwc/{rc.xml,autostart,environment,menu.xml,themerc}
 /usr/share/koon-shell/shell.toml
 /usr/share/koon-shell/greeter/greetd.toml
+/usr/share/koon/labwc-greeter.xml          # giriş ekranı kiosk yapılandırması; /etc/greetd/ altına kopyalayın
+/usr/share/applications/koon-welcome.desktop
 /usr/share/themes/Koon-Dark/labwc/themerc
 /usr/share/icons/hicolor/scalable/apps/koon-logo.svg
 /usr/share/licenses/koon-shell/LICENSE
@@ -277,7 +298,7 @@ Ortam değişkenleri: `KOON_ICON_THEME` (ikon teması), `KOON_WALLPAPER` (duvar 
 
 ## Kōon OS entegrasyonu
 
-`v*` biçiminde bir etiket gönderildiğinde [`release.yml`](.github/workflows/release.yml) workflow'u testleri çalıştırır, altı programın release derlemesini alır, `scripts/install.sh` ile hazırlar ve `koon-shell-linux-x86_64.tar.gz` arşivini (yanında `.sha256` ile) GitHub Release'e yükler. Arşiv `usr/` ağacını ve `etc/pam.d/koon-lock` dosyasını içerir, yani doğrudan `/` dizinine açılabilir.
+`v*` biçiminde bir etiket gönderildiğinde [`release.yml`](.github/workflows/release.yml) workflow'u testleri çalıştırır, yedi programın release derlemesini alır, `scripts/install.sh` ile hazırlar ve `koon-shell-linux-x86_64.tar.gz` arşivini (yanında `.sha256` ile) GitHub Release'e yükler. Arşiv `usr/` ağacını ve `etc/pam.d/koon-lock` dosyasını içerir, yani doğrudan `/` dizinine açılabilir.
 
 Yeni sürüm yayınlamak için:
 
@@ -317,6 +338,7 @@ modules:
         && rm /tmp/koon-shell.tar.gz
       # Kōon giriş ekranı (`user` değerini imajın greeter hesabına göre ayarlayın)
       - cp /usr/share/koon-shell/greeter/greetd.toml /etc/greetd/config.toml
+      - cp /usr/share/koon/labwc-greeter.xml /etc/greetd/labwc-greeter.xml
 
   - type: systemd
     system:
@@ -350,17 +372,19 @@ koon-shell/
 │   │   ├── keyboard.rs           # Caps Lock, klavye düzeni
 │   │   ├── locale.rs             # yerelleştirilmiş tarih
 │   │   ├── toplevel.rs           # wlr-foreign-toplevel takibi
-│   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center}.rs
-│   ├── koon-panel/src/{main,quick_settings,osd,ctl}.rs
+│   │   ├── setup.rs              # ilk kurulum: oturum ortamı, karşılama bayrağı
+│   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,tray}.rs
+│   ├── koon-panel/src/{main,quick_settings,tray,osd,ctl}.rs
 │   ├── koon-dock/src/main.rs
 │   ├── koon-launcher/src/main.rs
 │   ├── koon-notify/src/{main,server,notification}.rs
 │   ├── koon-lock/src/main.rs
-│   └── koon-greeter/src/{main,greetd}.rs
+│   ├── koon-greeter/src/{main,greetd}.rs
+│   └── koon-welcome/src/{main,strings}.rs
 ├── assets/
-│   ├── session/{start-koon-desktop,koon-desktop.desktop}
+│   ├── session/{start-koon-desktop,koon-desktop.desktop,koon-welcome.desktop}
 │   ├── labwc/{rc.xml,autostart,environment,menu.xml,themerc}
-│   ├── greeter/greetd.toml
+│   ├── greeter/{greetd.toml,labwc-greeter.xml}
 │   ├── pam/koon-lock
 │   ├── config/shell.toml
 │   └── icons/koon-logo.svg
@@ -374,7 +398,7 @@ koon-shell/
 - Kilit ve giriş ekranı duvar kâğıdını koyu bir katmanın altında gösterir. Gerçek bulanıklaştırma (blur) henüz yok.
 - Bildirim ve albüm görselleri yalnızca yerel dosyalardan yüklenir. `http(s)` adresli görsellerin yerine yer tutucu gösterilir.
 - Giriş ekranı klavye düzenini gösterir ama henüz değiştiremez. Düzeni `XKB_DEFAULT_LAYOUT` veya `localectl` ile ayarlayın.
-- Sistem tepsisi (StatusNotifierItem) henüz yok.
+- Tepsi menüsü ikonun altında değil, sağ üst köşede açılır; alt menüler iç içe (girintili) gösterilir. XEmbed tepsi ikonları (eski X11 uygulamaları) desteklenmez.
 - Arayüz metinleri İngilizce. Tarih biçimi sistem diline göre yerelleştirilir.
 - `Cargo.toml` dosyasında `winit-core`/`winit-common` için geçici bir sürüm sabitlemesi var. Nedeni ve kaldırılma koşulu `CLAUDE.md` dosyasında açıklanıyor.
 

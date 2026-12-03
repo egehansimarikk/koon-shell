@@ -3,8 +3,9 @@
 #
 #   start-koon-desktop                 start labwc with the Kōon shell
 #   start-koon-desktop --components    (internal) supervise koon-panel,
-#                                      koon-dock and koon-notify; labwc runs
-#                                      this via -s
+#                                      koon-dock and koon-notify, and open
+#                                      koon-welcome on first login; labwc
+#                                      runs this via -s
 #
 # Works both installed (/usr/bin) and straight from a source checkout
 # (assets/session/start-koon-desktop). From a checkout, binaries from
@@ -18,6 +19,10 @@
 #   KOON_LABWC_DIR   labwc config directory to use as-is
 #   KOON_SHARE       directory containing labwc/ (and shell.toml)
 #   KOON_LOG         log file (default: $XDG_RUNTIME_DIR/koon-desktop.log)
+#
+# Exported to the session:
+#   KOON_LABWC_CONFIG_DIR  the labwc config directory in use (koon-welcome
+#                          writes the language/keyboard settings there)
 
 set -euo pipefail
 
@@ -84,6 +89,12 @@ if [[ "${1:-}" == "--components" ]]; then
     # Notification centre (org.freedesktop.Notifications). It exits cleanly
     # if another daemon already owns the name, so it is never restarted then.
     supervise koon-notify &
+    # First-login welcome: a one-shot app, not supervised. Unticking "Show
+    # at startup" in it creates the flag file and stops this.
+    welcome_flag="${XDG_CONFIG_HOME:-$HOME/.config}/koon/welcome-shown"
+    if [[ ! -e "$welcome_flag" ]] && command -v koon-welcome >/dev/null 2>&1; then
+        koon-welcome &
+    fi
     wait
     exit 0
 fi
@@ -131,6 +142,7 @@ else
 fi
 
 log "config: $config_dir  share: $KOON_SHARE  log: $KOON_LOG"
+export KOON_LABWC_CONFIG_DIR="$config_dir"
 
 # Run the component supervisor once labwc is up (WAYLAND_DISPLAY is set by
 # then). printf %q keeps paths with spaces intact through labwc's sh -c.

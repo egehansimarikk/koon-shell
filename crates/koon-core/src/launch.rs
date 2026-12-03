@@ -51,6 +51,19 @@ pub fn spawn_shell(cmdline: &str, cwd: Option<&Path>) -> io::Result<()> {
     }
 }
 
+/// Full path of executable `name` in `$PATH`, if any. Cheap enough to call
+/// while building UI state (a few `stat`s).
+pub fn find_in_path(name: &str) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+}
+
 /// Launch a desktop entry, wrapping terminal apps in `terminal`.
 pub fn launch_entry(entry: &DesktopEntry, terminal: &str) -> io::Result<()> {
     let exec = strip_field_codes(&entry.exec);

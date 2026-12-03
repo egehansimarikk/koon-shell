@@ -36,7 +36,7 @@ done
 
 root="${destdir%/}$prefix"
 etc_root="${destdir%/}$sysconfdir"
-binaries=(koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter)
+binaries=(koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-welcome)
 
 # source → destination (relative to $root), and mode
 manifest=(
@@ -50,6 +50,8 @@ manifest=(
     "assets/labwc/themerc|share/themes/Koon-Dark/labwc/themerc|644"
     "assets/config/shell.toml|share/koon-shell/shell.toml|644"
     "assets/greeter/greetd.toml|share/koon-shell/greeter/greetd.toml|644"
+    "assets/greeter/labwc-greeter.xml|share/koon/labwc-greeter.xml|644"
+    "assets/session/koon-welcome.desktop|share/applications/koon-welcome.desktop|644"
     "assets/icons/koon-logo.svg|share/icons/hicolor/scalable/apps/koon-logo.svg|644"
     "LICENSE|share/licenses/koon-shell/LICENSE|644"
     "README.md|share/doc/koon-shell/README.md|644"
@@ -74,6 +76,7 @@ if (( uninstall )); then
     done
     rmdir --ignore-fail-on-non-empty \
         "$root/share/koon-shell/labwc" "$root/share/koon-shell/greeter" "$root/share/koon-shell" \
+        "$root/share/koon" \
         "$root/share/themes/Koon-Dark/labwc" "$root/share/themes/Koon-Dark" \
         "$root/share/licenses/koon-shell" "$root/share/doc/koon-shell" 2>/dev/null || true
     exit 0

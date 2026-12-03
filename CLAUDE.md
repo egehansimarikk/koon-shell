@@ -7,7 +7,8 @@ root `Cargo.toml`; crates inherit it with `<field>.workspace = true`.
 Pure-Rust Wayland desktop shell for Kōon OS, currently **v0.1.1**. `labwc` is
 the compositor (floating windows); our components are `wlr-layer-shell`
 clients built with **iced 0.14 + iced_layershell 0.19**, except `koon-lock`
-(`ext-session-lock-v1` via **iced_sessionlock 0.19**). No external desktop
+(`ext-session-lock-v1` via **iced_sessionlock 0.19**) and `koon-welcome` (a
+regular xdg window via plain `iced::application`, app id `koon-welcome`). No external desktop
 helpers: `koon-notify` replaces mako, `koon-lock` swaylock, `koon-greeter`
 (greetd) SDDM/GDM.
 
@@ -16,20 +17,27 @@ helpers: `koon-notify` replaces mako, `koon-lock` swaylock, `koon-greeter`
 ```
 crates/koon-core      lib: theme + widgets, icons, .desktop/session parsing,
                       launching, config, IPC, D-Bus (NetworkManager/UPower/
-                      logind/BlueZ/power-profiles/MPRIS2/notify centre), audio
-                      + sinks, brightness, PAM (dlopen), users, keyboard, toplevels
-crates/koon-panel     bin (daemon): top bar + Quick Settings popover + click
-                      catcher + OSD surfaces; `--ctl <cmd>` IPC client
+                      logind/BlueZ/power-profiles/MPRIS2/notify centre/SNI tray
+                      watcher+host), audio + sinks, brightness, PAM (dlopen),
+                      users, keyboard, toplevels, `setup` (session env file,
+                      welcome flag)
+crates/koon-panel     bin (daemon): top bar (+ system tray strip) + Quick
+                      Settings / tray-menu popovers + click catcher + OSD
+                      surfaces; `--ctl <cmd>` IPC client
 crates/koon-dock      bin: bottom floating dock (Bottom anchor, resizes itself)
 crates/koon-launcher  bin: Overlay launcher, exclusive keyboard, toggles via IPC
 crates/koon-notify    bin (daemon, Background start): org.freedesktop.Notifications
                       server + org.koon.NotificationCenter; toasts + drawer
 crates/koon-lock      bin: ext-session-lock-v1 lock screen, PAM auth
 crates/koon-greeter   bin: greetd greeter (full-screen Overlay layer surface)
-assets/session/       start-koon-desktop (session script), koon-desktop.desktop
+crates/koon-welcome   bin: first-login welcome window (language/keyboard,
+                      shortcuts, Secure Boot MOK enrolment, app store)
+assets/session/       start-koon-desktop (session script), koon-desktop.desktop,
+                      koon-welcome.desktop
 assets/labwc/         rc.xml, autostart, environment, menu.xml, themerc
 assets/config/        shell.toml (documented default user config)
-assets/greeter/       greetd.toml example (`labwc -s koon-greeter`)
+assets/greeter/       greetd.toml example, labwc-greeter.xml (kiosk rc.xml:
+                      `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter`)
 assets/pam/           koon-lock PAM service (installed to /etc/pam.d)
 scripts/install.sh    the only place that defines the install layout (CI uses it)
 ```
@@ -77,10 +85,12 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   `#[to_layer_message(multi)]`: open surfaces with `Message::NewLayerShell`,
   close with `Message::RemoveWindow(id)`, track ids and clear them on
   `window::close_events()`. Popovers use exclusive zone 0 so the compositor
-  keeps them clear of the panel/dock.
-- Self-sizing surfaces (Quick Settings, toast stack) give every row a fixed
-  height and compute the surface height from the same constants; keep the
-  view and the height function in sync.
+  keeps them clear of the panel/dock. In the panel, Quick Settings and the
+  tray menu share one click catcher and only one of them is open at a time:
+  each `close_*` removes the catcher only if the other popover is closed.
+- Self-sizing surfaces (Quick Settings, tray menu, toast stack) give every
+  row a fixed height and compute the surface height from the same constants;
+  keep the view and the height function in sync.
 - koon-lock: `#[to_session_message]`; unlock only via `Task::done(Message::UnLock)`
   after a successful PAM check. Never unlock on errors.
 - D-Bus: zbus **5** (kept at one major version with the rest of the tree);
@@ -105,6 +115,17 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   nested test sessions don't collide with the real one.
 - The panel/dock/notify are started by `start-koon-desktop --components`
   (labwc `-s`), not by labwc's `autostart`; don't add them there.
+- The panel owns `org.kde.StatusNotifierWatcher` (`dbus::tray::stream`). If
+  another process holds the name it runs as a host of that watcher and
+  takes over when it leaves. Smoke-test SNI changes on a private bus:
+  `dbus-run-session -- <binary>` with a fake item registering itself.
+- labwc loads its **default** key/mouse bindings whenever rc.xml defines
+  none, so `labwc-greeter.xml` keeps one harmless placeholder binding per
+  section. `-c` takes an rc.xml file, `-C` a directory.
+- `start-koon-desktop` exports `KOON_LABWC_CONFIG_DIR` (the labwc config in
+  use); `koon_core::setup` writes `LANG`/`XKB_DEFAULT_LAYOUT` there, so a
+  source-checkout session edits its throwaway copy. It opens `koon-welcome`
+  (unsupervised) unless `~/.config/koon/welcome-shown` exists.
 - `koon-notify` exits with status 0 if another daemon owns
   `org.freedesktop.Notifications`, so the supervisor doesn't restart it.
 - Media keys call `koon-panel --ctl …` (IPC socket `panel`); without a
@@ -120,11 +141,12 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 ## Releasing
 
 Push a `vX.Y.Z` tag → `.github/workflows/release.yml` builds, stages with
-`scripts/install.sh --prefix /usr --destdir dist/root`, checks that all six
+`scripts/install.sh --prefix /usr --destdir dist/root`, checks that all seven
 binaries (`koon-panel`, `koon-dock`, `koon-launcher`, `koon-notify`,
-`koon-lock`, `koon-greeter`) are there, and uploads
+`koon-lock`, `koon-greeter`, `koon-welcome`) and
+`usr/share/koon/labwc-greeter.xml` are there, and uploads
 `koon-shell-linux-x86_64.tar.gz` (`usr/` + `etc/pam.d/koon-lock`) to the
 GitHub Release. CI runs the same staging on every push. Bump
 `workspace.package.version` in the root `Cargo.toml` first. If you add a
-binary, update `binaries=(…)` in `install.sh` and `BINARIES` in both
-workflows.
+binary, update `binaries=(…)` in `install.sh`, `BINARIES` in both
+workflows, and the logging filter in `koon_core::init_logging`.

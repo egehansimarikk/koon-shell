@@ -6,8 +6,8 @@
 
 use iced::border::Radius;
 use iced::widget::{
-    button, container, progress_bar, scrollable, slider as iced_slider, svg, text_input,
-    toggler as iced_toggler,
+    button, checkbox as iced_checkbox, container, progress_bar, scrollable, slider as iced_slider,
+    svg, text_input, toggler as iced_toggler,
 };
 use iced::{Background, Border, Color, Gradient, Radians, Shadow, Theme, Vector, gradient};
 
@@ -97,6 +97,15 @@ pub fn theme() -> Theme {
 pub fn transparent_surface<S>(_state: &S, _theme: &Theme) -> iced::theme::Style {
     iced::theme::Style {
         background_color: Color::TRANSPARENT,
+        text_color: TEXT,
+    }
+}
+
+/// Opaque Kōon Dark background for regular (xdg) windows such as
+/// `koon-welcome`.
+pub fn window_surface<S>(_state: &S, _theme: &Theme) -> iced::theme::Style {
+    iced::theme::Style {
+        background_color: BASE,
         text_color: TEXT,
     }
 }
@@ -374,6 +383,39 @@ pub fn toggler(_theme: &Theme, status: iced_toggler::Status) -> iced_toggler::St
         text_color: Some(TEXT),
         border_radius: None,
         padding_ratio: 0.12,
+    }
+}
+
+/// Check box in the accent colour.
+pub fn checkbox(_theme: &Theme, status: iced_checkbox::Status) -> iced_checkbox::Style {
+    let (checked, hovered) = match status {
+        iced_checkbox::Status::Active { is_checked } => (is_checked, false),
+        iced_checkbox::Status::Hovered { is_checked } => (is_checked, true),
+        iced_checkbox::Status::Disabled { is_checked } => (is_checked, false),
+    };
+    let background = match (checked, hovered) {
+        (true, false) => ACCENT,
+        (true, true) => hex(0x9d8cff, 0.85),
+        (false, false) => hex(0xffffff, 0.06),
+        (false, true) => hex(0xffffff, 0.12),
+    };
+    iced_checkbox::Style {
+        background: Background::Color(background),
+        icon_color: BASE,
+        border: Border {
+            color: if checked { ACCENT } else { BORDER_STRONG },
+            width: 1.0,
+            radius: Radius::from(5.0),
+        },
+        text_color: Some(TEXT),
+    }
+}
+
+/// One-pixel hairline between menu groups (use on a 1 px tall container).
+pub fn divider(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BORDER_STRONG)),
+        ..container::Style::default()
     }
 }
 

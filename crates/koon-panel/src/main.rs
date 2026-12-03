@@ -3,13 +3,15 @@
 //!
 //! Left: Kōon logo (opens the launcher) and the focused window's title.
 //! Centre: date and clock.
-//! Right: notification bell, then the system area (volume, network,
-//! battery). Clicking the system area opens **Quick Settings**; scrolling
-//! over it changes the volume.
+//! Right: system tray icons (StatusNotifierItem, see [`tray`]), the
+//! notification bell, then the system area (volume, network, battery).
+//! Clicking the system area opens **Quick Settings**; scrolling over it
+//! changes the volume.
 //!
 //! The panel runs as an iced_layershell daemon so it can own several
-//! layer surfaces: the bar itself, the Quick Settings popover (with a
-//! transparent click-catcher behind it) and the volume/brightness OSD.
+//! layer surfaces: the bar itself, the Quick Settings popover or a tray
+//! menu (with a shared transparent click-catcher behind it) and the
+//! volume/brightness OSD.
 //!
 //! `koon-panel --ctl <command>` forwards a command to the running panel
 //! (media keys in labwc's `rc.xml` use it); see [`ctl`].
@@ -17,6 +19,7 @@
 mod ctl;
 mod osd;
 mod quick_settings;
+mod tray;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,7 +30,7 @@ use iced::widget::{Space, button, container, mouse_area, row, svg, text};
 use iced::window::Id;
 use iced::{Alignment, Element, Event, Length, Subscription, Task, event, mouse};
 use iced_layershell::build_pattern::daemon;
-use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer};
+use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
 use koon_core::audio::{self, Volume};
@@ -38,6 +41,7 @@ use koon_core::dbus::mpris::MediaCommand;
 use koon_core::dbus::network::{self, AccessPoint, NetworkStatus};
 use koon_core::dbus::notify_center::{self, CenterState};
 use koon_core::dbus::session::SessionAction;
+use koon_core::dbus::tray::{MenuEntry, TrayEvent, TrayItem};
 use koon_core::icons::{self, symbolic};
 use koon_core::ipc;
 use koon_core::theme::{self, metrics, palette};
@@ -134,6 +138,20 @@ enum Message {
     Osd(OsdKind, Option<u8>, bool),
     OsdTimeout(u64),
 
+    // System tray
+    Tray(TrayEvent),
+    /// Left click on a tray icon (by item key).
+    TrayActivate(String),
+    TrayActivated(String, Result<(), String>),
+    /// Middle click.
+    TraySecondary(String),
+    /// Right click: fetch and show the item's menu.
+    TrayMenuOpen(String),
+    TrayMenuLoaded(String, Result<Vec<MenuEntry>, String>),
+    TrayMenuClick(i32),
+    /// Click on the catcher: close Quick Settings and any tray menu.
+    ClosePopovers,
+
     // Quick Settings
     ToggleQuickSettings,
     CloseQuickSettings,
@@ -180,6 +198,9 @@ struct Panel {
     qs_surface: Option<Id>,
     qs_height: u32,
     catcher: Option<Id>,
+    tray_items: Arc<Vec<TrayItem>>,
+    tray_menu: Option<tray::TrayMenu>,
+    tray_surface: Option<Id>,
     osd_surface: Option<Id>,
     osd: Option<(OsdKind, u8, bool)>,
     osd_generation: u64,
@@ -198,6 +219,9 @@ impl Panel {
             qs_surface: None,
             qs_height: 0,
             catcher: None,
+            tray_items: Arc::default(),
+            tray_menu: None,
+            tray_surface: None,
             osd_surface: None,
             osd: None,
             osd_generation: 0,
@@ -212,6 +236,7 @@ impl Panel {
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             iced::time::every(interval).map(|_| Message::Refresh),
             Subscription::run(toplevel::stream).map(Message::Toplevel),
+            Subscription::run(koon_core::dbus::tray::stream).map(Message::Tray),
             Subscription::run_with(IPC_NAME, ipc::listen).map(Message::Ipc),
             iced::window::close_events().map(Message::WindowClosed),
             event::listen_with(|event, _status, id| match event {
@@ -295,6 +320,7 @@ impl Panel {
                 }
             }
             Message::Escape(id) if Some(id) == self.qs_surface => self.close_quick_settings(),
+            Message::Escape(id) if Some(id) == self.tray_surface => self.close_tray_menu(),
             Message::Escape(_) => Task::none(),
             Message::WindowClosed(id) => {
                 if Some(id) == self.qs_surface {
@@ -306,6 +332,10 @@ impl Panel {
                 if Some(id) == self.osd_surface {
                     self.osd_surface = None;
                 }
+                if Some(id) == self.tray_surface {
+                    self.tray_surface = None;
+                    self.tray_menu = None;
+                }
                 Task::none()
             }
             Message::Done(result) => {
@@ -314,6 +344,19 @@ impl Panel {
                 }
                 Task::batch([Task::done(Message::Refresh), Task::done(Message::QsRefresh)])
             }
+            Message::ClosePopovers => {
+                // Quick Settings first: it keeps the catcher while a tray
+                // menu is open, and closing the menu then removes it.
+                let qs = self.close_quick_settings();
+                Task::batch([qs, self.close_tray_menu()])
+            }
+            message @ (Message::Tray(_)
+            | Message::TrayActivate(_)
+            | Message::TrayActivated(..)
+            | Message::TraySecondary(_)
+            | Message::TrayMenuOpen(_)
+            | Message::TrayMenuLoaded(..)
+            | Message::TrayMenuClick(_)) => self.update_tray(message),
             message => self.update_quick_settings(message),
         }
     }
@@ -337,6 +380,8 @@ impl Panel {
     fn view(&self, id: Id) -> Element<'_, Message> {
         if Some(id) == self.qs_surface {
             self.quick_settings_view()
+        } else if Some(id) == self.tray_surface {
+            self.tray_menu_view()
         } else if Some(id) == self.catcher {
             mouse_area(
                 container(Space::new())
@@ -344,7 +389,7 @@ impl Panel {
                     .height(Length::Fill)
                     .style(theme::click_catcher),
             )
-            .on_press(Message::CloseQuickSettings)
+            .on_press(Message::ClosePopovers)
             .into()
         } else if Some(id) == self.osd_surface {
             self.osd_view()
@@ -371,6 +416,9 @@ impl Panel {
         .align_y(Alignment::Center);
 
         let mut right = row![].spacing(2).align_y(Alignment::Center);
+        if let Some(tray) = self.tray_strip() {
+            right = right.push(tray);
+        }
         if let Some(bell) = self.bell() {
             right = right.push(bell);
         }
@@ -517,6 +565,21 @@ impl Panel {
             })
             .on_press(Message::ToggleQuickSettings);
         mouse_area(area).on_scroll(Message::VolumeScroll).into()
+    }
+}
+
+/// The transparent full-screen surface behind a popover (Quick Settings or a
+/// tray menu) that closes it on outside clicks. Exclusive zone 0 keeps it
+/// clear of the panel and dock, which stay usable.
+pub(crate) fn catcher_settings() -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((0, 0)),
+        layer: Layer::Top,
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        exclusive_zone: None,
+        keyboard_interactivity: KeyboardInteractivity::None,
+        namespace: Some("koon-panel-catcher".into()),
+        ..Default::default()
     }
 }
 

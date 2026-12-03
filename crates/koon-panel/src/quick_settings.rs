@@ -220,24 +220,17 @@ impl Panel {
         }
         self.qs_height = self.qs.height();
 
-        // A transparent full-screen surface behind the popover closes it on
-        // outside clicks. Exclusive zone 0 keeps it clear of the panel and
-        // dock, which stay usable.
+        // Only one popover at a time; with Quick Settings not yet open,
+        // closing the tray menu also drops the old catcher.
+        let close_tray = self.close_tray_menu();
         let catcher = iced::window::Id::unique();
         self.catcher = Some(catcher);
         let qs = iced::window::Id::unique();
         self.qs_surface = Some(qs);
         Task::batch([
+            close_tray,
             Task::done(Message::NewLayerShell {
-                settings: NewLayerShellSettings {
-                    size: Some((0, 0)),
-                    layer: Layer::Top,
-                    anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-                    exclusive_zone: None,
-                    keyboard_interactivity: KeyboardInteractivity::None,
-                    namespace: Some("koon-panel-catcher".into()),
-                    ..Default::default()
-                },
+                settings: crate::catcher_settings(),
                 id: catcher,
             }),
             Task::done(Message::NewLayerShell {
@@ -264,9 +257,13 @@ impl Panel {
         let mut tasks = Vec::new();
         if let Some(id) = self.qs_surface.take() {
             tasks.push(Task::done(Message::RemoveWindow(id)));
-        }
-        if let Some(id) = self.catcher.take() {
-            tasks.push(Task::done(Message::RemoveWindow(id)));
+            // A tray menu can't be open with Quick Settings, but keep the
+            // shared catcher if it is.
+            if self.tray_surface.is_none()
+                && let Some(catcher) = self.catcher.take()
+            {
+                tasks.push(Task::done(Message::RemoveWindow(catcher)));
+            }
         }
         Task::batch(tasks)
     }

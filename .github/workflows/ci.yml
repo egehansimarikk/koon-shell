@@ -8,7 +8,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # Every binary scripts/install.sh ships; keep in sync with it.
-  BINARIES: koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter
+  BINARIES: koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-welcome
 
 jobs:
   check:
@@ -34,12 +34,12 @@ jobs:
       - name: Validate XML and TOML
         run: |
           python3 -c "import xml.dom.minidom,sys; [xml.dom.minidom.parse(f) for f in sys.argv[1:]]" \
-            assets/labwc/rc.xml assets/labwc/menu.xml
+            assets/labwc/rc.xml assets/labwc/menu.xml assets/greeter/labwc-greeter.xml
           python3 -c "import tomllib,sys; [tomllib.load(open(f,'rb')) for f in sys.argv[1:]]" \
             assets/config/shell.toml assets/greeter/greetd.toml
 
   build:
-    name: Release build (6 binaries)
+    name: Release build (7 binaries)
     runs-on: ubuntu-24.04
     needs: check
     steps:
@@ -59,6 +59,7 @@ jobs:
             test -x "dist/root/usr/bin/$b" || { echo "missing $b"; exit 1; }
           done
           test -f dist/root/etc/pam.d/koon-lock
+          test -f dist/root/usr/share/koon/labwc-greeter.xml
           ldd dist/root/usr/bin/koon-lock
       - uses: actions/upload-artifact@v4
         with:

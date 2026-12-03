@@ -1808,6 +1808,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "koon-welcome"
+version = "0.1.1"
+dependencies = [
+ "iced",
+ "koon-core",
+ "log",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

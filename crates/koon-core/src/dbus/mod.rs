@@ -2,8 +2,8 @@
 //!
 //! System bus: NetworkManager (status, Wi-Fi), UPower (battery), logind
 //! (power actions, brightness), BlueZ (Bluetooth), power-profiles-daemon.
-//! Session bus: MPRIS2 media players and the `koon-notify` notification
-//! centre.
+//! Session bus: MPRIS2 media players, the `koon-notify` notification
+//! centre and the StatusNotifierItem system tray (watcher + host).
 //!
 //! All calls are async and must run on the tokio runtime iced provides
 //! (`iced` is built with the `tokio` feature). One connection per bus is
@@ -18,6 +18,7 @@ pub mod network;
 pub mod notify_center;
 pub mod power_profiles;
 pub mod session;
+pub mod tray;
 
 use tokio::sync::OnceCell;
 use zbus::proxy::CacheProperties;

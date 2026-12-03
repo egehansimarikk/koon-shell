@@ -214,7 +214,8 @@ pub fn wallpaper_path(configured: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-fn config_home() -> PathBuf {
+/// `$XDG_CONFIG_HOME`, else `~/.config`.
+pub(crate) fn config_home() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)

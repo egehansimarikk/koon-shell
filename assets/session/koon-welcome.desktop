@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to Kōon
+Name[tr]=Kōon'a Hoş Geldiniz
+Comment=Language, keyboard, shortcuts and drivers
+Comment[tr]=Dil, klavye, kısayollar ve sürücüler
+Exec=koon-welcome
+Icon=koon-logo
+Terminal=false
+Categories=Settings;
+StartupWMClass=koon-welcome

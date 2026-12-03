@@ -139,12 +139,23 @@ impl IconHandle {
     /// Resolve an icon from a desktop entry's `Icon=` value.
     pub fn from_icon_name(name: Option<&str>, size: u16) -> Self {
         match name.and_then(|n| lookup(n, size)) {
-            Some(path) if path.extension().is_some_and(|e| e == "svg" || e == "svgz") => {
-                IconHandle::Svg(svg::Handle::from_path(path))
-            }
-            Some(path) => IconHandle::Raster(image::Handle::from_path(path)),
+            Some(path) => Self::from_path(path),
             None => IconHandle::Fallback,
         }
+    }
+
+    /// An icon file on disk (SVG or a raster format).
+    pub fn from_path(path: PathBuf) -> Self {
+        if path.extension().is_some_and(|e| e == "svg" || e == "svgz") {
+            IconHandle::Svg(svg::Handle::from_path(path))
+        } else {
+            IconHandle::Raster(image::Handle::from_path(path))
+        }
+    }
+
+    /// Raw RGBA8 pixels (`width * height * 4` bytes).
+    pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        IconHandle::Raster(image::Handle::from_rgba(width, height, rgba))
     }
 
     pub fn view<'a, M: 'a>(&self, size: f32) -> Element<'a, M> {
@@ -194,23 +205,40 @@ fn themes() -> Vec<String> {
     themes
 }
 
-/// Find the best file for icon `name` at roughly `size` pixels.
+/// Icon-theme contexts probed by [`lookup`] (application icons).
+const APP_CONTEXTS: &[&str] = &["apps"];
+/// Contexts probed by [`lookup_status`]: tray icons live in `status` or
+/// `panel` (Papirus) as often as in `apps`.
+const STATUS_CONTEXTS: &[&str] = &["status", "panel", "apps", "devices"];
+
+/// Find the best file for application icon `name` at roughly `size` pixels.
 pub fn lookup(name: &str, size: u16) -> Option<PathBuf> {
-    type Cache = Mutex<HashMap<(String, u16), Option<PathBuf>>>;
+    lookup_cached(name, size, APP_CONTEXTS)
+}
+
+/// Like [`lookup`], but for status/tray icons (`status`, `panel`, `apps`
+/// and `devices` contexts).
+pub fn lookup_status(name: &str, size: u16) -> Option<PathBuf> {
+    lookup_cached(name, size, STATUS_CONTEXTS)
+}
+
+fn lookup_cached(name: &str, size: u16, contexts: &'static [&'static str]) -> Option<PathBuf> {
+    type Cache = Mutex<HashMap<(String, u16, usize), Option<PathBuf>>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    let key = (name.to_string(), size);
+    // The context list is a static, so its address identifies it.
+    let key = (name.to_string(), size, contexts.as_ptr() as usize);
     if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
         return hit;
     }
-    let found = lookup_uncached(name, size);
+    let found = lookup_uncached(name, size, contexts);
     if let Ok(mut c) = cache.lock() {
         c.insert(key, found.clone());
     }
     found
 }
 
-fn lookup_uncached(name: &str, size: u16) -> Option<PathBuf> {
+fn lookup_uncached(name: &str, size: u16, contexts: &[&str]) -> Option<PathBuf> {
     let as_path = Path::new(name);
     if as_path.is_absolute() {
         return as_path.exists().then(|| as_path.to_path_buf());
@@ -222,13 +250,7 @@ fn lookup_uncached(name: &str, size: u16) -> Option<PathBuf> {
         .or_else(|| name.strip_suffix(".xpm"))
         .unwrap_or(name);
 
-    let sizes = preferred_sizes(size);
-    let mut subdirs: Vec<String> = vec!["scalable/apps".into()];
-    for s in &sizes {
-        subdirs.push(format!("{s}x{s}/apps")); // hicolor, Papirus, Adwaita
-        subdirs.push(format!("apps/{s}")); // breeze
-    }
-    subdirs.push("symbolic/apps".into());
+    let subdirs = theme_subdirs(size, contexts);
 
     let bases = icon_base_dirs();
     for theme in themes() {
@@ -256,6 +278,38 @@ fn lookup_uncached(name: &str, size: u16) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Find icon `name` inside one directory: directly in it, or in an
+/// icon-theme layout below it (`22x22/apps/…`, `hicolor/22x22/status/…`).
+/// Used for a tray item's private `IconThemePath`; not cached.
+pub fn lookup_in_dir(dir: &Path, name: &str, size: u16) -> Option<PathBuf> {
+    let mut candidates = vec![dir.to_path_buf()];
+    for sub in theme_subdirs(size, STATUS_CONTEXTS) {
+        candidates.push(dir.join(&sub));
+        candidates.push(dir.join("hicolor").join(&sub));
+    }
+    candidates.into_iter().find_map(|base| {
+        ["svg", "png"]
+            .into_iter()
+            .map(|ext| base.join(format!("{name}.{ext}")))
+            .find(|c| c.is_file())
+    })
+}
+
+/// Sub-directories of an icon theme to probe for `contexts`, best size first.
+fn theme_subdirs(size: u16, contexts: &[&str]) -> Vec<String> {
+    let sizes = preferred_sizes(size);
+    let mut subdirs = Vec::new();
+    for ctx in contexts {
+        subdirs.push(format!("scalable/{ctx}"));
+        for s in &sizes {
+            subdirs.push(format!("{s}x{s}/{ctx}")); // hicolor, Papirus, Adwaita
+            subdirs.push(format!("{ctx}/{s}")); // breeze
+        }
+        subdirs.push(format!("symbolic/{ctx}"));
+    }
+    subdirs
 }
 
 /// Sizes to probe, closest-but-not-smaller first, then larger, then smaller.
