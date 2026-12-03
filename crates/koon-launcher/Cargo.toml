@@ -13,4 +13,5 @@ koon-core.workspace = true
 iced.workspace = true
 iced_layershell.workspace = true
 log.workspace = true
+tokio.workspace = true
 

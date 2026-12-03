@@ -7,19 +7,39 @@
 //! player), and a footer with battery and the power menu. Wi-Fi and
 //! Bluetooth have detail views for picking networks and devices.
 //!
+//! The Bluetooth view scans for devices while it is open (BlueZ
+//! `StartDiscovery`, stopped after [`SCAN_WINDOW`], on Back and when the
+//! card closes; the header's Scan button starts a new round). It lists
+//! "My Devices" (paired: click to connect / disconnect, battery level,
+//! a ⋮ button to forget) above "Available Devices" (discovered ones with a
+//! real name: click to pair, trust and connect; the device then moves up).
+//!
 //! The surface sizes itself to its content: every row has a fixed height
 //! and [`QuickSettings::height`] adds them up the same way the view lays
 //! them out.
+//!
+//! Motion (all [`koon_core::anim`]): the card opens and closes with an
+//! [`anim::Popover`] spring; its height springs to every new content height
+//! (the surface grows at once and shrinks only after the card has settled,
+//! so it is never resized per frame); the output list and the power menu
+//! unfold with [`anim::reveal`]; switching to the Wi-Fi / Bluetooth views
+//! cross-fades with a short slide; tiles cross-fade their on/off colours in
+//! 180 ms, glow on hover and dip when pressed; sliders glide to new levels
+//! and grow their thumb on hover.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use iced::widget::{Space, button, column, container, row, scrollable, text, text_input, toggler};
-use iced::{Alignment, Element, Length, Task};
+use iced::widget::{
+    Space, button, column, container, mouse_area, row, scrollable, text, text_input, toggler,
+};
+use iced::{Alignment, Element, Length, Padding, Task, mouse};
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings};
+use koon_core::anim::{self, Easing, Tween, spring};
 use koon_core::audio::{self, Sink, Volume};
 use koon_core::brightness;
 use koon_core::dbus::battery::Battery;
-use koon_core::dbus::bluetooth::{self, BluetoothState};
+use koon_core::dbus::bluetooth::{self, BluetoothDevice, BluetoothState};
 use koon_core::dbus::mpris::{self, MediaInfo};
 use koon_core::dbus::network::{self, AccessPoint, NetworkStatus};
 use koon_core::dbus::notify_center::{self, CenterState};
@@ -29,7 +49,8 @@ use koon_core::icons::{self, symbolic};
 use koon_core::theme::{self, metrics, palette};
 use koon_core::users::{self, UserAccount};
 use koon_core::widgets::{
-    self, MEDIA_CARD_HEIGHT, SEMIBOLD, SLIDER_ROW_HEIGHT, TILE_HEIGHT, truncate,
+    self, MEDIA_CARD_HEIGHT, SEMIBOLD, SLIDER_ROW_HEIGHT, SliderLook, TILE_HEIGHT, TileLook,
+    TilePart, truncate,
 };
 
 use crate::{Message, Panel, battery_look};
@@ -46,6 +67,18 @@ mod strings {
     pub const NOT_CONNECTED: &str = "Not connected";
     pub const NO_NETWORKS: &str = "No networks found";
     pub const NO_DEVICES: &str = "No paired devices";
+    pub const MY_DEVICES: &str = "My Devices";
+    pub const AVAILABLE_DEVICES: &str = "Available Devices";
+    pub const SEARCHING: &str = "Searching…";
+    pub const NO_NEW_DEVICES: &str = "No new devices found";
+    pub const BLUETOOTH_OFF: &str = "Bluetooth is off";
+    pub const CONNECTED: &str = "Connected";
+    pub const PAIRED: &str = "Paired";
+    pub const PAIRING: &str = "Pairing…";
+    pub const DISCONNECTING: &str = "Disconnecting…";
+    pub const FORGETTING: &str = "Forgetting…";
+    pub const FORGET: &str = "Forget";
+    pub const TAP_TO_PAIR: &str = "Click to pair";
     pub const PASSWORD: &str = "Password";
     pub const CONNECT: &str = "Connect";
     pub const CONNECTING: &str = "Connecting…";
@@ -73,6 +106,118 @@ const ERROR_ROW_H: f32 = 18.0;
 const DETAIL_FOOTER_H: f32 = 30.0;
 /// Minimum delay between live slider applications (spawning `wpctl`).
 const LIVE_APPLY_INTERVAL: Duration = Duration::from_millis(60);
+/// Horizontal slide of a view switch (Main ↔ Wi-Fi / Bluetooth).
+const VIEW_SHIFT: f32 = 14.0;
+/// Heading above each Bluetooth device group.
+const BT_LABEL_H: f32 = 18.0;
+/// Space between "My Devices" and "Available Devices".
+const BT_GROUP_GAP: f32 = 10.0;
+/// Tallest the Bluetooth device list gets before it scrolls.
+const BT_LIST_MAX: f32 = 340.0;
+/// How long one Bluetooth scan runs (discovery drains the battery).
+pub const SCAN_WINDOW: Duration = Duration::from_secs(30);
+/// Scan button spinner speed in turns per second.
+const SCAN_SPIN: f32 = 0.9;
+
+/// A Bluetooth operation running on a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BtOp {
+    Pairing,
+    Connecting,
+    Disconnecting,
+    Forgetting,
+}
+
+impl BtOp {
+    fn label(self) -> &'static str {
+        match self {
+            BtOp::Pairing => strings::PAIRING,
+            BtOp::Connecting => strings::CONNECTING,
+            BtOp::Disconnecting => strings::DISCONNECTING,
+            BtOp::Forgetting => strings::FORGETTING,
+        }
+    }
+}
+
+/// The four quick toggles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tile {
+    Wifi,
+    Bluetooth,
+    Dnd,
+    Profile,
+}
+
+impl Tile {
+    const ALL: [Tile; 4] = [Tile::Wifi, Tile::Bluetooth, Tile::Dnd, Tile::Profile];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SliderKind {
+    Volume,
+    Brightness,
+}
+
+/// Things in Quick Settings that light up under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Hot {
+    Tile(Tile, TilePart),
+    Slider(SliderKind),
+}
+
+/// Every tween of the Quick Settings card (the open/close transition lives
+/// in [`Panel::qs_pop`]).
+#[derive(Debug)]
+struct QsAnim {
+    /// Card height in pixels, springing to [`QuickSettings::height`].
+    card: Tween,
+    /// Unfolding of the output-device list and of the power menu (0..1).
+    sinks: Tween,
+    power: Tween,
+    /// Fade-in of the current view after a switch, and the slide direction
+    /// (+1 into a detail view, -1 back).
+    view: Tween,
+    view_dir: f32,
+    /// On/off colour of each tile, indexed like [`Tile::ALL`].
+    tiles: [Tween; 4],
+    /// Drawn slider positions (0..100).
+    volume: Tween,
+    brightness: Tween,
+    hover: HashMap<Hot, Tween>,
+}
+
+impl Default for QsAnim {
+    fn default() -> Self {
+        let state = || Tween::new(0.0, anim::QUICK, Easing::Smooth);
+        Self {
+            card: Tween::spring(0.0, spring::SMOOTH),
+            sinks: Tween::spring(0.0, spring::SMOOTH),
+            power: Tween::spring(0.0, spring::SMOOTH),
+            view: Tween::new(1.0, anim::FAST, Easing::Smooth),
+            view_dir: 1.0,
+            tiles: [state(), state(), state(), state()],
+            volume: Tween::spring(0.0, spring::FOLLOW),
+            brightness: Tween::spring(0.0, spring::FOLLOW),
+            hover: HashMap::new(),
+        }
+    }
+}
+
+impl QsAnim {
+    fn all_mut(&mut self) -> impl Iterator<Item = &mut Tween> {
+        [
+            &mut self.card,
+            &mut self.sinks,
+            &mut self.power,
+            &mut self.view,
+            &mut self.volume,
+            &mut self.brightness,
+        ]
+        .into_iter()
+        .chain(self.tiles.iter_mut())
+        .chain(self.hover.values_mut())
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum View {
@@ -97,7 +242,7 @@ pub struct Snapshot {
 }
 
 pub async fn fetch() -> Snapshot {
-    let (wifi_enabled, has_wifi, bluetooth, profiles, sinks, volume, brightness, media, center) = futures::join!(
+    let (wifi_enabled, has_wifi, bluetooth, profiles, sinks, volume, brightness, media) = futures::join!(
         network::wifi_enabled(),
         network::has_wifi_device(),
         bluetooth::state(),
@@ -106,7 +251,6 @@ pub async fn fetch() -> Snapshot {
         audio::get(),
         brightness::get(),
         mpris::current(),
-        notify_center::state(),
     );
     Snapshot {
         wifi_enabled,
@@ -117,12 +261,14 @@ pub async fn fetch() -> Snapshot {
         volume,
         brightness,
         media,
-        center,
+        // Fed by the panel's live notification-centre stream.
+        center: None,
     }
 }
 
 #[derive(Debug, Default)]
 pub struct QuickSettings {
+    anim: QsAnim,
     view: View,
     data: Snapshot,
     user: Option<UserAccount>,
@@ -137,11 +283,146 @@ pub struct QuickSettings {
     password: String,
     connecting: bool,
     wifi_error: Option<String>,
+    /// Operations in flight, by device path.
+    bt_ops: HashMap<String, BtOp>,
+    /// Paired device whose Forget action is shown.
+    bt_menu: Option<String>,
+    bt_error: Option<String>,
+    /// While we keep BlueZ discovery running: when it started.
+    scan_started: Option<Instant>,
+    /// Scan button spinner angle (radians).
+    scan_angle: f32,
 }
 
 impl QuickSettings {
     fn needs_password(&self) -> bool {
         self.selected.is_some()
+    }
+
+    /// Forget a half-typed password and connection errors.
+    fn reset_transient(&mut self) {
+        self.selected = None;
+        self.password.clear();
+        self.wifi_error = None;
+        self.bt_menu = None;
+        self.bt_error = None;
+    }
+
+    /// A Bluetooth scan we started is running.
+    fn scanning(&self) -> bool {
+        self.scan_started.is_some()
+    }
+
+    /// On/off state of each tile, indexed like [`Tile::ALL`].
+    fn tile_states(&self) -> [bool; 4] {
+        let d = &self.data;
+        [
+            d.has_wifi && d.wifi_enabled.unwrap_or(false),
+            d.bluetooth.powered,
+            d.center.is_some_and(|c| c.dnd),
+            d.profiles
+                .as_ref()
+                .is_some_and(|p| p.active != PowerProfile::Balanced),
+        ]
+    }
+
+    pub(crate) fn volume_drag_idle(&self) -> bool {
+        self.volume_drag.is_none()
+    }
+
+    pub(crate) fn set_volume(&mut self, volume: Option<Volume>) {
+        if volume.is_some() {
+            self.data.volume = volume;
+        }
+    }
+
+    fn volume_level(&self) -> Option<u8> {
+        let vol = self.data.volume?;
+        Some(self.volume_drag.unwrap_or(vol.percent).min(100))
+    }
+
+    fn brightness_level(&self) -> Option<u8> {
+        let level = self.data.brightness?;
+        Some(self.brightness_drag.unwrap_or(level).min(100))
+    }
+
+    /// Point every tween at the current state (no-ops when unchanged).
+    fn set_targets(&mut self) {
+        let tiles = self.tile_states();
+        let (sinks, power) = (self.sinks_open, self.power_open);
+        let (volume, brightness) = (self.volume_level(), self.brightness_level());
+        let height = self.height() as f32;
+        let a = &mut self.anim;
+        for (tween, on) in a.tiles.iter_mut().zip(tiles) {
+            tween.set(if on { 1.0 } else { 0.0 });
+        }
+        a.sinks.set(if sinks { 1.0 } else { 0.0 });
+        a.power.set(if power { 1.0 } else { 0.0 });
+        if let Some(v) = volume {
+            a.volume.set(f32::from(v));
+        }
+        if let Some(b) = brightness {
+            a.brightness.set(f32::from(b));
+        }
+        a.card.set(height);
+    }
+
+    /// Jump every tween to the current state (opening shows the card as it
+    /// is, without replaying old transitions).
+    fn snap_anims(&mut self) {
+        self.set_targets();
+        self.anim.hover.clear();
+        for t in self.anim.all_mut() {
+            let target = t.target();
+            t.snap(target);
+        }
+    }
+
+    pub fn is_animating(&self) -> bool {
+        let a = &self.anim;
+        a.card.is_animating()
+            || a.sinks.is_animating()
+            || a.power.is_animating()
+            || a.view.is_animating()
+            || a.volume.is_animating()
+            || a.brightness.is_animating()
+            || a.tiles.iter().any(Tween::is_animating)
+            || a.hover.values().any(Tween::is_animating)
+            || (self.scanning() && self.view == View::Bluetooth)
+    }
+
+    pub fn tick(&mut self, now: Instant) {
+        for t in self.anim.all_mut() {
+            t.tick(now);
+        }
+        if let Some(start) = self.scan_started {
+            let t = now.saturating_duration_since(start).as_secs_f32();
+            self.scan_angle = (t * SCAN_SPIN).fract() * std::f32::consts::TAU;
+        }
+    }
+
+    /// Show `view`, cross-fading from the previous one.
+    fn switch_view(&mut self, view: View) {
+        if self.view == view {
+            return;
+        }
+        self.anim.view_dir = if view == View::Main { -1.0 } else { 1.0 };
+        self.anim.view.restart(0.0, 1.0);
+        // Leave/enter events of the old view's widgets never arrive.
+        self.anim.hover.clear();
+        self.view = view;
+    }
+
+    fn hover(&self, hot: Hot) -> f32 {
+        self.anim.hover.get(&hot).map_or(0.0, Tween::value)
+    }
+
+    fn set_hover(&mut self, hot: Hot, inside: bool) {
+        self.anim
+            .hover
+            .entry(hot)
+            .or_insert_with(|| Tween::new(0.0, anim::QUICK, Easing::Smooth))
+            .set(if inside { 1.0 } else { 0.0 });
     }
 
     /// Surface height for the current content.
@@ -183,10 +464,13 @@ impl QuickSettings {
                 rows.push(DETAIL_FOOTER_H);
                 rows
             }
-            View::Bluetooth => vec![
-                DETAIL_HEADER_H,
-                list_height(self.data.bluetooth.devices.len()),
-            ],
+            View::Bluetooth => {
+                let mut rows = vec![DETAIL_HEADER_H, self.bt_list_height()];
+                if self.bt_error.is_some() {
+                    rows.push(ERROR_ROW_H);
+                }
+                rows
+            }
         };
         let content: f32 = rows.iter().sum::<f32>() + GAP * (rows.len() as f32 - 1.0);
         (content + PAD * 2.0).ceil() as u32
@@ -194,8 +478,47 @@ impl QuickSettings {
 }
 
 fn list_height(items: usize) -> f32 {
-    let n = items.clamp(1, LIST_MAX_ROWS) as f32;
+    rows_height(items.clamp(1, LIST_MAX_ROWS))
+}
+
+/// `n` list rows (at least one: the empty-state line) and their gaps.
+fn rows_height(n: usize) -> f32 {
+    let n = n.max(1) as f32;
     n * LIST_ROW_H + (n - 1.0) * LIST_GAP
+}
+
+impl QuickSettings {
+    /// Both Bluetooth groups as laid out (heading, gap, rows), unclipped.
+    fn bt_content_height(&self) -> f32 {
+        let bt = &self.data.bluetooth;
+        let group = |n: usize| BT_LABEL_H + LIST_GAP + rows_height(n);
+        group(bt.devices.len()) + BT_GROUP_GAP + group(bt.available.len())
+    }
+
+    /// The scrollable device list: its content, up to [`BT_LIST_MAX`].
+    fn bt_list_height(&self) -> f32 {
+        self.bt_content_height().min(BT_LIST_MAX)
+    }
+}
+
+/// Symbolic icon for BlueZ's `Icon` hint.
+fn device_icon(icon: &str) -> &'static [u8] {
+    match icon {
+        "audio-headset" => symbolic::HEADSET,
+        i if i.starts_with("audio") => symbolic::HEADPHONES,
+        i if i.starts_with("input-mouse") || i.starts_with("input-tablet") => symbolic::MOUSE,
+        i if i.starts_with("input-keyboard") => symbolic::KEYBOARD,
+        i if i.starts_with("input-gaming") => symbolic::GAMEPAD,
+        i if i.starts_with("phone") => symbolic::PHONE,
+        _ => symbolic::BLUETOOTH,
+    }
+}
+
+impl QuickSettings {
+    /// Live notification-centre state (Do Not Disturb tile).
+    pub(crate) fn set_center(&mut self, center: Option<CenterState>) {
+        self.data.center = center;
+    }
 }
 
 impl Panel {
@@ -209,30 +532,54 @@ impl Panel {
 
     fn open_quick_settings(&mut self) -> Task<Message> {
         self.qs.view = View::Main;
+        self.qs.anim.view.snap(1.0);
         self.qs.sinks_open = false;
         self.qs.power_open = false;
+        self.qs.reset_transient();
         if self.qs.user.is_none() {
             self.qs.user = users::current_user();
         }
         if let Some(status) = &self.status {
             self.qs.data.volume = status.volume;
-            self.qs.data.center = status.center;
         }
-        self.qs_height = self.qs.height();
+        self.qs.data.center = self.center;
+        self.qs.snap_anims();
+        let height = self.qs.height();
 
         // Only one popover at a time; with Quick Settings not yet open,
         // closing the tray menu also drops the old catcher.
         let close_tray = self.close_tray_menu();
         let catcher = iced::window::Id::unique();
         self.catcher = Some(catcher);
+        let catcher_task = Task::done(Message::NewLayerShell {
+            settings: crate::catcher_settings(),
+            id: catcher,
+        });
+        self.qs_pop.open();
+
+        // Still fading out: bring that surface back instead of a new one.
+        if let Some(id) = self.qs_closing.take() {
+            self.qs_surface = Some(id);
+            let resize = (height != self.qs_height).then(|| {
+                self.qs_height = height;
+                Task::done(Message::SizeChange {
+                    id,
+                    size: (metrics::POPOVER_WIDTH, height),
+                })
+            });
+            return Task::batch(
+                [close_tray, catcher_task, Task::done(Message::QsRefresh)]
+                    .into_iter()
+                    .chain(resize),
+            );
+        }
+
+        self.qs_height = height;
         let qs = iced::window::Id::unique();
         self.qs_surface = Some(qs);
         Task::batch([
             close_tray,
-            Task::done(Message::NewLayerShell {
-                settings: crate::catcher_settings(),
-                id: catcher,
-            }),
+            catcher_task,
             Task::done(Message::NewLayerShell {
                 settings: NewLayerShellSettings {
                     size: Some((metrics::POPOVER_WIDTH, self.qs_height)),
@@ -250,31 +597,60 @@ impl Panel {
         ])
     }
 
+    /// Start the closing animation; the surface is removed when it ends
+    /// ([`Panel::quick_settings_frame`]). The catcher goes at once so the
+    /// desktop is usable immediately.
     pub(crate) fn close_quick_settings(&mut self) -> Task<Message> {
-        self.qs.selected = None;
-        self.qs.password.clear();
-        self.qs.wifi_error = None;
-        let mut tasks = Vec::new();
-        if let Some(id) = self.qs_surface.take() {
-            tasks.push(Task::done(Message::RemoveWindow(id)));
-            // A tray menu can't be open with Quick Settings, but keep the
-            // shared catcher if it is.
-            if self.tray_surface.is_none()
-                && let Some(catcher) = self.catcher.take()
-            {
-                tasks.push(Task::done(Message::RemoveWindow(catcher)));
-            }
+        let Some(id) = self.qs_surface.take() else {
+            return Task::none();
+        };
+        let mut tasks = vec![self.stop_bluetooth_scan()];
+        if let Some(old) = self.qs_closing.replace(id) {
+            tasks.push(Task::done(Message::RemoveWindow(old)));
+        }
+        self.qs_pop.close();
+        // A tray menu can't be open with Quick Settings, but keep the
+        // shared catcher if it is.
+        if self.tray_surface.is_none()
+            && let Some(catcher) = self.catcher.take()
+        {
+            tasks.push(Task::done(Message::RemoveWindow(catcher)));
         }
         Task::batch(tasks)
     }
 
-    /// Resize the popover if its content height changed.
-    fn resize_quick_settings(&mut self) -> Task<Message> {
+    /// Advance the card's tweens; remove the surface once it has closed.
+    pub(crate) fn quick_settings_frame(&mut self, now: Instant) -> Task<Message> {
+        self.qs.tick(now);
+        self.qs_pop.tick(now);
+        if self
+            .qs
+            .scan_started
+            .is_some_and(|start| now.saturating_duration_since(start) >= SCAN_WINDOW)
+        {
+            return self.stop_bluetooth_scan();
+        }
+        if self.qs_pop.is_closed()
+            && let Some(id) = self.qs_closing.take()
+        {
+            self.qs.reset_transient();
+            return Task::done(Message::RemoveWindow(id));
+        }
+        Task::none()
+    }
+
+    /// Retarget the tweens after any change and size the surface: it grows
+    /// at once (the card springs open inside it) and shrinks only after the
+    /// card has settled, so it is never resized every frame.
+    pub(crate) fn sync_quick_settings(&mut self) -> Task<Message> {
         let Some(id) = self.qs_surface else {
             return Task::none();
         };
+        self.qs.set_targets();
         let height = self.qs.height();
-        if height == self.qs_height {
+        let grow = height > self.qs_height;
+        let shrink = height < self.qs_height && !self.qs.anim.card.is_animating();
+        if !(grow || shrink) {
             return Task::none();
         }
         self.qs_height = height;
@@ -282,6 +658,39 @@ impl Panel {
             id,
             size: (metrics::POPOVER_WIDTH, height),
         })
+    }
+
+    /// Opacity of the card's content (open/close fade × view cross-fade),
+    /// for images that can't follow their group.
+    fn qs_opacity(&self) -> f32 {
+        self.qs_pop.opacity() * self.qs.anim.view.value().clamp(0.0, 1.0)
+    }
+
+    /// Start (or restart) a [`SCAN_WINDOW`] of Bluetooth discovery.
+    fn start_bluetooth_scan(&mut self) -> Task<Message> {
+        let bt = &self.qs.data.bluetooth;
+        let Some(adapter) = bt.adapter.clone().filter(|_| bt.powered) else {
+            return Task::none();
+        };
+        self.qs.scan_started = Some(Instant::now());
+        Task::perform(
+            async move { bluetooth::start_discovery(&adapter).await },
+            Message::BluetoothScanStarted,
+        )
+    }
+
+    /// Stop the discovery we started, if any.
+    pub(crate) fn stop_bluetooth_scan(&mut self) -> Task<Message> {
+        if self.qs.scan_started.take().is_none() {
+            return Task::none();
+        }
+        match self.qs.data.bluetooth.adapter.clone() {
+            Some(adapter) => Task::perform(
+                async move { bluetooth::stop_discovery(&adapter).await },
+                Message::Done,
+            ),
+            None => Task::none(),
+        }
     }
 
     fn live_apply_due(&mut self) -> bool {
@@ -294,9 +703,9 @@ impl Panel {
     }
 
     pub(crate) fn update_quick_settings(&mut self, message: Message) -> Task<Message> {
-        let task = match message {
-            Message::ToggleQuickSettings => return self.toggle_quick_settings(),
-            Message::CloseQuickSettings => return self.close_quick_settings(),
+        match message {
+            Message::ToggleQuickSettings => self.toggle_quick_settings(),
+            Message::CloseQuickSettings => self.close_quick_settings(),
             Message::QsRefresh => {
                 if self.qs_surface.is_none() {
                     return Task::none();
@@ -312,19 +721,22 @@ impl Panel {
             }
             Message::QsSnapshot(snapshot) => {
                 self.qs.data = *snapshot;
+                self.qs.data.center = self.center;
                 if let Some(status) = &mut self.status {
                     status.volume = self.qs.data.volume;
-                    status.center = self.qs.data.center;
                 }
                 Task::none()
             }
             Message::QsBack => {
-                self.qs.view = View::Main;
-                self.qs.selected = None;
-                self.qs.password.clear();
-                self.qs.wifi_error = None;
+                self.qs.switch_view(View::Main);
+                self.qs.reset_transient();
+                self.stop_bluetooth_scan()
+            }
+            Message::QsHover(hot, inside) => {
+                self.qs.set_hover(hot, inside);
                 Task::none()
             }
+            Message::QsScroll(kind, delta) => self.scroll_slider(kind, delta),
             Message::VolumeDrag(v) => {
                 self.qs.volume_drag = Some(v);
                 if self.live_apply_due() {
@@ -380,7 +792,7 @@ impl Panel {
                 Task::perform(network::set_wifi_enabled(enabled), Message::Done)
             }
             Message::WifiOpen => {
-                self.qs.view = View::Wifi;
+                self.qs.switch_view(View::Wifi);
                 self.qs.wifi_error = None;
                 Task::batch([
                     Task::perform(network::request_scan(), |_| Message::QsRefresh),
@@ -457,35 +869,151 @@ impl Panel {
                 Some(adapter) => {
                     let powered = !self.qs.data.bluetooth.powered;
                     self.qs.data.bluetooth.powered = powered;
+                    self.qs.bt_error = None;
+                    // Powering off ends discovery in BlueZ by itself.
+                    self.qs.scan_started = None;
+                    let scan = powered && self.qs.view == View::Bluetooth;
+                    if scan {
+                        self.qs.scan_started = Some(Instant::now());
+                    }
                     Task::perform(
-                        async move { bluetooth::set_powered(&adapter, powered).await },
+                        async move {
+                            bluetooth::set_powered(&adapter, powered).await?;
+                            if scan {
+                                bluetooth::start_discovery(&adapter).await?;
+                            }
+                            Ok(())
+                        },
                         Message::Done,
                     )
                 }
                 None => Task::none(),
             },
             Message::BluetoothOpen => {
-                self.qs.view = View::Bluetooth;
-                Task::perform(bluetooth::state(), Message::BluetoothState)
+                self.qs.switch_view(View::Bluetooth);
+                self.qs.bt_error = None;
+                self.qs.bt_menu = None;
+                Task::batch([
+                    self.start_bluetooth_scan(),
+                    Task::perform(bluetooth::state(), Message::BluetoothState),
+                ])
             }
             Message::BluetoothState(state) => {
                 self.qs.data.bluetooth = state;
                 Task::none()
             }
-            Message::BluetoothDevice(path, connected) => Task::perform(
-                async move {
-                    if connected {
-                        bluetooth::disconnect(&path).await
-                    } else {
-                        bluetooth::connect(&path).await
+            Message::BluetoothScan => {
+                self.qs.bt_error = None;
+                self.start_bluetooth_scan()
+            }
+            Message::BluetoothScanStarted(result) => {
+                if let Err(err) = result {
+                    log::warn!("Bluetooth discovery: {err}");
+                    self.qs.scan_started = None;
+                    self.qs.bt_error = Some(short_error(&err));
+                }
+                Task::done(Message::QsRefresh)
+            }
+            Message::BluetoothDevice(path, connected) => {
+                if self.qs.bt_ops.contains_key(&path) {
+                    return Task::none();
+                }
+                self.qs.bt_error = None;
+                self.qs.bt_menu = None;
+                let op = if connected {
+                    BtOp::Disconnecting
+                } else {
+                    BtOp::Connecting
+                };
+                self.qs.bt_ops.insert(path.clone(), op);
+                Task::perform(
+                    async move {
+                        let result = if connected {
+                            bluetooth::disconnect(&path).await
+                        } else {
+                            bluetooth::connect(&path).await
+                        };
+                        (path, result)
+                    },
+                    |(path, result)| Message::BluetoothOpResult(path, result),
+                )
+            }
+            Message::BluetoothPair(path) => {
+                if self.qs.bt_ops.contains_key(&path) {
+                    return Task::none();
+                }
+                self.qs.bt_error = None;
+                self.qs.bt_ops.insert(path.clone(), BtOp::Pairing);
+                Task::perform(
+                    async move {
+                        let result = bluetooth::pair(&path).await;
+                        (path, result)
+                    },
+                    |(path, result)| Message::BluetoothPaired(path, result),
+                )
+            }
+            Message::BluetoothPaired(path, result) => match result {
+                Ok(()) => {
+                    // Move it up to My Devices right away; the next
+                    // snapshot confirms it.
+                    let bt = &mut self.qs.data.bluetooth;
+                    if let Some(i) = bt.available.iter().position(|d| d.path == path) {
+                        let mut dev = bt.available.remove(i);
+                        dev.paired = true;
+                        bt.devices.push(dev);
                     }
-                },
-                Message::Done,
-            ),
+                    self.qs.bt_ops.insert(path.clone(), BtOp::Connecting);
+                    Task::perform(
+                        async move {
+                            let result = bluetooth::trust_and_connect(&path).await;
+                            (path, result)
+                        },
+                        |(path, result)| Message::BluetoothOpResult(path, result),
+                    )
+                }
+                Err(err) => Task::done(Message::BluetoothOpResult(path, Err(err))),
+            },
+            Message::BluetoothOpResult(path, result) => {
+                self.qs.bt_ops.remove(&path);
+                if let Err(err) = result {
+                    log::warn!("Bluetooth {path}: {err}");
+                    self.qs.bt_error = Some(short_error(&err));
+                }
+                Task::batch([Task::done(Message::QsRefresh), Task::done(Message::Refresh)])
+            }
+            Message::BluetoothMenu(path) => {
+                self.qs.bt_menu = path;
+                Task::none()
+            }
+            Message::BluetoothForget(path) => {
+                let Some(adapter) = self.qs.data.bluetooth.adapter.clone() else {
+                    return Task::none();
+                };
+                self.qs.bt_menu = None;
+                self.qs.bt_error = None;
+                self.qs.bt_ops.insert(path.clone(), BtOp::Forgetting);
+                Task::perform(
+                    async move {
+                        let result = bluetooth::remove_device(&adapter, &path).await;
+                        (path, result)
+                    },
+                    |(path, result)| Message::BluetoothOpResult(path, result),
+                )
+            }
+            Message::OpenSettings => {
+                // koon-settings is single-instance: a second start raises
+                // the open window instead.
+                if let Err(err) = koon_core::launch::spawn_shell("koon-settings", None) {
+                    log::error!("cannot start koon-settings: {err}");
+                }
+                self.close_quick_settings()
+            }
             Message::DndToggle => match self.qs.data.center {
                 Some(mut center) => {
+                    // Optimistic; `DoNotDisturbChanged` confirms it.
                     center.dnd = !center.dnd;
                     self.qs.data.center = Some(center);
+                    self.center = Some(center);
                     Task::perform(notify_center::set_dnd(center.dnd), Message::Done)
                 }
                 None => Task::none(),
@@ -525,8 +1053,43 @@ impl Panel {
                 ])
             }
             _ => Task::none(),
+        }
+    }
+
+    /// Mouse wheel over a Quick Settings slider: one OSD step per notch.
+    fn scroll_slider(&mut self, kind: SliderKind, delta: mouse::ScrollDelta) -> Task<Message> {
+        let y = match delta {
+            mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. } => y,
         };
-        Task::batch([task, self.resize_quick_settings()])
+        if y == 0.0 {
+            return Task::none();
+        }
+        let step = i16::from(self.config.osd.step.clamp(1, 50));
+        let step = if y > 0.0 { step } else { -step };
+        let nudge = |level: u8, min: i16| (i16::from(level) + step).clamp(min, 100) as u8;
+        match kind {
+            SliderKind::Volume => {
+                let Some(level) = self.qs.volume_level() else {
+                    return Task::none();
+                };
+                let v = nudge(level, 0);
+                if let Some(vol) = &mut self.qs.data.volume {
+                    vol.percent = v;
+                }
+                if let Some(vol) = self.status.as_mut().and_then(|s| s.volume.as_mut()) {
+                    vol.percent = v;
+                }
+                Task::perform(audio::set_volume(v), |_| Message::Refresh)
+            }
+            SliderKind::Brightness => {
+                let Some(level) = self.qs.brightness_level() else {
+                    return Task::none();
+                };
+                let v = nudge(level, 1);
+                self.qs.data.brightness = Some(v);
+                Task::perform(brightness::set(v), Message::Done)
+            }
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -534,25 +1097,45 @@ impl Panel {
     // -----------------------------------------------------------------------
 
     pub(crate) fn quick_settings_view(&self) -> Element<'_, Message> {
+        let a = &self.qs.anim;
         let content = match self.qs.view {
             View::Main => self.qs_main(),
             View::Wifi => self.qs_wifi(),
             View::Bluetooth => self.qs_bluetooth(),
         };
-        widgets::glass_card(content)
+        // A view switch fades the new view in with a short slide.
+        let shown = a.view.value().clamp(0.0, 1.0);
+        let content = anim::transform(anim::opacity(content, shown))
+            .translate(a.view_dir * (1.0 - shown) * VIEW_SHIFT, 0.0);
+        // The content keeps its final layout; the card's height springs
+        // and reveals (or hides) its bottom part.
+        let card_h = a.card.value().max(PAD * 2.0);
+        let card = widgets::glass_card(anim::clip_height(content, card_h - PAD * 2.0))
             .padding(PAD)
             .width(Length::Fill)
-            .height(Length::Fill)
-            .clip(true)
-            .into()
+            .height(Length::Fixed(card_h))
+            .clip(true);
+        self.qs_pop.view(card)
+    }
+
+    fn slider_look(&self, kind: SliderKind, percent: u8, dimmed: bool) -> SliderLook {
+        let value = match kind {
+            SliderKind::Volume => &self.qs.anim.volume,
+            SliderKind::Brightness => &self.qs.anim.brightness,
+        };
+        SliderLook {
+            value: value.value(),
+            percent,
+            dimmed,
+            hover: self.qs.hover(Hot::Slider(kind)),
+        }
     }
 
     fn qs_main(&self) -> Element<'_, Message> {
         let d = &self.qs.data;
         let mut col = column![self.qs_header(), self.qs_tiles()].spacing(GAP);
 
-        if let Some(vol) = d.volume {
-            let level = self.qs.volume_drag.unwrap_or(vol.percent.min(100));
+        if let (Some(vol), Some(level)) = (d.volume, self.qs.volume_level()) {
             let icon = if vol.muted {
                 symbolic::VOLUME_MUTED
             } else {
@@ -560,55 +1143,70 @@ impl Panel {
             };
             let mut audio = column![widgets::slider_row(
                 icon,
-                level,
-                vol.muted,
+                self.slider_look(SliderKind::Volume, level, vol.muted),
                 Some(Message::ToggleMute),
                 Message::VolumeDrag,
                 Message::VolumeRelease,
+                |inside| Message::QsHover(Hot::Slider(SliderKind::Volume), inside),
             )]
             .spacing(INNER_GAP);
             if !d.sinks.is_empty() {
                 audio = audio.push(self.sink_picker());
             }
             col = col.push(
-                widgets::section(audio)
-                    .padding(SECTION_PAD)
-                    .width(Length::Fill),
+                mouse_area(
+                    widgets::section(audio)
+                        .padding(SECTION_PAD)
+                        .width(Length::Fill),
+                )
+                .on_scroll(|delta| Message::QsScroll(SliderKind::Volume, delta)),
             );
         }
 
-        if let Some(level) = d.brightness {
-            let level = self.qs.brightness_drag.unwrap_or(level);
+        if let Some(level) = self.qs.brightness_level() {
             col = col.push(
-                widgets::section(widgets::slider_row(
-                    symbolic::SUN,
-                    level,
-                    false,
-                    None,
-                    Message::BrightnessDrag,
-                    Message::BrightnessRelease,
-                ))
-                .padding(SECTION_PAD)
-                .width(Length::Fill),
+                mouse_area(
+                    widgets::section(widgets::slider_row(
+                        symbolic::SUN,
+                        self.slider_look(SliderKind::Brightness, level, false),
+                        None,
+                        Message::BrightnessDrag,
+                        Message::BrightnessRelease,
+                        |inside| Message::QsHover(Hot::Slider(SliderKind::Brightness), inside),
+                    ))
+                    .padding(SECTION_PAD)
+                    .width(Length::Fill),
+                )
+                .on_scroll(|delta| Message::QsScroll(SliderKind::Brightness, delta)),
             );
         }
 
         if let Some(media) = &d.media {
-            col = col.push(widgets::media_card(media, Message::Media));
+            col = col.push(widgets::media_card_faded(
+                media,
+                Message::Media,
+                self.qs_opacity(),
+            ));
         }
 
-        col = col.push(self.qs_footer());
-        if self.qs.power_open {
-            col = col.push(self.power_menu());
-        }
-        col.into()
+        // The power menu unfolds under the footer; the gap above it is part
+        // of what unfolds, so a folded menu takes no space at all.
+        let power = anim::reveal(
+            container(self.power_menu()).padding(Padding {
+                top: GAP,
+                ..Padding::ZERO
+            }),
+            self.qs.anim.power.value(),
+        );
+        col.push(column![self.qs_footer(), power]).into()
     }
 
     fn qs_header(&self) -> Element<'_, Message> {
+        let opacity = self.qs_opacity();
         let (name, avatar) = match &self.qs.user {
             Some(u) => (
                 u.real_name.clone(),
-                widgets::avatar(u.avatar.as_deref(), u.initial(), 36.0),
+                widgets::avatar_faded(u.avatar.as_deref(), u.initial(), 36.0, opacity),
             ),
             None => (String::new(), widgets::avatar(None, '?', 36.0)),
         };
@@ -616,13 +1214,21 @@ impl Panel {
             .now
             .format_localized("%A, %e %B", self.locale)
             .to_string();
+        let settings = button(icons::symbolic(symbolic::GEAR, 15.0, palette::TEXT))
+            .padding(8)
+            .style(theme::round_button)
+            .on_press(Message::OpenSettings);
         row![
             avatar,
             column![
-                text(truncate(&name, 30)).size(14).font(SEMIBOLD),
-                text(date).size(12).color(palette::TEXT_MUTED),
+                text(truncate(&name, 26)).size(14).font(SEMIBOLD),
+                text(date)
+                    .size(12)
+                    .style(theme::text_color(palette::TEXT_MUTED)),
             ]
             .spacing(1),
+            Space::new().width(Length::Fill),
+            settings,
         ]
         .spacing(10)
         .height(Length::Fixed(HEADER_H))
@@ -630,8 +1236,19 @@ impl Panel {
         .into()
     }
 
+    fn tile_look(&self, tile: Tile) -> TileLook {
+        let i = Tile::ALL.iter().position(|t| *t == tile).unwrap_or(0);
+        TileLook {
+            active: self.qs.anim.tiles[i].value(),
+            hover: self.qs.hover(Hot::Tile(tile, TilePart::Main)),
+            more_hover: self.qs.hover(Hot::Tile(tile, TilePart::More)),
+        }
+    }
+
     fn qs_tiles(&self) -> Element<'_, Message> {
         let d = &self.qs.data;
+        let hover =
+            |tile: Tile| move |part, inside| Message::QsHover(Hot::Tile(tile, part), inside);
 
         let wifi_on = d.wifi_enabled.unwrap_or(false);
         let wifi_status = if !d.has_wifi {
@@ -648,9 +1265,10 @@ impl Panel {
             symbolic::WIFI,
             strings::WIFI,
             wifi_status,
-            d.has_wifi && wifi_on,
+            self.tile_look(Tile::Wifi),
             d.has_wifi.then_some(Message::WifiToggle),
             (d.has_wifi && wifi_on).then_some(Message::WifiOpen),
+            hover(Tile::Wifi),
         );
 
         let bt = &d.bluetooth;
@@ -668,26 +1286,28 @@ impl Panel {
             symbolic::BLUETOOTH,
             strings::BLUETOOTH,
             bt_status,
-            bt.powered,
+            self.tile_look(Tile::Bluetooth),
             bt.adapter.is_some().then_some(Message::BluetoothToggle),
             bt.powered.then_some(Message::BluetoothOpen),
+            hover(Tile::Bluetooth),
         );
 
-        let (dnd_on, dnd_status) = match d.center {
-            Some(c) if c.dnd => (true, strings::ON),
-            Some(_) => (false, strings::OFF),
-            None => (false, strings::UNAVAILABLE),
+        let dnd_status = match d.center {
+            Some(c) if c.dnd => strings::ON,
+            Some(_) => strings::OFF,
+            None => strings::UNAVAILABLE,
         };
         let dnd = widgets::toggle_tile(
             symbolic::MOON,
             strings::DND,
             dnd_status.to_string(),
-            dnd_on,
+            self.tile_look(Tile::Dnd),
             d.center.is_some().then_some(Message::DndToggle),
             None,
+            hover(Tile::Dnd),
         );
 
-        let (profile_icon, profile_status, profile_active) = match &d.profiles {
+        let (profile_icon, profile_status) = match &d.profiles {
             Some(p) => (
                 if p.active == PowerProfile::PowerSaver {
                     symbolic::LEAF
@@ -695,17 +1315,17 @@ impl Panel {
                     symbolic::GAUGE
                 },
                 p.active.label().to_string(),
-                p.active != PowerProfile::Balanced,
             ),
-            None => (symbolic::GAUGE, strings::UNAVAILABLE.to_string(), false),
+            None => (symbolic::GAUGE, strings::UNAVAILABLE.to_string()),
         };
         let profile = widgets::toggle_tile(
             profile_icon,
             strings::POWER_MODE,
             profile_status,
-            profile_active,
+            self.tile_look(Tile::Profile),
             d.profiles.is_some().then_some(Message::ProfileCycle),
             None,
+            hover(Tile::Profile),
         );
 
         column![
@@ -732,7 +1352,9 @@ impl Panel {
         let header = button(
             row![
                 icons::symbolic(symbolic::HEADPHONES, 14.0, palette::TEXT_MUTED),
-                text(strings::OUTPUT).size(12).color(palette::TEXT_MUTED),
+                text(strings::OUTPUT)
+                    .size(12)
+                    .style(theme::text_color(palette::TEXT_MUTED)),
                 text(truncate(&current, 30))
                     .size(12)
                     .wrapping(text::Wrapping::None)
@@ -748,34 +1370,38 @@ impl Panel {
         .style(theme::ghost_button)
         .on_press(Message::ToggleSinks);
 
-        let mut col = column![header].spacing(INNER_GAP);
-        if self.qs.sinks_open {
-            for sink in sinks {
-                let mark: Element<'_, Message> = if sink.default {
-                    icons::symbolic(symbolic::CHECK, 14.0, palette::ACCENT)
-                } else {
-                    Space::new().width(Length::Fixed(14.0)).into()
-                };
-                col = col.push(
-                    button(
-                        row![
-                            mark,
-                            text(truncate(&sink.name, 40))
-                                .size(12)
-                                .wrapping(text::Wrapping::None)
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
-                    )
-                    .width(Length::Fill)
-                    .height(Length::Fixed(SINK_ROW_H))
-                    .padding([4, 8])
-                    .style(theme::list_row(sink.default))
-                    .on_press(Message::SelectSink(sink.key.clone())),
-                );
-            }
+        // The list unfolds below the header. The gap above it is part of
+        // what unfolds, so a folded list takes no space (it stays in the
+        // tree, keeping the widget state stable).
+        let mut list = column![].spacing(INNER_GAP).padding(Padding {
+            top: INNER_GAP,
+            ..Padding::ZERO
+        });
+        for sink in sinks {
+            let mark: Element<'_, Message> = if sink.default {
+                icons::symbolic(symbolic::CHECK, 14.0, palette::accent())
+            } else {
+                Space::new().width(Length::Fixed(14.0)).into()
+            };
+            list = list.push(
+                button(
+                    row![
+                        mark,
+                        text(truncate(&sink.name, 40))
+                            .size(12)
+                            .wrapping(text::Wrapping::None)
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .height(Length::Fixed(SINK_ROW_H))
+                .padding([4, 8])
+                .style(theme::list_row(sink.default))
+                .on_press(Message::SelectSink(sink.key.clone())),
+            );
         }
-        col.into()
+        column![header, anim::reveal(list, self.qs.anim.sinks.value())].into()
     }
 
     fn qs_footer(&self) -> Element<'_, Message> {
@@ -799,7 +1425,7 @@ impl Panel {
             symbolic::POWER,
             15.0,
             if self.qs.power_open {
-                palette::ACCENT
+                palette::accent()
             } else {
                 palette::TEXT
             },
@@ -861,23 +1487,30 @@ impl Panel {
         title: &'a str,
         on: bool,
         on_toggle: Message,
+        extra: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
-        row![
+        let mut header = row![
             button(icons::symbolic(symbolic::CHEVRON_LEFT, 14.0, palette::TEXT))
                 .padding(8)
                 .style(theme::round_button)
                 .on_press(Message::QsBack),
             text(title).size(15).font(SEMIBOLD),
             Space::new().width(Length::Fill),
-            toggler(on)
-                .on_toggle(move |_| on_toggle.clone())
-                .size(18)
-                .style(theme::toggler),
-        ]
-        .spacing(10)
-        .height(Length::Fixed(DETAIL_HEADER_H))
-        .align_y(Alignment::Center)
-        .into()
+        ];
+        if let Some(extra) = extra {
+            header = header.push(extra);
+        }
+        header
+            .push(
+                toggler(on)
+                    .on_toggle(move |_| on_toggle.clone())
+                    .size(18)
+                    .style(theme::toggler),
+            )
+            .spacing(10)
+            .height(Length::Fixed(DETAIL_HEADER_H))
+            .align_y(Alignment::Center)
+            .into()
     }
 
     fn list_container<'a>(
@@ -887,10 +1520,14 @@ impl Panel {
     ) -> Element<'a, Message> {
         let height = list_height(rows.len());
         if rows.is_empty() {
-            return container(text(empty).size(12).color(palette::TEXT_DIM))
-                .center_x(Length::Fill)
-                .center_y(Length::Fixed(height))
-                .into();
+            return container(
+                text(empty)
+                    .size(12)
+                    .style(theme::text_color(palette::TEXT_DIM)),
+            )
+            .center_x(Length::Fill)
+            .center_y(Length::Fixed(height))
+            .into();
         }
         scrollable(column(rows).spacing(LIST_GAP))
             .height(Length::Fixed(height))
@@ -903,6 +1540,7 @@ impl Panel {
             strings::WIFI,
             self.qs.data.wifi_enabled.unwrap_or(false),
             Message::WifiToggle,
+            None,
         );
 
         let rows: Vec<Element<'_, Message>> = self
@@ -911,7 +1549,7 @@ impl Panel {
             .iter()
             .map(|ap| {
                 let color = if ap.active {
-                    palette::ACCENT
+                    palette::accent()
                 } else {
                     palette::TEXT
                 };
@@ -923,7 +1561,7 @@ impl Panel {
                             .wrapping(text::Wrapping::None),
                         text(format!("{}%", ap.strength))
                             .size(11)
-                            .color(palette::TEXT_DIM),
+                            .style(theme::text_color(palette::TEXT_DIM)),
                     ]
                     .width(Length::Fill),
                 ]
@@ -933,7 +1571,7 @@ impl Panel {
                     line = line.push(icons::symbolic(symbolic::LOCK, 12.0, palette::TEXT_DIM));
                 }
                 if ap.active {
-                    line = line.push(icons::symbolic(symbolic::CHECK, 14.0, palette::ACCENT));
+                    line = line.push(icons::symbolic(symbolic::CHECK, 14.0, palette::accent()));
                 }
                 let selected = self.qs.selected.as_deref() == Some(ap.ssid.as_str());
                 button(line)
@@ -985,7 +1623,7 @@ impl Panel {
             col = col.push(
                 text(truncate(err, 56))
                     .size(12)
-                    .color(palette::DANGER)
+                    .style(theme::text_color(palette::DANGER))
                     .height(Length::Fixed(ERROR_ROW_H)),
             );
         }
@@ -1012,51 +1650,212 @@ impl Panel {
 
     fn qs_bluetooth(&self) -> Element<'_, Message> {
         let bt = &self.qs.data.bluetooth;
-        let header = self.detail_header(strings::BLUETOOTH, bt.powered, Message::BluetoothToggle);
-        let rows: Vec<Element<'_, Message>> = bt
-            .devices
-            .iter()
-            .map(|dev| {
-                let icon = if dev.icon.starts_with("audio") {
-                    symbolic::HEADPHONES
-                } else if dev.icon.starts_with("input-keyboard") {
-                    symbolic::KEYBOARD
-                } else {
-                    symbolic::BLUETOOTH
-                };
-                let color = if dev.connected {
-                    palette::ACCENT
+        let scanning = self.qs.scanning();
+        let scan = button(
+            container(icons::symbolic_rotated(
+                symbolic::RESTART,
+                14.0,
+                if scanning {
+                    palette::accent()
                 } else {
                     palette::TEXT
-                };
-                let status = if dev.connected { "Connected" } else { "Paired" };
+                },
+                if scanning { self.qs.scan_angle } else { 0.0 },
+            ))
+            .center(Length::Fixed(16.0)),
+        )
+        .padding(8)
+        .style(theme::round_button)
+        .on_press_maybe(bt.powered.then_some(Message::BluetoothScan));
+        let header = self.detail_header(
+            strings::BLUETOOTH,
+            bt.powered,
+            Message::BluetoothToggle,
+            Some(scan.into()),
+        );
+
+        let paired: Vec<Element<'_, Message>> = bt
+            .devices
+            .iter()
+            .map(|dev| self.paired_row(dev, bt.powered))
+            .collect();
+        let available: Vec<Element<'_, Message>> = bt
+            .available
+            .iter()
+            .map(|dev| self.available_row(dev, bt.powered))
+            .collect();
+        let available_empty = if !bt.powered {
+            strings::BLUETOOTH_OFF
+        } else if scanning || bt.discovering {
+            strings::SEARCHING
+        } else {
+            strings::NO_NEW_DEVICES
+        };
+
+        let group = |label: &'static str, rows: Vec<Element<'static, Message>>, empty| {
+            let heading = text(label)
+                .size(11)
+                .font(SEMIBOLD)
+                .style(theme::text_color(palette::TEXT_MUTED))
+                .height(Length::Fixed(BT_LABEL_H));
+            let body: Element<'_, Message> = if rows.is_empty() {
+                container(
+                    text(empty)
+                        .size(12)
+                        .style(theme::text_color(palette::TEXT_DIM)),
+                )
+                .center_x(Length::Fill)
+                .center_y(Length::Fixed(LIST_ROW_H))
+                .into()
+            } else {
+                column(rows).spacing(LIST_GAP).into()
+            };
+            column![heading, body].spacing(LIST_GAP)
+        };
+        let lists = column![
+            group(strings::MY_DEVICES, paired, strings::NO_DEVICES),
+            group(strings::AVAILABLE_DEVICES, available, available_empty),
+        ]
+        .spacing(BT_GROUP_GAP);
+        let list = scrollable(lists)
+            .height(Length::Fixed(self.qs.bt_list_height()))
+            .style(theme::thin_scrollable);
+
+        let mut col = column![header, list].spacing(GAP);
+        if let Some(err) = &self.qs.bt_error {
+            col = col.push(
+                text(truncate(err, 56))
+                    .size(12)
+                    .style(theme::text_color(palette::DANGER))
+                    .height(Length::Fixed(ERROR_ROW_H)),
+            );
+        }
+        col.into()
+    }
+
+    /// Icon and two-line label of a device row.
+    fn device_label(
+        dev: &BluetoothDevice,
+        status: String,
+        accent: bool,
+    ) -> iced::widget::Row<'static, Message> {
+        let color = if accent {
+            palette::accent()
+        } else {
+            palette::TEXT
+        };
+        row![
+            icons::symbolic(device_icon(&dev.icon), 15.0, color),
+            column![
+                text(truncate(&dev.name, 28))
+                    .size(13)
+                    .wrapping(text::Wrapping::None),
+                text(status)
+                    .size(11)
+                    .style(theme::text_color(palette::TEXT_DIM)),
+            ]
+            .width(Length::Fill),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+    }
+
+    /// A paired device: click to connect / disconnect; ⋮ shows Forget.
+    fn paired_row(&self, dev: &BluetoothDevice, powered: bool) -> Element<'static, Message> {
+        let op = self.qs.bt_ops.get(&dev.path).copied();
+        let status = match op {
+            Some(op) => op.label(),
+            None if dev.connected => strings::CONNECTED,
+            None => strings::PAIRED,
+        };
+        let mut line = Self::device_label(dev, status.to_string(), dev.connected);
+        if let Some(level) = dev.battery.filter(|_| dev.connected) {
+            let color = if level <= 15 {
+                palette::DANGER
+            } else {
+                palette::TEXT_MUTED
+            };
+            line = line.push(
+                row![
+                    icons::symbolic(symbolic::BATTERY, 13.0, color),
+                    text(format!("{level}%"))
+                        .size(11)
+                        .style(theme::text_color(color)),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            );
+        }
+        let main = button(line)
+            .width(Length::Fill)
+            .height(Length::Fixed(LIST_ROW_H))
+            .padding([4, 10])
+            .style(theme::list_row(dev.connected))
+            .on_press_maybe(
+                (powered && op.is_none())
+                    .then(|| Message::BluetoothDevice(dev.path.clone(), dev.connected)),
+            );
+
+        let side: Element<'static, Message> = if self.qs.bt_menu.as_deref() == Some(&dev.path) {
+            row![
                 button(
                     row![
-                        icons::symbolic(icon, 15.0, color),
-                        column![
-                            text(truncate(&dev.name, 30))
-                                .size(13)
-                                .wrapping(text::Wrapping::None),
-                            text(status).size(11).color(palette::TEXT_DIM),
-                        ]
-                        .width(Length::Fill),
+                        icons::symbolic(symbolic::TRASH, 13.0, palette::DANGER),
+                        text(strings::FORGET).size(12),
                     ]
-                    .spacing(10)
+                    .spacing(6)
                     .align_y(Alignment::Center),
                 )
-                .width(Length::Fill)
                 .height(Length::Fixed(LIST_ROW_H))
                 .padding([4, 10])
-                .style(theme::list_row(dev.connected))
+                .style(theme::danger_button)
                 .on_press_maybe(
-                    bt.powered
-                        .then(|| Message::BluetoothDevice(dev.path.clone(), dev.connected)),
+                    op.is_none()
+                        .then(|| Message::BluetoothForget(dev.path.clone()))
+                ),
+                button(
+                    container(icons::symbolic(symbolic::CLOSE, 12.0, palette::TEXT_MUTED))
+                        .center(Length::Fixed(LIST_ROW_H)),
                 )
-                .into()
-            })
-            .collect();
-        column![header, self.list_container(rows, strings::NO_DEVICES)]
-            .spacing(GAP)
+                .width(Length::Fixed(28.0))
+                .padding(0)
+                .style(theme::ghost_button)
+                .on_press(Message::BluetoothMenu(None)),
+            ]
+            .spacing(LIST_GAP)
+            .into()
+        } else {
+            button(
+                container(icons::symbolic(symbolic::MORE, 14.0, palette::TEXT_MUTED))
+                    .center(Length::Fixed(LIST_ROW_H)),
+            )
+            .width(Length::Fixed(28.0))
+            .padding(0)
+            .style(theme::ghost_button)
+            .on_press_maybe(
+                op.is_none()
+                    .then(|| Message::BluetoothMenu(Some(dev.path.clone()))),
+            )
+            .into()
+        };
+        row![main, side]
+            .spacing(LIST_GAP)
+            .align_y(Alignment::Center)
+            .into()
+    }
+
+    /// A discovered device: click to pair, trust and connect it.
+    fn available_row(&self, dev: &BluetoothDevice, powered: bool) -> Element<'static, Message> {
+        let op = self.qs.bt_ops.get(&dev.path).copied();
+        let status = op.map_or(strings::TAP_TO_PAIR, BtOp::label);
+        button(Self::device_label(dev, status.to_string(), op.is_some()))
+            .width(Length::Fill)
+            .height(Length::Fixed(LIST_ROW_H))
+            .padding([4, 10])
+            .style(theme::list_row(op.is_some()))
+            .on_press_maybe(
+                (powered && op.is_none()).then(|| Message::BluetoothPair(dev.path.clone())),
+            )
             .into()
     }
 }
@@ -1093,6 +1892,49 @@ mod tests {
         assert_eq!(qs.height(), base + (MEDIA_CARD_HEIGHT + GAP) as u32);
         qs.power_open = true;
         assert!(qs.height() > base + (MEDIA_CARD_HEIGHT + GAP) as u32);
+    }
+
+    #[test]
+    fn bluetooth_height_follows_both_device_groups() {
+        let mut qs = QuickSettings {
+            view: View::Bluetooth,
+            ..QuickSettings::default()
+        };
+        let empty = qs.height();
+        let dev = |n: &str| BluetoothDevice {
+            path: format!("/org/bluez/hci0/{n}"),
+            name: n.into(),
+            icon: String::new(),
+            paired: false,
+            connected: false,
+            battery: None,
+            rssi: None,
+        };
+        // One device per group still takes the empty-state row's place.
+        qs.data.bluetooth.available.push(dev("a"));
+        assert_eq!(qs.height(), empty);
+        qs.data.bluetooth.available.push(dev("b"));
+        assert_eq!(qs.height(), empty + (LIST_ROW_H + LIST_GAP) as u32);
+        // The list stops growing and scrolls.
+        for i in 0..20 {
+            qs.data.bluetooth.available.push(dev(&i.to_string()));
+        }
+        assert!(qs.bt_list_height() <= BT_LIST_MAX);
+        qs.bt_error = Some("Failed".into());
+        assert_eq!(
+            qs.height(),
+            (PAD * 2.0 + DETAIL_HEADER_H + GAP + BT_LIST_MAX + GAP + ERROR_ROW_H).ceil() as u32
+        );
+    }
+
+    #[test]
+    fn maps_bluez_icons() {
+        assert_eq!(device_icon("audio-headset"), symbolic::HEADSET);
+        assert_eq!(device_icon("audio-headphones"), symbolic::HEADPHONES);
+        assert_eq!(device_icon("input-mouse"), symbolic::MOUSE);
+        assert_eq!(device_icon("input-gaming"), symbolic::GAMEPAD);
+        assert_eq!(device_icon("phone"), symbolic::PHONE);
+        assert_eq!(device_icon(""), symbolic::BLUETOOTH);
     }
 
     #[test]

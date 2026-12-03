@@ -3,17 +3,20 @@
 //! Quick Settings, the notification centre, the lock screen and the greeter
 //! compose their UIs from these so tiles, sliders, clocks and avatars look
 //! the same everywhere. Everything is generic over the component's message
-//! type.
+//! type, and everything fades with an [`anim::opacity`] group (images take
+//! their opacity as a parameter).
 
 use std::path::Path;
+use std::sync::OnceLock;
 
 use chrono::{DateTime, Local, Locale};
 use iced::widget::{
-    Space, button, column, container, image, progress_bar, row, slider, stack, text, text_input,
-    toggler,
+    Space, button, column, container, image, mouse_area, progress_bar, row, slider, stack, svg,
+    text, text_input, toggler,
 };
 use iced::{Alignment, ContentFit, Element, Font, Length, font};
 
+use crate::anim;
 use crate::dbus::mpris::{MediaCommand, MediaInfo, PlaybackStatus};
 use crate::icons::{self, symbolic};
 use crate::theme::{self, palette};
@@ -54,76 +57,124 @@ pub fn section<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> container::Cont
 /// Height of a [`toggle_tile`], for surfaces that size themselves.
 pub const TILE_HEIGHT: f32 = 60.0;
 
+/// Animation state of a [`toggle_tile`], from the caller's tweens.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TileLook {
+    /// 0 = off, 1 = on (a ~180 ms tween, so colours cross-fade).
+    pub active: f32,
+    /// Hover of the main part, 0..1.
+    pub hover: f32,
+    /// Hover of the chevron part, 0..1.
+    pub more_hover: f32,
+}
+
+/// The two hover targets of a [`toggle_tile`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TilePart {
+    Main,
+    More,
+}
+
 /// Quick-toggle tile: icon, title and status line. Clicking the tile sends
 /// `on_toggle`; if `on_more` is given a chevron opens a detail view.
+/// `look` drives the on/off and hover glow; `on_hover(part, inside)` reports
+/// the pointer entering and leaving each part. Pressing an interactive tile
+/// dips it to [`anim::PRESS_SCALE`].
 pub fn toggle_tile<'a, M: Clone + 'a>(
     icon: &'static [u8],
     title: &'a str,
     status: String,
-    active: bool,
+    look: TileLook,
     on_toggle: Option<M>,
     on_more: Option<M>,
+    on_hover: impl Fn(TilePart, bool) -> M,
 ) -> Element<'a, M> {
-    let tint = if active {
-        palette::ACCENT
-    } else {
-        palette::TEXT_MUTED
-    };
+    let interactive = on_toggle.is_some() || on_more.is_some();
     let labels = column![
         text(title).size(13).font(SEMIBOLD),
         text(truncate(&status, 22))
             .size(11)
-            .color(palette::TEXT_MUTED)
+            .style(theme::text_color(palette::TEXT_MUTED))
             .wrapping(text::Wrapping::None),
     ]
     .spacing(1);
-    let main = button(
-        row![icons::symbolic(icon, 18.0, tint), labels]
+    let main = mouse_area(
+        button(
+            row![
+                icons::symbolic(icon, 18.0, theme::tile_icon(look.active)),
+                labels
+            ]
             .spacing(10)
             .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(TILE_HEIGHT))
+        .padding([8, 12])
+        .style(theme::tile_glow(look.active, look.hover))
+        .on_press_maybe(on_toggle),
     )
-    .width(Length::Fill)
-    .height(Length::Fixed(TILE_HEIGHT))
-    .padding([8, 12])
-    .style(theme::tile(active))
-    .on_press_maybe(on_toggle);
+    .on_enter(on_hover(TilePart::Main, true))
+    .on_exit(on_hover(TilePart::Main, false));
 
-    match on_more {
+    let tile: Element<'a, M> = match on_more {
         None => main.into(),
         Some(more) => row![
             main,
-            button(
-                container(icons::symbolic(
-                    symbolic::CHEVRON_RIGHT,
-                    14.0,
-                    palette::TEXT_MUTED
-                ))
-                .center(Length::Fill)
+            mouse_area(
+                button(
+                    container(icons::symbolic(
+                        symbolic::CHEVRON_RIGHT,
+                        14.0,
+                        palette::TEXT_MUTED
+                    ))
+                    .center(Length::Fill)
+                )
+                .width(Length::Fixed(30.0))
+                .height(Length::Fixed(TILE_HEIGHT))
+                .padding(0)
+                .style(theme::tile_glow(look.active, look.more_hover))
+                .on_press(more),
             )
-            .width(Length::Fixed(30.0))
-            .height(Length::Fixed(TILE_HEIGHT))
-            .padding(0)
-            .style(theme::tile(active))
-            .on_press(more),
+            .on_enter(on_hover(TilePart::More, true))
+            .on_exit(on_hover(TilePart::More, false)),
         ]
         .spacing(2)
         .into(),
+    };
+    if interactive {
+        anim::press(tile).into()
+    } else {
+        tile
     }
 }
 
 /// Height of a [`slider_row`].
 pub const SLIDER_ROW_HEIGHT: f32 = 36.0;
 
+/// Animation state of a [`slider_row`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SliderLook {
+    /// Drawn position, 0.0..=100.0 (a spring following `percent`, so the
+    /// fill and thumb glide).
+    pub value: f32,
+    /// The level the label shows.
+    pub percent: u8,
+    pub dimmed: bool,
+    /// Pointer over the slider, 0..1: the thumb grows a little.
+    pub hover: f32,
+}
+
 /// Icon (optionally clickable, e.g. mute) + 0–100 slider + percentage.
+/// `on_hover(inside)` reports the pointer entering and leaving the slider.
 pub fn slider_row<'a, M: Clone + 'a>(
     icon: &'static [u8],
-    value: u8,
-    dimmed: bool,
+    look: SliderLook,
     on_icon: Option<M>,
     on_change: impl Fn(u8) -> M + 'a,
     on_release: M,
+    on_hover: impl Fn(bool) -> M,
 ) -> Element<'a, M> {
-    let color = if dimmed {
+    let color = if look.dimmed {
         palette::TEXT_DIM
     } else {
         palette::TEXT
@@ -132,15 +183,21 @@ pub fn slider_row<'a, M: Clone + 'a>(
         .padding(6)
         .style(theme::ghost_button)
         .on_press_maybe(on_icon);
+    let slider = slider(0.0..=100.0, look.value.clamp(0.0, 100.0), move |v: f32| {
+        on_change(v.round().clamp(0.0, 100.0) as u8)
+    })
+    .step(1.0_f32)
+    .on_release(on_release)
+    .height(20)
+    .style(theme::slider_glow(look.hover));
     row![
         icon,
-        slider(0..=100u8, value.min(100), on_change)
-            .on_release(on_release)
-            .height(18)
-            .style(theme::slider),
-        text(format!("{value}%"))
+        mouse_area(slider)
+            .on_enter(on_hover(true))
+            .on_exit(on_hover(false)),
+        text(format!("{}%", look.percent))
             .size(12)
-            .color(palette::TEXT_MUTED)
+            .style(theme::text_color(palette::TEXT_MUTED))
             .width(Length::Fixed(38.0))
             .align_x(Alignment::End),
     ]
@@ -190,7 +247,7 @@ pub fn clock_header<'a, M: 'a>(
             .font(LIGHT),
         text(now.format_localized(date_format, locale).to_string())
             .size((time_size / 4.5).max(14.0))
-            .color(palette::TEXT_MUTED),
+            .style(theme::text_color(palette::TEXT_MUTED)),
     ]
     .spacing(0)
     .align_x(Alignment::Center)
@@ -199,12 +256,24 @@ pub fn clock_header<'a, M: 'a>(
 
 /// Round avatar: the image at `path`, or `initial` on a placeholder disc.
 pub fn avatar<'a, M: 'a>(path: Option<&Path>, initial: char, size: f32) -> Element<'a, M> {
+    avatar_faded(path, initial, size, 1.0)
+}
+
+/// [`avatar`] inside a fading surface: the picture takes `opacity`
+/// explicitly (the placeholder fades with its group).
+pub fn avatar_faded<'a, M: 'a>(
+    path: Option<&Path>,
+    initial: char,
+    size: f32,
+    opacity: f32,
+) -> Element<'a, M> {
     match path {
         Some(p) => image(image::Handle::from_path(p))
             .width(Length::Fixed(size))
             .height(Length::Fixed(size))
             .content_fit(ContentFit::Cover)
             .border_radius(size / 2.0)
+            .opacity(opacity.clamp(0.0, 1.0))
             .into(),
         None => container(text(initial.to_string()).size(size * 0.42).font(SEMIBOLD))
             .center(Length::Fixed(size))
@@ -221,6 +290,16 @@ pub fn media_card<'a, M: Clone + 'a>(
     info: &MediaInfo,
     on_command: impl Fn(MediaCommand) -> M + 'a,
 ) -> Element<'a, M> {
+    media_card_faded(info, on_command, 1.0)
+}
+
+/// [`media_card`] inside a fading surface: the album art takes `opacity`
+/// explicitly (everything else fades with its group).
+pub fn media_card_faded<'a, M: Clone + 'a>(
+    info: &MediaInfo,
+    on_command: impl Fn(MediaCommand) -> M + 'a,
+    opacity: f32,
+) -> Element<'a, M> {
     const ART: f32 = 52.0;
     let art: Element<'a, M> = match &info.art {
         Some(path) => image(image::Handle::from_path(path))
@@ -228,8 +307,9 @@ pub fn media_card<'a, M: Clone + 'a>(
             .height(Length::Fixed(ART))
             .content_fit(ContentFit::Cover)
             .border_radius(theme::metrics::RADIUS)
+            .opacity(opacity.clamp(0.0, 1.0))
             .into(),
-        None => container(icons::symbolic(symbolic::MUSIC, 22.0, palette::ACCENT))
+        None => container(icons::symbolic(symbolic::MUSIC, 22.0, palette::accent()))
             .center(Length::Fixed(ART))
             .style(theme::section)
             .into(),
@@ -251,7 +331,7 @@ pub fn media_card<'a, M: Clone + 'a>(
             .wrapping(text::Wrapping::None),
         text(truncate(&subtitle, 34))
             .size(12)
-            .color(palette::TEXT_MUTED)
+            .style(theme::text_color(palette::TEXT_MUTED))
             .wrapping(text::Wrapping::None),
     ]
     .spacing(2)
@@ -312,7 +392,7 @@ pub fn status_pill<'a, M: 'a>(
     container(
         row![
             icons::symbolic(icon, 14.0, color),
-            text(label).size(12).color(color)
+            text(label).size(12).style(theme::text_color(color))
         ]
         .spacing(6)
         .align_y(Alignment::Center),
@@ -349,50 +429,224 @@ pub fn backdrop<'a, M: 'a>(
     }
 }
 
+/// Full-screen background like [`backdrop`], with a soft ambient light
+/// (sky and indigo) behind the centre. `breath` (0..1) makes the light
+/// swell and fade slightly.
+pub fn ambient_backdrop<'a, M: 'a>(
+    wallpaper: Option<&Path>,
+    breath: f32,
+    content: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    static GLOW: OnceLock<svg::Handle> = OnceLock::new();
+    let handle = GLOW
+        .get_or_init(|| svg::Handle::from_memory(theme::ambient_glow_svg().into_bytes()))
+        .clone();
+    let b = breath.clamp(0.0, 1.0);
+    let glow = anim::transform(
+        svg(handle)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .content_fit(ContentFit::Fill)
+            .opacity(anim::lerp(0.62, 1.0, b)),
+    )
+    .scale(anim::lerp(0.97, 1.04, b));
+    let layered = stack![
+        glow,
+        container(content).width(Length::Fill).height(Length::Fill)
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill);
+    backdrop(wallpaper, layered)
+}
+
 /// Width of the password field on the lock screen and greeter.
 pub const PASSWORD_WIDTH: f32 = 320.0;
 
-/// Password entry with a round submit button. `error` paints it red;
-/// `busy` disables it while PAM / greetd is checking.
-#[allow(clippy::too_many_arguments)]
+/// Animation and state of a [`password_field`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PasswordLook {
+    /// Paint the frame red (after a failed attempt).
+    pub error: bool,
+    /// PAM / greetd is checking: input disabled, spinner in the button.
+    pub busy: bool,
+    /// Accent focus ring, 0..1 (from an [`crate::anim::Tween`]).
+    pub glow: f32,
+    /// Show the typed characters instead of dots.
+    pub revealed: bool,
+    /// Spinner angle in radians while `busy`.
+    pub spin: f32,
+}
+
+/// Password entry with a round submit button. `look.error` paints it red;
+/// `look.busy` disables it and turns the submit arrow into a spinner while
+/// PAM / greetd is checking; `look.glow` fades in the accent focus ring.
+/// With `on_reveal` an eye button inside the field shows / hides the
+/// password.
 pub fn password_field<'a, M: Clone + 'a>(
     id: iced::widget::Id,
     placeholder: &'a str,
     value: &'a str,
-    error: bool,
-    busy: bool,
+    look: PasswordLook,
     on_input: impl Fn(String) -> M + 'a,
     on_submit: M,
+    on_reveal: Option<M>,
 ) -> Element<'a, M> {
+    let busy = look.busy;
     let mut input = text_input(placeholder, value)
         .id(id)
-        .secure(true)
-        .padding([12, 16])
+        .secure(!look.revealed)
+        .padding([11, 15])
         .size(15)
-        .style(theme::password_input(error));
+        .width(Length::Fill)
+        .style(theme::password_input_bare);
     if !busy {
         input = input.on_input(on_input).on_submit(on_submit.clone());
     }
-    let submit = button(
-        container(icons::symbolic(
-            symbolic::ARROW_RIGHT,
-            16.0,
-            if busy {
-                palette::TEXT_DIM
-            } else {
-                palette::TEXT
-            },
-        ))
-        .center(Length::Fixed(40.0)),
-    )
-    .padding(0)
-    .style(theme::round_button)
-    .on_press_maybe((!busy && !value.is_empty()).then_some(on_submit));
-    row![input, submit]
+    let mut inner = row![input].align_y(Alignment::Center);
+    if let Some(on_reveal) = on_reveal {
+        let eye = if look.revealed {
+            symbolic::EYE_OFF
+        } else {
+            symbolic::EYE
+        };
+        inner = inner.push(
+            button(
+                container(icons::symbolic(eye, 16.0, palette::TEXT_MUTED))
+                    .center(Length::Fixed(30.0)),
+            )
+            .padding(0)
+            .style(theme::ghost_button)
+            .on_press(on_reveal),
+        );
+        inner = inner.push(Space::new().width(Length::Fixed(6.0)));
+    }
+    let field = container(inner)
+        .padding(1)
+        .width(Length::Fixed(PASSWORD_WIDTH))
+        .style(theme::focus_glow(look.glow, look.error));
+    let glyph = if busy {
+        icons::symbolic_rotated(symbolic::SPINNER, 18.0, palette::accent(), look.spin)
+    } else {
+        icons::symbolic(symbolic::ARROW_RIGHT, 16.0, palette::TEXT)
+    };
+    let submit = button(container(glyph).center(Length::Fixed(40.0)))
+        .padding(0)
+        .style(theme::round_button)
+        .on_press_maybe((!busy && !value.is_empty()).then_some(on_submit));
+    row![field, submit]
         .spacing(8)
         .width(Length::Fixed(PASSWORD_WIDTH + 48.0))
         .align_y(Alignment::Center)
         .into()
+}
+
+/// `s` with a hair space between characters: light letter spacing for
+/// large display type (iced's text has no tracking setting).
+pub fn letter_spaced(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 4);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 {
+            out.push('\u{200A}');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The lock screen's display clock: large, light and slightly tracked
+/// time with the localised date in soft grey underneath.
+pub fn display_clock<'a, M: 'a>(
+    now: &DateTime<Local>,
+    locale: Locale,
+    time_format: &str,
+    date_format: &str,
+    time_size: f32,
+) -> Element<'a, M> {
+    column![
+        text(letter_spaced(&now.format(time_format).to_string()))
+            .size(time_size)
+            .font(LIGHT),
+        text(now.format_localized(date_format, locale).to_string())
+            .size((time_size / 4.6).max(14.0))
+            .style(theme::text_color(palette::TEXT_MUTED)),
+    ]
+    .spacing(2)
+    .align_x(Alignment::Center)
+    .into()
+}
+
+/// [`avatar`] inside a thin accent ring; without a picture the initial
+/// sits on a sky-to-indigo badge.
+pub fn avatar_ringed<'a, M: 'a>(path: Option<&Path>, initial: char, size: f32) -> Element<'a, M> {
+    let inner: Element<'a, M> = match path {
+        Some(_) => avatar(path, initial, size),
+        None => container(
+            text(initial.to_uppercase().to_string())
+                .size(size * 0.42)
+                .font(SEMIBOLD),
+        )
+        .center(Length::Fixed(size))
+        .style(theme::avatar_badge(size))
+        .into(),
+    };
+    container(inner).padding(4).style(theme::avatar_ring).into()
+}
+
+/// [`status_pill`] in readable glass with a bright edge (lock screen).
+pub fn glass_pill<'a, M: 'a>(
+    icon: &'static [u8],
+    label: String,
+    color: iced::Color,
+) -> Element<'a, M> {
+    container(
+        row![
+            icons::symbolic(icon, 15.0, color),
+            text(label)
+                .size(13)
+                .font(SEMIBOLD)
+                .style(theme::text_color(color))
+        ]
+        .spacing(7)
+        .align_y(Alignment::Center),
+    )
+    .padding([6, 13])
+    .style(theme::glass_pill)
+    .into()
+}
+
+/// Small round glass action button (lock-screen power bar). With a
+/// `label` (the confirmation prompt) it widens into a capsule; `armed`
+/// (0..1) tints it red.
+pub fn glass_action<'a, M: Clone + 'a>(
+    icon: &'static [u8],
+    label: Option<&'a str>,
+    armed: f32,
+    on_press: M,
+) -> Element<'a, M> {
+    let glyph = icons::symbolic(icon, 16.0, theme::glass_button_icon(armed));
+    let content: Element<'a, M> = match label {
+        Some(label) => row![
+            glyph,
+            text(label)
+                .size(13)
+                .style(theme::text_color(theme::glass_button_icon(armed)))
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into(),
+        None => glyph,
+    };
+    anim::press(
+        button(
+            container(content)
+                .center_y(Length::Fixed(40.0))
+                .padding([0, 12]),
+        )
+        .padding(0)
+        .style(theme::glass_button(armed))
+        .on_press(on_press),
+    )
+    .into()
 }
 
 /// "Caps Lock is on" warning chip.
@@ -418,5 +672,14 @@ mod tests {
     fn truncates_by_chars() {
         assert_eq!(truncate("Kōon", 10), "Kōon");
         assert_eq!(truncate("Şımarık Egehan", 8), "Şımarık…");
+    }
+
+    #[test]
+    fn letter_spacing_puts_hair_spaces_between_chars() {
+        assert_eq!(
+            letter_spaced("12:05"),
+            "1\u{200A}2\u{200A}:\u{200A}0\u{200A}5"
+        );
+        assert_eq!(letter_spaced(""), "");
     }
 }

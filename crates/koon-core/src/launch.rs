@@ -76,9 +76,50 @@ pub fn launch_entry(entry: &DesktopEntry, terminal: &str) -> io::Result<()> {
     spawn_shell(&cmdline, entry.working_dir.as_deref())
 }
 
+/// Quote `s` as a single POSIX shell word.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Run a user-typed command line (the launcher's `>` mode). With
+/// `in_terminal`, it runs inside `terminal` and waits for Enter afterwards
+/// so the output stays readable.
+pub fn run_command(cmdline: &str, in_terminal: bool, terminal: &str) -> io::Result<()> {
+    let cmdline = cmdline.trim();
+    if cmdline.is_empty() {
+        return Err(io::Error::other("empty command"));
+    }
+    log::info!("running command `{cmdline}` (terminal: {in_terminal})");
+    if in_terminal {
+        let script = format!(
+            "{cmdline}; printf '\\n[%s] ' \"$?\"; printf 'Press Enter to close…'; read -r _"
+        );
+        spawn_shell(
+            &format!("{terminal} -e sh -c {}", shell_quote(&script)),
+            None,
+        )
+    } else {
+        spawn_shell(cmdline, None)
+    }
+}
+
+/// Put `text` on the Wayland clipboard with `wl-copy` (wl-clipboard).
+pub fn copy_to_clipboard(text: &str) -> io::Result<()> {
+    if find_in_path("wl-copy").is_none() {
+        return Err(io::Error::other("wl-copy (wl-clipboard) is not installed"));
+    }
+    spawn_shell(&format!("wl-copy -- {}", shell_quote(text)), None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quotes_shell_words() {
+        assert_eq!(shell_quote("htop"), "'htop'");
+        assert_eq!(shell_quote("it's"), r"'it'\''s'");
+    }
 
     #[test]
     fn strips_field_codes() {

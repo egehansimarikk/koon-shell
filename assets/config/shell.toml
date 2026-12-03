@@ -2,6 +2,12 @@
 #
 # Copy to ~/.config/koon/shell.toml and edit. Every key is optional;
 # anything you leave out uses the built-in default shown here.
+#
+# Kōon Settings (koon-settings) edits this file for you: it changes single
+# keys in place (your comments stay) and the running panel, dock and
+# notification centre pick the change up at once, without a new login. After
+# editing by hand, apply it with:
+#   busctl --user emit /org/koon/Shell org.koon.Shell ReloadConfig
 
 # Terminal for apps with Terminal=true (run as: <terminal> -e <command>)
 terminal = "foot"
@@ -9,16 +15,33 @@ terminal = "foot"
 # Used by the "Lock" items of Quick Settings and the power menu
 lock_command = "koon-lock"
 
+[appearance]
+# Accent colour: "sky" (Kōon Sky #38bdf8), "indigo", "emerald", "rose", "amber"
+accent = "sky"
+# Opacity of the glass surfaces (panel, popovers, dock, toasts): 0.50 – 0.95
+glass_opacity = 0.82
+# Animations: "smooth", "fast" or "reduced" (near-instant)
+motion = "smooth"
+
 [panel]
 # strftime formats (see `man strftime`); the date is localised via $LC_TIME / $LANG
+# (Kōon Settings writes %H:%M, %H:%M:%S, %I:%M %p or %I:%M:%S %p)
 clock_format = "%H:%M"
 date_format = "%a %e %b"
+show_date = true
+# Top-bar modules
+show_workspaces = true
+show_tray = true
+show_battery_percent = true
+show_network = true
+show_volume = true
 # How often (seconds) volume, network and battery are refreshed
 status_interval_secs = 3
 
 [dock]
 # Desktop file IDs, in order. Missing apps are skipped.
 pinned = [
+    "koon-settings.desktop",
     "org.gnome.Nautilus.desktop",
     "org.kde.dolphin.desktop",
     "firefox.desktop",
@@ -31,20 +54,32 @@ pinned = [
 icon_size = 44
 # Reserve space at the bottom so maximised windows stay above the dock
 exclusive = true
+# Intelli-hide: slide the dock away while the focused window is maximised
+# or fullscreen; push the pointer against the bottom edge to bring it back.
+# Overrides `exclusive`. Pins changed from the dock's right-click menu are
+# saved to ~/.config/koon-shell/dock-pins.json and replace `pinned`.
+intelli_hide = false
+# Icons near the pointer grow and lift (the "wave")
+magnification = true
 
 [launcher]
-width = 640
-height = 460
+width = 720
+height = 540
 max_results = 50
 
 [notify]
 # Popup lifetime when the app doesn't choose one (milliseconds)
 default_timeout_ms = 5000
-# Popups stacked at once in the top-right corner
+# Popups stacked at once
 max_visible = 3
+# Corner of the popups: "top-right" or "bottom-right"
+position = "top-right"
 # Notifications kept in the history drawer (bell icon / Super+N)
 history_limit = 100
-# Start with Do Not Disturb on (critical notifications still pop up)
+# Do Not Disturb at the very first start (critical notifications still pop
+# up). Afterwards the last toggle (Quick Settings, the drawer, Kōon Settings or
+# `busctl --user call org.koon.Notify /org/koon/Notify org.koon.Notify
+# ToggleDoNotDisturb`) is remembered in ~/.local/state/koon-shell/dnd-state.json.
 do_not_disturb = false
 
 [osd]

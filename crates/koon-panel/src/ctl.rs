@@ -18,10 +18,12 @@ pub enum Command {
     BrightnessDown,
     QuickSettings,
     Notifications,
+    /// Re-read `shell.toml` (koon-settings broadcasts this over D-Bus too).
+    ReloadConfig,
 }
 
 impl Command {
-    pub const ALL: [(&'static str, Command); 7] = [
+    pub const ALL: [(&'static str, Command); 8] = [
         ("volume-up", Command::VolumeUp),
         ("volume-down", Command::VolumeDown),
         ("volume-mute", Command::VolumeMute),
@@ -29,6 +31,7 @@ impl Command {
         ("brightness-down", Command::BrightnessDown),
         ("quick-settings", Command::QuickSettings),
         ("notifications", Command::Notifications),
+        ("reload-config", Command::ReloadConfig),
     ];
 
     pub fn parse(s: &str) -> Option<Command> {
@@ -56,6 +59,8 @@ pub fn run(arg: Option<&str>) -> i32 {
             eprintln!("koon-panel is not running");
             1
         }
+        // Nothing running to reload.
+        Command::ReloadConfig => 0,
         cmd => {
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -97,7 +102,9 @@ pub async fn execute(cmd: Command, step: i8) -> (OsdKind, Option<u8>, bool) {
         }
         Command::BrightnessUp => (OsdKind::Brightness, brightness::change(step).await, false),
         Command::BrightnessDown => (OsdKind::Brightness, brightness::change(-step).await, false),
-        Command::QuickSettings | Command::Notifications => (OsdKind::Volume, None, false),
+        Command::QuickSettings | Command::Notifications | Command::ReloadConfig => {
+            (OsdKind::Volume, None, false)
+        }
     }
 }
 

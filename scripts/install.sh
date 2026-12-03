@@ -36,7 +36,7 @@ done
 
 root="${destdir%/}$prefix"
 etc_root="${destdir%/}$sysconfdir"
-binaries=(koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-welcome)
+binaries=(koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-welcome koon-settings)
 
 # source → destination (relative to $root), and mode
 manifest=(
@@ -52,6 +52,7 @@ manifest=(
     "assets/greeter/greetd.toml|share/koon-shell/greeter/greetd.toml|644"
     "assets/greeter/labwc-greeter.xml|share/koon/labwc-greeter.xml|644"
     "assets/session/koon-welcome.desktop|share/applications/koon-welcome.desktop|644"
+    "assets/applications/koon-settings.desktop|share/applications/koon-settings.desktop|644"
     "assets/icons/koon-logo.svg|share/icons/hicolor/scalable/apps/koon-logo.svg|644"
     "LICENSE|share/licenses/koon-shell/LICENSE|644"
     "README.md|share/doc/koon-shell/README.md|644"

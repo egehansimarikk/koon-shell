@@ -3,8 +3,13 @@
 //! Lookup order: `$XDG_CONFIG_HOME/koon/shell.toml`, then
 //! `/etc/xdg/koon/shell.toml`, then `/usr/share/koon-shell/shell.toml`.
 //! Missing keys fall back to the defaults below, so a partial file is fine.
+//!
+//! `koon-settings` writes the user file with [`save_patch`], which edits
+//! single keys in place (comments and layout survive), then broadcasts
+//! `org.koon.Shell.ReloadConfig` ([`crate::dbus::shell`]) so the running
+//! panel, dock and notification centre call [`Config::load`] again.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -15,6 +20,7 @@ pub struct Config {
     pub terminal: String,
     /// Command for the "Lock" entry of the session menu.
     pub lock_command: String,
+    pub appearance: AppearanceConfig,
     pub panel: PanelConfig,
     pub dock: DockConfig,
     pub launcher: LauncherConfig,
@@ -24,6 +30,99 @@ pub struct Config {
     pub greeter: GreeterConfig,
 }
 
+/// Accent colour preset (the colours live in `theme::palette`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Accent {
+    #[default]
+    Sky,
+    Indigo,
+    Emerald,
+    Rose,
+    Amber,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 5] = [
+        Accent::Sky,
+        Accent::Indigo,
+        Accent::Emerald,
+        Accent::Rose,
+        Accent::Amber,
+    ];
+
+    /// The value written to `shell.toml`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Accent::Sky => "sky",
+            Accent::Indigo => "indigo",
+            Accent::Emerald => "emerald",
+            Accent::Rose => "rose",
+            Accent::Amber => "amber",
+        }
+    }
+}
+
+/// How animations play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Motion {
+    /// The tuned springs and durations.
+    #[default]
+    Smooth,
+    /// Snappier: shorter durations, stiffer springs.
+    Fast,
+    /// No motion: every animation jumps to its end.
+    Reduced,
+}
+
+impl Motion {
+    pub const ALL: [Motion; 3] = [Motion::Smooth, Motion::Fast, Motion::Reduced];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Motion::Smooth => "smooth",
+            Motion::Fast => "fast",
+            Motion::Reduced => "reduced",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct AppearanceConfig {
+    pub accent: Accent,
+    /// Opacity of glass surfaces (panel, popovers, dock, toasts), 0.50–0.95.
+    pub glass_opacity: f32,
+    pub motion: Motion,
+}
+
+impl Default for AppearanceConfig {
+    fn default() -> Self {
+        Self {
+            accent: Accent::Sky,
+            glass_opacity: GLASS_OPACITY_DEFAULT,
+            motion: Motion::Smooth,
+        }
+    }
+}
+
+/// Default and allowed range of `[appearance].glass_opacity`.
+pub const GLASS_OPACITY_DEFAULT: f32 = 0.82;
+pub const GLASS_OPACITY_RANGE: (f32, f32) = (0.50, 0.95);
+
+impl AppearanceConfig {
+    /// `glass_opacity` clamped to [`GLASS_OPACITY_RANGE`].
+    pub fn glass(&self) -> f32 {
+        let (lo, hi) = GLASS_OPACITY_RANGE;
+        if self.glass_opacity.is_finite() {
+            self.glass_opacity.clamp(lo, hi)
+        } else {
+            GLASS_OPACITY_DEFAULT
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct PanelConfig {
@@ -31,6 +130,18 @@ pub struct PanelConfig {
     pub clock_format: String,
     /// `strftime` format of the date next to the clock.
     pub date_format: String,
+    /// Show the date next to the clock.
+    pub show_date: bool,
+    /// Workspace pills (when the compositor has more than one workspace).
+    pub show_workspaces: bool,
+    /// System tray icons.
+    pub show_tray: bool,
+    /// Percentage next to the battery icon.
+    pub show_battery_percent: bool,
+    /// Network capsule.
+    pub show_network: bool,
+    /// Volume capsule.
+    pub show_volume: bool,
     /// Seconds between network / battery / volume refreshes.
     pub status_interval_secs: u64,
 }
@@ -44,7 +155,13 @@ pub struct DockConfig {
     /// Icon size in logical pixels.
     pub icon_size: u16,
     /// Reserve screen space so maximised windows don't cover the dock.
+    /// Ignored when `intelli_hide` is on.
     pub exclusive: bool,
+    /// Slide the dock off-screen while the focused window is maximised or
+    /// fullscreen; touching the bottom screen edge brings it back.
+    pub intelli_hide: bool,
+    /// Icons near the pointer grow and lift (the "wave").
+    pub magnification: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -64,8 +181,29 @@ pub struct NotifyConfig {
     pub max_visible: usize,
     /// Notifications kept in the history drawer.
     pub history_limit: usize,
-    /// Start with Do Not Disturb enabled.
+    /// Do Not Disturb at first start. Afterwards the last toggle is kept
+    /// in `~/.local/state/koon-shell/dnd-state.json` ([`crate::state`]).
     pub do_not_disturb: bool,
+    /// Corner of the popup stack.
+    pub position: NotifyPosition,
+}
+
+/// Where notification popups appear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotifyPosition {
+    #[default]
+    TopRight,
+    BottomRight,
+}
+
+impl NotifyPosition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NotifyPosition::TopRight => "top-right",
+            NotifyPosition::BottomRight => "bottom-right",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -105,6 +243,7 @@ impl Default for Config {
         Self {
             terminal: "foot".into(),
             lock_command: "koon-lock".into(),
+            appearance: AppearanceConfig::default(),
             panel: PanelConfig::default(),
             dock: DockConfig::default(),
             launcher: LauncherConfig::default(),
@@ -121,6 +260,12 @@ impl Default for PanelConfig {
         Self {
             clock_format: "%H:%M".into(),
             date_format: "%a %e %b".into(),
+            show_date: true,
+            show_workspaces: true,
+            show_tray: true,
+            show_battery_percent: true,
+            show_network: true,
+            show_volume: true,
             status_interval_secs: 3,
         }
     }
@@ -130,6 +275,7 @@ impl Default for DockConfig {
     fn default() -> Self {
         Self {
             pinned: [
+                "koon-settings.desktop",
                 "org.gnome.Nautilus.desktop",
                 "org.kde.dolphin.desktop",
                 "pcmanfm-qt.desktop",
@@ -147,6 +293,8 @@ impl Default for DockConfig {
             .collect(),
             icon_size: 44,
             exclusive: true,
+            intelli_hide: false,
+            magnification: true,
         }
     }
 }
@@ -154,8 +302,8 @@ impl Default for DockConfig {
 impl Default for LauncherConfig {
     fn default() -> Self {
         Self {
-            width: 640,
-            height: 460,
+            width: 720,
+            height: 540,
             max_results: 50,
         }
     }
@@ -168,6 +316,7 @@ impl Default for NotifyConfig {
             max_visible: 3,
             history_limit: 100,
             do_not_disturb: false,
+            position: NotifyPosition::TopRight,
         }
     }
 }
@@ -233,6 +382,140 @@ pub fn candidate_paths() -> Vec<PathBuf> {
     ]
 }
 
+/// The per-user config file, the one [`save_patch`] writes.
+pub fn user_path() -> PathBuf {
+    config_home().join("koon/shell.toml")
+}
+
+/// A value written by [`save_patch`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConfigValue {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+}
+
+impl From<bool> for ConfigValue {
+    fn from(v: bool) -> Self {
+        ConfigValue::Bool(v)
+    }
+}
+
+impl From<i64> for ConfigValue {
+    fn from(v: i64) -> Self {
+        ConfigValue::Int(v)
+    }
+}
+
+impl From<f64> for ConfigValue {
+    fn from(v: f64) -> Self {
+        ConfigValue::Float(v)
+    }
+}
+
+impl From<&str> for ConfigValue {
+    fn from(v: &str) -> Self {
+        ConfigValue::Str(v.into())
+    }
+}
+
+impl From<String> for ConfigValue {
+    fn from(v: String) -> Self {
+        ConfigValue::Str(v)
+    }
+}
+
+/// One key to set: `section` (`""` for top-level keys), `key`, value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigEdit {
+    pub section: &'static str,
+    pub key: &'static str,
+    pub value: ConfigValue,
+}
+
+impl ConfigEdit {
+    pub fn new(section: &'static str, key: &'static str, value: impl Into<ConfigValue>) -> Self {
+        Self {
+            section,
+            key,
+            value: value.into(),
+        }
+    }
+}
+
+/// Apply `edits` to the TOML text `src`, keeping comments, key order and
+/// formatting of everything else. Missing sections and keys are appended.
+pub fn patch_document(src: &str, edits: &[ConfigEdit]) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    for edit in edits {
+        let value = match &edit.value {
+            ConfigValue::Bool(v) => toml_edit::value(*v),
+            ConfigValue::Int(v) => toml_edit::value(*v),
+            // Two decimals: sliders don't need more, and 0.8200000047 is ugly.
+            ConfigValue::Float(v) => toml_edit::value((v * 100.0).round() / 100.0),
+            ConfigValue::Str(v) => toml_edit::value(v.as_str()),
+        };
+        let table = if edit.section.is_empty() {
+            doc.as_table_mut()
+        } else {
+            let entry = doc
+                .entry(edit.section)
+                .or_insert_with(toml_edit::table)
+                .as_table_mut()
+                .ok_or_else(|| format!("[{}] is not a table", edit.section))?;
+            entry.set_implicit(false);
+            entry
+        };
+        match table.get_mut(edit.key) {
+            // Replace the value but keep its surrounding whitespace/comment.
+            Some(item) if item.is_value() => {
+                let decor = item.as_value().map(|v| v.decor().clone());
+                *item = value;
+                if let (Some(decor), Some(v)) = (decor, item.as_value_mut()) {
+                    *v.decor_mut() = decor;
+                }
+            }
+            _ => {
+                table.insert(edit.key, value);
+            }
+        }
+    }
+    let out = doc.to_string();
+    // Never write something the shell would reject.
+    toml::from_str::<Config>(&out).map_err(|e| format!("result does not parse: {e}"))?;
+    Ok(out)
+}
+
+/// Write `edits` to [`user_path`] atomically (temp file + rename). Without
+/// a user file, the active system file (or nothing) is the starting point,
+/// so its documented defaults carry over. Blocking: call it from
+/// `tokio::task::spawn_blocking`.
+pub fn save_patch(edits: &[ConfigEdit]) -> Result<PathBuf, String> {
+    let path = user_path();
+    let src = match std::fs::read_to_string(&path) {
+        Ok(src) => src,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => candidate_paths()
+            .iter()
+            .skip(1)
+            .find_map(|p| std::fs::read_to_string(p).ok())
+            .unwrap_or_default(),
+        Err(err) => return Err(format!("{}: {err}", path.display())),
+    };
+    let out = patch_document(&src, edits)?;
+    write_atomic(&path, &out).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
+fn write_atomic(path: &Path, data: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
+}
+
 impl Config {
     /// Load the first config file that exists; log and fall back to
     /// defaults on parse errors so a typo never takes the shell down.
@@ -269,6 +552,54 @@ mod tests {
         assert_eq!(cfg.lock_command, "koon-lock");
         assert_eq!(cfg.notify.max_visible, 3);
         assert_eq!(cfg.osd.timeout_ms, 1500);
+    }
+
+    #[test]
+    fn new_sections_parse() {
+        let cfg: Config = toml::from_str(
+            "[appearance]\naccent = \"rose\"\nglass_opacity = 2.0\nmotion = \"reduced\"\n\
+             [notify]\nposition = \"bottom-right\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.appearance.accent, Accent::Rose);
+        assert_eq!(cfg.appearance.motion, Motion::Reduced);
+        assert_eq!(cfg.appearance.glass(), GLASS_OPACITY_RANGE.1);
+        assert_eq!(cfg.notify.position, NotifyPosition::BottomRight);
+        assert!(cfg.dock.magnification);
+        assert!(cfg.panel.show_tray);
+    }
+
+    #[test]
+    fn patch_keeps_comments_and_adds_keys() {
+        let src = "# my config\nterminal = \"foot\" # keep me\n\n[dock]\n# size\nicon_size = 44\n";
+        let out = patch_document(
+            src,
+            &[
+                ConfigEdit::new("dock", "icon_size", 52_i64),
+                ConfigEdit::new("dock", "magnification", false),
+                ConfigEdit::new("appearance", "accent", Accent::Amber.as_str()),
+                ConfigEdit::new("appearance", "glass_opacity", 0.7000001_f64),
+                ConfigEdit::new("", "terminal", "kitty"),
+            ],
+        )
+        .unwrap();
+        assert!(out.contains("# my config"));
+        assert!(out.contains("# keep me"));
+        assert!(out.contains("# size"));
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.dock.icon_size, 52);
+        assert!(!cfg.dock.magnification);
+        assert_eq!(cfg.appearance.accent, Accent::Amber);
+        assert_eq!(cfg.appearance.glass_opacity, 0.7);
+        assert_eq!(cfg.terminal, "kitty");
+    }
+
+    #[test]
+    fn patch_rejects_invalid_results() {
+        // A string where a number belongs would make the shell fall back to
+        // defaults, so it must not be written.
+        assert!(patch_document("", &[ConfigEdit::new("dock", "icon_size", "big")]).is_err());
+        assert!(patch_document("not = [valid", &[]).is_err());
     }
 
     #[test]

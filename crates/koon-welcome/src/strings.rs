@@ -54,9 +54,14 @@ pub const SHORTCUTS: &[(&[&str], &str)] = &[
 // System & drivers
 pub const SECURE_BOOT: &str = "Secure Boot & NVIDIA drivers";
 pub const SECURE_BOOT_BODY: &str = "With Secure Boot on, the NVIDIA kernel modules only load once \
-                                    Kōon's signing key is enrolled. Run the command, choose a \
-                                    one-time password, reboot, then pick \"Enroll MOK\" and enter \
-                                    that password.";
+                                    Kōon's signing key is enrolled. Run the command and enter the \
+                                    Kōon OS MOK password koonos when it asks for one. Reboot, pick \
+                                    \"Enroll MOK\" in the blue MOK manager, and enter koonos \
+                                    again.";
+/// Label of the chip that shows the MOK enrolment password.
+pub const MOK_PASSWORD_LABEL: &str = "MOK password";
+/// The fixed MOK enrolment password of the Kōon OS installation image.
+pub const MOK_PASSWORD: &str = "koonos";
 pub const ENROLL: &str = "Enroll key in a terminal";
 pub const NO_UJUST: &str = "ujust is not available on this system.";
 pub const APPS: &str = "Apps & browser";

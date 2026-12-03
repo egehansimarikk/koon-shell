@@ -7,6 +7,9 @@
 //! keyboard-layout indicator, session picker (`/usr/share/wayland-sessions`,
 //! Kōon Desktop preselected) and network/battery/power controls.
 //!
+//! The login card scales/rises in on start, the password field's focus ring
+//! fades in, and a failed login shakes the card briefly.
+//!
 //! On success it asks greetd to start the session and exits labwc so greetd
 //! can launch it. Without `$GREETD_SOCK` (e.g. `cargo run -p koon-greeter`
 //! in a desktop session) it runs in demo mode: the UI works, logging in
@@ -16,7 +19,7 @@ mod greetd;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Locale};
 use iced::keyboard::{self, Key, key::Named};
@@ -26,6 +29,7 @@ use iced_layershell::application;
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
+use koon_core::anim::{self, Easing, Shake, Tween, spring};
 use koon_core::config::{self, Config, GreeterConfig};
 use koon_core::dbus::battery::{self, Battery};
 use koon_core::dbus::network::{self, NetworkStatus};
@@ -35,7 +39,10 @@ use koon_core::keyboard as kb;
 use koon_core::sessions::{self, Session};
 use koon_core::theme::{self, palette};
 use koon_core::users::{self, UserAccount};
-use koon_core::widgets::{self, SEMIBOLD, truncate};
+use koon_core::widgets::{self, PasswordLook, SEMIBOLD, truncate};
+
+/// Spinner speed in turns per second (greetd busy).
+const SPIN_SPEED: f32 = 1.1;
 
 use greetd::Step;
 
@@ -92,6 +99,7 @@ type SharedClient = Arc<Mutex<Option<greetd::Client>>>;
 #[derive(Debug, Clone)]
 enum Message {
     Tick,
+    Frame(Instant),
     Status(Option<Battery>, NetworkStatus),
     SelectUser(usize),
     Username(String),
@@ -101,6 +109,7 @@ enum Message {
     Started(Result<(), String>),
     Typed(Option<String>, bool),
     Escape,
+    ToggleReveal,
     ToggleSessions,
     SelectSession(usize),
     Power(SessionAction),
@@ -139,11 +148,21 @@ struct Greeter {
     client: SharedClient,
     /// Not started by greetd: Escape quits (the surface grabs the keyboard).
     demo: bool,
+    /// Show the typed password instead of dots.
+    revealed: bool,
+    /// Spinner angle while greetd is busy (from `started`).
+    spin: f32,
+    started: Instant,
+    open: Tween,
+    glow: Tween,
+    shake: Shake,
 }
 
 impl Greeter {
     fn new() -> (Self, Task<Message>) {
-        let config = Config::load().greeter;
+        let full = Config::load();
+        theme::apply(&full.appearance);
+        let config = full.greeter;
         let users = users::login_users();
         let sessions = sessions::wayland_sessions();
         let remembered = state::load();
@@ -180,6 +199,20 @@ impl Greeter {
             network: NetworkStatus::Unknown,
             client: Arc::new(Mutex::new(None)),
             demo: std::env::var_os("GREETD_SOCK").is_none(),
+            open: {
+                let mut t = Tween::spring(0.0, spring::SMOOTH);
+                t.set(1.0);
+                t
+            },
+            glow: {
+                let mut t = Tween::new(0.0, Duration::from_millis(420), Easing::Smooth);
+                t.set(1.0);
+                t
+            },
+            revealed: false,
+            spin: 0.0,
+            started: Instant::now(),
+            shake: Shake::new(),
             config,
         };
         if greeter.demo {
@@ -193,7 +226,12 @@ impl Greeter {
     }
 
     fn subscription(&self) -> Subscription<Message> {
+        let animating = self.open.is_animating()
+            || self.glow.is_animating()
+            || self.shake.is_animating()
+            || self.busy();
         Subscription::batch([
+            anim::frames(animating, Message::Frame),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             event::listen_with(|event, _status, _id| match event {
                 Event::Keyboard(keyboard::Event::KeyPressed {
@@ -233,6 +271,20 @@ impl Greeter {
                     return Task::perform(fetch_status(), |(b, n)| Message::Status(b, n));
                 }
                 Task::none()
+            }
+            Message::Frame(now) => {
+                self.open.tick(now);
+                self.glow.tick(now);
+                self.shake.tick(now);
+                if self.busy() {
+                    let t = now.saturating_duration_since(self.started).as_secs_f32();
+                    self.spin = (t * SPIN_SPEED).fract() * std::f32::consts::TAU;
+                }
+                Task::none()
+            }
+            Message::ToggleReveal => {
+                self.revealed = !self.revealed;
+                iced::widget::operation::focus(input_id())
             }
             Message::Status(battery, network) => {
                 self.battery = battery;
@@ -291,6 +343,7 @@ impl Greeter {
                     log::info!("login failed: {err}");
                     self.phase = Phase::Idle;
                     self.error = Some(err);
+                    self.shake.trigger();
                     iced::widget::operation::focus(input_id())
                 }
             },
@@ -433,12 +486,18 @@ impl Greeter {
         let top = row![Space::new().width(Length::Fill), self.status_bar()]
             .padding(20)
             .align_y(Alignment::Center);
-        let center = container(self.login_box()).center(Length::Fill);
+        let o = self.open.value();
+        let card = anim::transform(self.login_box())
+            .scale(anim::lerp(0.96, 1.0, o))
+            .translate(self.shake.offset(), anim::lerp(18.0, 0.0, o));
+        let center = container(card).center(Length::Fill);
         let bottom = container(self.session_picker())
             .center_x(Length::Fill)
             .padding(iced::padding::bottom(36));
-        widgets::backdrop(
+        // Same ambient light as the lock screen, held still (no redraws).
+        widgets::ambient_backdrop(
             self.wallpaper.as_deref(),
+            0.5,
             column![top, center, bottom].height(Length::Fill),
         )
     }
@@ -492,10 +551,16 @@ impl Greeter {
                     _ => strings::PASSWORD,
                 },
                 &self.input,
-                self.error.is_some(),
-                self.busy(),
+                PasswordLook {
+                    error: self.error.is_some(),
+                    busy: self.busy(),
+                    glow: self.glow.value(),
+                    revealed: self.revealed,
+                    spin: self.spin,
+                },
                 Message::Input,
                 Message::Submit,
+                Some(Message::ToggleReveal),
             ));
         } else {
             col = col.push(
@@ -598,7 +663,7 @@ impl Greeter {
         let mut list = column![].spacing(2);
         for (i, s) in self.sessions.iter().enumerate() {
             let mark: Element<'_, Message> = if i == self.session {
-                icons::symbolic(symbolic::CHECK, 14.0, palette::ACCENT)
+                icons::symbolic(symbolic::CHECK, 14.0, palette::accent())
             } else {
                 Space::new().width(Length::Fixed(14.0)).into()
             };

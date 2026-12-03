@@ -8,7 +8,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # Every binary scripts/install.sh ships; keep in sync with it.
-  BINARIES: koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-welcome
+  BINARIES: koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-welcome koon-settings
 
 jobs:
   check:

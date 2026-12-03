@@ -1,12 +1,18 @@
 //! koon-panel: the thin status bar anchored to the top edge, plus the
 //! surfaces it opens.
 //!
-//! Left: Kōon logo (opens the launcher) and the focused window's title.
+//! Left: Kōon logo (opens the launcher), workspace pills (`ext-workspace-v1`;
+//! the active pill stretches and lights up with an animation) and the
+//! focused window's title.
 //! Centre: date and clock.
-//! Right: system tray icons (StatusNotifierItem, see [`tray`]), the
-//! notification bell, then the system area (volume, network, battery).
-//! Clicking the system area opens **Quick Settings**; scrolling over it
-//! changes the volume.
+//! Right: one rounded group of capsules: system tray icons
+//! (StatusNotifierItem, see [`tray`]), the notification bell, volume
+//! (scroll to change it), network, battery (percentage and charging icon)
+//! and power. Capsules fade in a fill and a brighter edge on hover, dip
+//! slightly when pressed and glow in the accent while their popover is open;
+//! the system capsules open **Quick Settings**. Popovers spring open out of
+//! the top-right corner and play the reverse before their surface goes
+//! ([`anim::Popover`]).
 //!
 //! The panel runs as an iced_layershell daemon so it can own several
 //! layer surfaces: the bar itself, the Quick Settings popover or a tray
@@ -21,18 +27,20 @@ mod osd;
 mod quick_settings;
 mod tray;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Locale};
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::{Space, button, container, mouse_area, row, svg, text};
+use iced::widget::{Space, button, container, mouse_area, row, stack, svg, text};
 use iced::window::Id;
 use iced::{Alignment, Element, Event, Length, Subscription, Task, event, mouse};
 use iced_layershell::build_pattern::daemon;
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
+use koon_core::anim::{self, Easing, Popover, Tween, spring};
 use koon_core::audio::{self, Volume};
 use koon_core::config::Config;
 use koon_core::dbus::battery::{self, Battery};
@@ -47,15 +55,27 @@ use koon_core::ipc;
 use koon_core::theme::{self, metrics, palette};
 use koon_core::toplevel::{self, Toplevel, ToplevelEvent};
 use koon_core::widgets::{SEMIBOLD, truncate};
+use koon_core::workspace::{self, Workspace, WorkspaceControl, WorkspaceEvent};
 
 use ctl::Command;
 use osd::OsdKind;
-use quick_settings::{QuickSettings, Snapshot};
+use quick_settings::{Hot, QuickSettings, SliderKind, Snapshot};
 
 const TEXT_SIZE: f32 = 13.0;
 const ICON_SIZE: f32 = 16.0;
 const TITLE_MAX_CHARS: usize = 72;
+/// Workspace pill widths (inactive → active).
+const PILL_MIN: f32 = 8.0;
+const PILL_MAX: f32 = 26.0;
+const PILL_HEIGHT: f32 = 8.0;
+const PILL_SPACING: f32 = 5.0;
+/// Scale of a pressed bar capsule or tray icon (small targets dip a little
+/// more than Quick Settings tiles).
+pub(crate) const CAPSULE_PRESS_SCALE: f32 = 0.94;
 pub(crate) const IPC_NAME: &str = "panel";
+/// Accent glow of the bell capsule while Do Not Disturb is on (an open
+/// popover glows at 1.0).
+const DND_GLOW: f32 = 0.35;
 
 fn main() -> Result<(), iced_layershell::Error> {
     koon_core::init_logging();
@@ -105,34 +125,47 @@ struct Status {
     volume: Option<Volume>,
     network: NetworkStatus,
     battery: Option<Battery>,
-    center: Option<CenterState>,
 }
 
 async fn fetch_status() -> Status {
-    let (volume, network, battery, center) = futures::join!(
-        audio::get(),
-        network::status(),
-        battery::status(),
-        notify_center::state()
-    );
+    let (volume, network, battery) =
+        futures::join!(audio::get(), network::status(), battery::status());
     Status {
         volume,
         network,
         battery,
-        center,
     }
+}
+
+/// Hoverable capsules of the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Module {
+    Logo,
+    Bell,
+    Volume,
+    Network,
+    Battery,
+    Power,
 }
 
 #[to_layer_message(multi)]
 #[derive(Debug, Clone)]
 enum Message {
     Tick,
+    Frame(Instant),
+    Hover(Module, bool),
+    Workspace(WorkspaceEvent),
+    WorkspaceActivate(u32),
     Refresh,
     Status(Status),
     Toplevel(ToplevelEvent),
     OpenLauncher,
     VolumeScroll(mouse::ScrollDelta),
     Bell,
+    /// `org.koon.Shell.ReloadConfig` or `--ctl reload-config`.
+    ReloadConfig,
+    /// koon-notify appeared, left or changed (`None`: not running).
+    Center(Option<CenterState>),
     Ipc(String),
     /// Result of a key command: show the OSD with the new level.
     Osd(OsdKind, Option<u8>, bool),
@@ -158,6 +191,9 @@ enum Message {
     QsRefresh,
     QsSnapshot(Box<Snapshot>),
     QsBack,
+    QsHover(Hot, bool),
+    /// Mouse wheel over a Quick Settings slider.
+    QsScroll(SliderKind, mouse::ScrollDelta),
     VolumeDrag(u8),
     VolumeRelease,
     ToggleMute,
@@ -175,8 +211,22 @@ enum Message {
     BluetoothToggle,
     BluetoothOpen,
     BluetoothState(BluetoothState),
+    /// Click on a paired device: connect or disconnect it.
     BluetoothDevice(String, bool),
+    /// Restart the 30 s device scan.
+    BluetoothScan,
+    BluetoothScanStarted(Result<(), String>),
+    /// Click on a discovered device: pair, trust and connect it.
+    BluetoothPair(String),
+    BluetoothPaired(String, Result<(), String>),
+    /// A connect / disconnect / pair / forget finished.
+    BluetoothOpResult(String, Result<(), String>),
+    /// Show (or hide, with `None`) the Forget action of a paired device.
+    BluetoothMenu(Option<String>),
+    BluetoothForget(String),
     DndToggle,
+    /// Gear in the Quick Settings header.
+    OpenSettings,
     ProfileCycle,
     Media(MediaCommand),
     TogglePowerMenu,
@@ -194,38 +244,74 @@ struct Panel {
     now: DateTime<Local>,
     windows: Arc<Vec<Toplevel>>,
     status: Option<Status>,
+    /// The notification centre, followed live over D-Bus.
+    center: Option<CenterState>,
     qs: QuickSettings,
+    /// The open Quick Settings surface (`None` while closing).
     qs_surface: Option<Id>,
+    /// A Quick Settings surface playing its closing animation.
+    qs_closing: Option<Id>,
+    qs_pop: Popover,
+    /// Accent glow of the system capsules while Quick Settings is open.
+    qs_glow: Tween,
+    /// Current height of the Quick Settings surface.
     qs_height: u32,
     catcher: Option<Id>,
     tray_items: Arc<Vec<TrayItem>>,
+    /// The menu shown (kept while its surface fades out).
     tray_menu: Option<tray::TrayMenu>,
     tray_surface: Option<Id>,
+    tray_closing: Option<Id>,
+    tray_pop: Popover,
+    tray_glow: Tween,
     osd_surface: Option<Id>,
     osd: Option<(OsdKind, u8, bool)>,
     osd_generation: u64,
     last_live_apply: Instant,
+    workspaces: Arc<Vec<Workspace>>,
+    workspace_control: Option<WorkspaceControl>,
+    /// Per-workspace 0 → 1 "active" spring (slot width).
+    pills: HashMap<u32, Tween>,
+    /// The accent pill that glides between slots: x offset and width.
+    pill_x: Tween,
+    pill_w: Tween,
+    hover: HashMap<Module, Tween>,
 }
 
 impl Panel {
     fn new() -> (Self, Task<Message>) {
+        let config = Config::load();
+        theme::apply(&config.appearance);
         let panel = Panel {
-            config: Config::load(),
+            config,
             locale: koon_core::locale::system_locale(),
             now: Local::now(),
             windows: Arc::default(),
             status: None,
+            center: None,
             qs: QuickSettings::default(),
             qs_surface: None,
+            qs_closing: None,
+            qs_pop: Popover::new(),
+            qs_glow: Tween::new(0.0, anim::QUICK, Easing::Smooth),
             qs_height: 0,
             catcher: None,
             tray_items: Arc::default(),
             tray_menu: None,
             tray_surface: None,
+            tray_closing: None,
+            tray_pop: Popover::new(),
+            tray_glow: Tween::new(0.0, anim::QUICK, Easing::Smooth),
             osd_surface: None,
             osd: None,
             osd_generation: 0,
             last_live_apply: Instant::now(),
+            workspaces: Arc::default(),
+            workspace_control: None,
+            pills: HashMap::new(),
+            pill_x: Tween::spring(0.0, spring::GLIDE),
+            pill_w: Tween::spring(0.0, spring::GLIDE),
+            hover: HashMap::new(),
         };
         (panel, Task::done(Message::Refresh))
     }
@@ -236,7 +322,12 @@ impl Panel {
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             iced::time::every(interval).map(|_| Message::Refresh),
             Subscription::run(toplevel::stream).map(Message::Toplevel),
+            Subscription::run(workspace::stream).map(Message::Workspace),
+            anim::frames(self.animating(), Message::Frame),
             Subscription::run(koon_core::dbus::tray::stream).map(Message::Tray),
+            Subscription::run(notify_center::stream).map(Message::Center),
+            Subscription::run(koon_core::dbus::shell::reload_stream)
+                .map(|()| Message::ReloadConfig),
             Subscription::run_with(IPC_NAME, ipc::listen).map(Message::Ipc),
             iced::window::close_events().map(Message::WindowClosed),
             event::listen_with(|event, _status, id| match event {
@@ -253,14 +344,127 @@ impl Panel {
         Subscription::batch(subs)
     }
 
+    fn animating(&self) -> bool {
+        self.pills.values().any(Tween::is_animating)
+            || self.pill_x.is_animating()
+            || self.pill_w.is_animating()
+            || self.hover.values().any(Tween::is_animating)
+            || self.qs_glow.is_animating()
+            || self.tray_glow.is_animating()
+            || self.qs_pop.is_animating()
+            || self.tray_pop.is_animating()
+            || self.qs.is_animating()
+    }
+
+    fn hover_value(&self, module: Module) -> f32 {
+        self.hover.get(&module).map_or(0.0, Tween::value)
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.dispatch(message);
+        Task::batch([task, self.sync_animations()])
+    }
+
+    /// Point the state-driven tweens at the new state after every message.
+    fn sync_animations(&mut self) -> Task<Message> {
+        self.qs_glow
+            .set(if self.qs_surface.is_some() { 1.0 } else { 0.0 });
+        self.tray_glow.set(if self.tray_surface.is_some() {
+            1.0
+        } else {
+            0.0
+        });
+        self.sync_quick_settings()
+    }
+
+    fn dispatch(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick => {
                 self.now = Local::now();
                 Task::none()
             }
+            Message::Frame(now) => {
+                for t in self.pills.values_mut().chain(self.hover.values_mut()) {
+                    t.tick(now);
+                }
+                self.pill_x.tick(now);
+                self.pill_w.tick(now);
+                self.qs_glow.tick(now);
+                self.tray_glow.tick(now);
+                Task::batch([self.quick_settings_frame(now), self.tray_menu_frame(now)])
+            }
+            Message::Hover(module, inside) => {
+                self.hover
+                    .entry(module)
+                    .or_insert_with(|| Tween::new(0.0, anim::FAST, Easing::Smooth))
+                    .set(if inside { 1.0 } else { 0.0 });
+                Task::none()
+            }
+            Message::Workspace(WorkspaceEvent::Ready(control)) => {
+                self.workspace_control = Some(control);
+                Task::none()
+            }
+            Message::Workspace(WorkspaceEvent::Changed(list)) => {
+                let first = self.pills.is_empty();
+                // Where the accent pill lands: the active slot in the
+                // final layout (slots reflow on the same spring).
+                let mut x = 0.0;
+                let mut active_x = None;
+                for ws in list.iter() {
+                    let pill = self
+                        .pills
+                        .entry(ws.id)
+                        .or_insert_with(|| Tween::spring(0.0, spring::GLIDE));
+                    let target = if ws.active { 1.0 } else { 0.0 };
+                    if first {
+                        pill.snap(target);
+                    } else {
+                        pill.set(target);
+                    }
+                    if ws.active && active_x.is_none() {
+                        active_x = Some(x);
+                    }
+                    x += anim::lerp(PILL_MIN, PILL_MAX, target) + PILL_SPACING;
+                }
+                self.pills.retain(|id, _| list.iter().any(|w| w.id == *id));
+                let (target_x, target_w) = match active_x {
+                    Some(x) => (x, PILL_MAX),
+                    // No active workspace: shrink in place.
+                    None => (self.pill_x.target(), 0.0),
+                };
+                if first || self.pill_w.value() < 0.5 {
+                    // Appear where the active slot is instead of sliding in
+                    // from the left edge.
+                    self.pill_x.snap(target_x);
+                } else {
+                    self.pill_x.set(target_x);
+                }
+                if first {
+                    self.pill_w.snap(target_w);
+                } else {
+                    self.pill_w.set(target_w);
+                }
+                self.workspaces = list;
+                Task::none()
+            }
+            Message::Workspace(WorkspaceEvent::Unavailable(reason)) => {
+                log::info!("workspace pills hidden: {reason}");
+                Task::none()
+            }
+            Message::WorkspaceActivate(id) => {
+                if let Some(control) = &self.workspace_control {
+                    control.activate(id);
+                }
+                Task::none()
+            }
             Message::Refresh => Task::perform(fetch_status(), Message::Status),
             Message::Status(status) => {
+                // Volume changed elsewhere (bar wheel, media keys): the open
+                // Quick Settings slider glides there now, not at its next
+                // refresh. Not while the user drags it.
+                if self.qs_surface.is_some() && self.qs.volume_drag_idle() {
+                    self.qs.set_volume(status.volume);
+                }
                 self.status = Some(status);
                 Task::none()
             }
@@ -295,6 +499,17 @@ impl Panel {
                 self.run_command(cmd)
             }
             Message::Bell => Task::perform(notify_center::toggle_drawer(), Message::Done),
+            Message::ReloadConfig => {
+                log::info!("reloading config");
+                self.config = Config::load();
+                theme::apply(&self.config.appearance);
+                Task::done(Message::Refresh)
+            }
+            Message::Center(center) => {
+                self.center = center;
+                self.qs.set_center(center);
+                Task::none()
+            }
             Message::Ipc(line) => match Command::parse(&line) {
                 Some(cmd) => self.run_command(cmd),
                 None => {
@@ -326,6 +541,9 @@ impl Panel {
                 if Some(id) == self.qs_surface {
                     self.qs_surface = None;
                 }
+                if Some(id) == self.qs_closing {
+                    self.qs_closing = None;
+                }
                 if Some(id) == self.catcher {
                     self.catcher = None;
                 }
@@ -334,6 +552,11 @@ impl Panel {
                 }
                 if Some(id) == self.tray_surface {
                     self.tray_surface = None;
+                }
+                if Some(id) == self.tray_closing {
+                    self.tray_closing = None;
+                }
+                if self.tray_surface.is_none() && self.tray_closing.is_none() {
                     self.tray_menu = None;
                 }
                 Task::none()
@@ -367,6 +590,7 @@ impl Panel {
         match cmd {
             Command::QuickSettings => self.toggle_quick_settings(),
             Command::Notifications => Task::done(Message::Bell),
+            Command::ReloadConfig => Task::done(Message::ReloadConfig),
             cmd => Task::perform(ctl::execute(cmd, step), |(kind, level, muted)| {
                 Message::Osd(kind, level, muted)
             }),
@@ -378,11 +602,12 @@ impl Panel {
     // -----------------------------------------------------------------------
 
     fn view(&self, id: Id) -> Element<'_, Message> {
-        if Some(id) == self.qs_surface {
+        let id = Some(id);
+        if id == self.qs_surface || id == self.qs_closing {
             self.quick_settings_view()
-        } else if Some(id) == self.tray_surface {
+        } else if id == self.tray_surface || id == self.tray_closing {
             self.tray_menu_view()
-        } else if Some(id) == self.catcher {
+        } else if id == self.catcher {
             mouse_area(
                 container(Space::new())
                     .width(Length::Fill)
@@ -391,7 +616,7 @@ impl Panel {
             )
             .on_press(Message::ClosePopovers)
             .into()
-        } else if Some(id) == self.osd_surface {
+        } else if id == self.osd_surface {
             self.osd_view()
         } else {
             self.bar_view()
@@ -399,30 +624,41 @@ impl Panel {
     }
 
     fn bar_view(&self) -> Element<'_, Message> {
-        let left = row![self.logo(), self.window_title()]
-            .spacing(6)
-            .align_y(Alignment::Center);
+        let panel = &self.config.panel;
+        let mut left = row![self.logo()].spacing(8).align_y(Alignment::Center);
+        if panel.show_workspaces
+            && let Some(pills) = self.workspace_pills()
+        {
+            left = left.push(pills);
+        }
+        left = left.push(self.window_title());
 
-        let date = self
-            .now
-            .format_localized(&self.config.panel.date_format, self.locale)
-            .to_string();
-        let time = self.now.format(&self.config.panel.clock_format).to_string();
-        let center = row![
-            text(date).color(palette::TEXT_MUTED),
-            text(time).font(SEMIBOLD),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
+        let time = self.now.format(&panel.clock_format).to_string();
+        let mut center = row![].spacing(8).align_y(Alignment::Center);
+        if panel.show_date {
+            let date = self
+                .now
+                .format_localized(&panel.date_format, self.locale)
+                .to_string();
+            center = center.push(text(date).color(palette::TEXT_MUTED));
+        }
+        let center = center.push(text(time).font(SEMIBOLD));
 
-        let mut right = row![].spacing(2).align_y(Alignment::Center);
-        if let Some(tray) = self.tray_strip() {
-            right = right.push(tray);
+        let mut modules = row![].spacing(2).align_y(Alignment::Center);
+        if panel.show_tray
+            && let Some(tray) = self.tray_strip()
+        {
+            modules = modules.push(tray);
         }
         if let Some(bell) = self.bell() {
-            right = right.push(bell);
+            modules = modules.push(bell);
         }
-        right = right.push(self.status_area());
+        for capsule in self.status_capsules() {
+            modules = modules.push(capsule);
+        }
+        let right = container(modules)
+            .padding([2, 3])
+            .style(theme::module_group);
 
         let bar = row![
             container(left).width(Length::Fill).align_left(Length::Fill),
@@ -442,15 +678,75 @@ impl Panel {
             .into()
     }
 
+    /// A hover-animated capsule button that reports enter/leave and dips
+    /// when pressed. `active` (0..1) is the accent glow of an open popover.
+    fn capsule<'a>(
+        &self,
+        module: Module,
+        content: impl Into<Element<'a, Message>>,
+        active: f32,
+        on_press: Message,
+    ) -> Element<'a, Message> {
+        let hover = self.hover_value(module);
+        anim::press(
+            mouse_area(
+                button(content)
+                    .padding([3, 10])
+                    .style(theme::capsule(hover, active))
+                    .on_press(on_press),
+            )
+            .on_enter(Message::Hover(module, true))
+            .on_exit(Message::Hover(module, false)),
+        )
+        .scale(CAPSULE_PRESS_SCALE)
+        .into()
+    }
+
     fn logo(&self) -> Element<'_, Message> {
         let logo = svg(svg::Handle::from_memory(symbolic::LOGO))
             .width(Length::Fixed(18.0))
             .height(Length::Fixed(18.0));
-        button(logo)
-            .padding([4, 8])
-            .style(theme::ghost_button)
-            .on_press(Message::OpenLauncher)
-            .into()
+        self.capsule(Module::Logo, logo, 0.0, Message::OpenLauncher)
+    }
+
+    /// One dot per workspace; the active slot is wide, and a single accent
+    /// pill glides (spring on x offset and width) from slot to slot on top.
+    fn workspace_pills(&self) -> Option<Element<'_, Message>> {
+        if self.workspaces.len() < 2 {
+            return None;
+        }
+        let mut pills = row![].spacing(PILL_SPACING).align_y(Alignment::Center);
+        let mut total = -PILL_SPACING;
+        for ws in self.workspaces.iter() {
+            let t = self.pills.get(&ws.id).map_or(0.0, Tween::value);
+            let width = anim::lerp(PILL_MIN, PILL_MAX, t).max(PILL_MIN * 0.6);
+            total += width + PILL_SPACING;
+            pills = pills.push(
+                button(Space::new())
+                    .width(Length::Fixed(width))
+                    .height(Length::Fixed(PILL_HEIGHT))
+                    .padding(0)
+                    .style(theme::workspace_pill(0.0, ws.urgent))
+                    .on_press(Message::WorkspaceActivate(ws.id)),
+            );
+        }
+
+        // Clamp to the row so a spring overshoot never resizes the bar.
+        let x = self.pill_x.value().clamp(0.0, total.max(0.0));
+        let w = self.pill_w.value().clamp(0.0, (total - x).max(0.0));
+        let glow = (w / PILL_MAX).clamp(0.0, 1.0);
+        let accent = row![
+            Space::new().width(Length::Fixed(x)),
+            container(Space::new())
+                .width(Length::Fixed(w))
+                .height(Length::Fixed(PILL_HEIGHT))
+                .style(theme::workspace_indicator(glow)),
+        ]
+        .height(Length::Fixed(PILL_HEIGHT));
+
+        // Always a stack (even with a zero-width pill) so the widget tree,
+        // and the slots' hover state, stays stable.
+        Some(container(stack![pills, accent]).padding([0, 6]).into())
     }
 
     fn window_title(&self) -> Element<'_, Message> {
@@ -472,12 +768,14 @@ impl Panel {
     }
 
     /// Bell for the notification drawer; hidden unless koon-notify runs.
+    /// With Do Not Disturb on it is a struck-through bell on a soft accent
+    /// glow.
     fn bell(&self) -> Option<Element<'_, Message>> {
-        let center = self.status.as_ref()?.center?;
+        let center = self.center?;
         let (icon, color) = if center.dnd {
-            (symbolic::MOON, palette::TEXT_MUTED)
+            (symbolic::BELL_OFF, palette::accent())
         } else if center.count > 0 {
-            (symbolic::BELL, palette::ACCENT)
+            (symbolic::BELL, palette::accent())
         } else {
             (symbolic::BELL, palette::TEXT)
         };
@@ -487,33 +785,41 @@ impl Panel {
         if center.count > 0 {
             content = content.push(text(center.count.to_string()).size(11).color(color));
         }
-        Some(
-            button(content)
-                .padding([4, 8])
-                .style(theme::ghost_button)
-                .on_press(Message::Bell)
-                .into(),
-        )
+        let glow = if center.dnd { DND_GLOW } else { 0.0 };
+        Some(self.capsule(Module::Bell, content, glow, Message::Bell))
     }
 
-    /// Volume, network and battery; one button that opens Quick Settings.
-    fn status_area(&self) -> Element<'_, Message> {
-        let mut items = row![].spacing(10).align_y(Alignment::Center);
+    /// Volume (scrollable), network, battery and power capsules; each
+    /// opens Quick Settings.
+    fn status_capsules(&self) -> Vec<Element<'_, Message>> {
+        let active = self.qs_glow.value();
+        let panel = &self.config.panel;
+        let mut out = Vec::new();
 
         if let Some(status) = &self.status {
-            if let Some(vol) = status.volume {
+            if panel.show_volume
+                && let Some(vol) = status.volume
+            {
                 let (icon, color) = if vol.muted {
                     (symbolic::VOLUME_MUTED, palette::TEXT_DIM)
                 } else {
                     (symbolic::VOLUME, palette::TEXT)
                 };
-                items = items.push(
-                    row![
-                        icons::symbolic(icon, ICON_SIZE, color),
-                        text(format!("{}%", vol.percent)).color(color)
-                    ]
-                    .spacing(5)
-                    .align_y(Alignment::Center),
+                let content = row![
+                    icons::symbolic(icon, ICON_SIZE, color),
+                    text(format!("{}%", vol.percent)).color(color)
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center);
+                out.push(
+                    mouse_area(self.capsule(
+                        Module::Volume,
+                        content,
+                        active,
+                        Message::ToggleQuickSettings,
+                    ))
+                    .on_scroll(Message::VolumeScroll)
+                    .into(),
                 );
             }
 
@@ -529,42 +835,46 @@ impl Panel {
             if let NetworkStatus::Wifi { strength, .. } = status.network {
                 label = format!("{} · {strength}%", truncate(&label, 18));
             }
-            items = items.push(
-                row![
-                    icons::symbolic(icon, ICON_SIZE, color),
-                    text(label).color(palette::TEXT_MUTED)
-                ]
-                .spacing(5)
-                .align_y(Alignment::Center),
-            );
+            if panel.show_network {
+                out.push(
+                    self.capsule(
+                        Module::Network,
+                        row![
+                            icons::symbolic(icon, ICON_SIZE, color),
+                            text(label).color(palette::TEXT_MUTED)
+                        ]
+                        .spacing(5)
+                        .align_y(Alignment::Center),
+                        active,
+                        Message::ToggleQuickSettings,
+                    ),
+                );
+            }
 
             if let Some(bat) = status.battery {
                 let (icon, color) = battery_look(bat);
-                items = items.push(
-                    row![
-                        icons::symbolic(icon, ICON_SIZE, color),
-                        text(format!("{}%", bat.percent)).color(color)
-                    ]
+                let mut content = row![icons::symbolic(icon, ICON_SIZE, color)]
                     .spacing(5)
-                    .align_y(Alignment::Center),
-                );
+                    .align_y(Alignment::Center);
+                if panel.show_battery_percent {
+                    content = content.push(text(format!("{}%", bat.percent)).color(color));
+                }
+                out.push(self.capsule(
+                    Module::Battery,
+                    content,
+                    active,
+                    Message::ToggleQuickSettings,
+                ));
             }
         }
 
-        items = items.push(icons::symbolic(symbolic::POWER, ICON_SIZE, palette::TEXT));
-
-        let active = self.qs_surface.is_some();
-        let area = button(items)
-            .padding([4, 10])
-            .style(move |t, s| {
-                let mut style = theme::ghost_button(t, s);
-                if active {
-                    style.background = Some(iced::Background::Color(palette::SURFACE_ACTIVE));
-                }
-                style
-            })
-            .on_press(Message::ToggleQuickSettings);
-        mouse_area(area).on_scroll(Message::VolumeScroll).into()
+        out.push(self.capsule(
+            Module::Power,
+            icons::symbolic(symbolic::POWER, ICON_SIZE, palette::TEXT),
+            active,
+            Message::ToggleQuickSettings,
+        ));
+        out
     }
 }
 

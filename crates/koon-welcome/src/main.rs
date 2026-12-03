@@ -7,8 +7,9 @@
 //!    switches the keyboard layout at once (the language needs a new login).
 //! 2. **Shortcuts**: the desktop's key bindings (from `assets/labwc/rc.xml`).
 //! 3. **System & Drivers**: enrolls the Secure Boot (MOK) key used by the
-//!    NVIDIA modules (`ujust enroll-secure-boot-key` in a terminal) and opens
-//!    the software centre or Flathub.
+//!    NVIDIA modules (`ujust enroll-secure-boot-key` in a terminal; the
+//!    Kōon OS MOK password is `koonos`) and opens the software centre or
+//!    Flathub.
 //!
 //! "Show at startup" maps to the absence of `~/.config/koon/welcome-shown`,
 //! which `start-koon-desktop` checks at login. Unlike the shell components
@@ -206,7 +207,11 @@ impl Welcome {
             layout,
             save: SaveState::Idle,
             show_at_startup: setup::welcome_at_startup(),
-            terminal: Config::load().terminal,
+            terminal: {
+                let config = Config::load();
+                theme::apply(&config.appearance);
+                config.terminal
+            },
             has_ujust: launch::find_in_path("ujust").is_some(),
             software_centre: SOFTWARE_CENTRES
                 .iter()
@@ -464,15 +469,32 @@ impl Welcome {
             .on_press_maybe(self.has_ujust.then_some(Message::EnrollKey));
         let mut secure_boot = column![
             row![
-                icons::symbolic(symbolic::LOCK, 20.0, palette::ACCENT),
+                icons::symbolic(symbolic::LOCK, 20.0, palette::accent()),
                 text(strings::SECURE_BOOT).size(16).font(SEMIBOLD),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
             text(strings::SECURE_BOOT_BODY).color(palette::TEXT_MUTED),
-            container(text(SECURE_BOOT_COMMAND).font(Font::MONOSPACE).size(13))
+            row![
+                container(text(SECURE_BOOT_COMMAND).font(Font::MONOSPACE).size(13))
+                    .padding([4, 10])
+                    .style(theme::pill),
+                container(
+                    row![
+                        text(strings::MOK_PASSWORD_LABEL).size(12),
+                        text(strings::MOK_PASSWORD)
+                            .font(Font::MONOSPACE)
+                            .size(13)
+                            .color(palette::accent()),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
                 .padding([4, 10])
-                .style(theme::pill),
+                .style(theme::badge),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
             enroll,
         ]
         .spacing(10);
@@ -497,7 +519,7 @@ impl Welcome {
         );
         let apps = column![
             row![
-                icons::symbolic(symbolic::APPS, 20.0, palette::TEAL),
+                icons::symbolic(symbolic::APPS, 20.0, palette::INDIGO),
                 text(strings::APPS).size(16).font(SEMIBOLD),
             ]
             .spacing(10)
@@ -556,7 +578,7 @@ fn choice<'a>(
     on_press: Message,
 ) -> Element<'a, Message> {
     let mark: Element<'a, Message> = if selected {
-        icons::symbolic(symbolic::CHECK, 16.0, palette::ACCENT)
+        icons::symbolic(symbolic::CHECK, 16.0, palette::accent())
     } else {
         Space::new().width(Length::Fixed(16.0)).into()
     };

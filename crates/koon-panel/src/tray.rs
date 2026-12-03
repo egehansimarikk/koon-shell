@@ -9,11 +9,13 @@
 //!
 //! The popover shares the click-catcher with Quick Settings; only one of
 //! the two is open at a time. Like Quick Settings it sizes itself from fixed
-//! row heights ([`menu_height`]).
+//! row heights ([`menu_height`]) and opens and closes with an
+//! [`anim::Popover`] spring; the icon of the open menu glows in the accent.
 
 use iced::widget::{Space, button, column, container, mouse_area, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding, Task};
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings};
+use koon_core::anim;
 use koon_core::dbus::tray::{self, MenuEntry, MenuKind, Toggle, TrayEvent};
 use koon_core::icons::{self, symbolic};
 use koon_core::theme::{self, metrics, palette};
@@ -72,25 +74,24 @@ impl Panel {
         let mut any = false;
         for item in self.tray_items.iter().filter(|i| i.visible()) {
             any = true;
-            let open = self.tray_surface.is_some()
-                && self.tray_menu.as_ref().is_some_and(|m| m.key == item.key);
+            // The menu (also while it fades out) belongs to this item.
+            let glow = if self.tray_menu.as_ref().is_some_and(|m| m.key == item.key) {
+                self.tray_glow.value()
+            } else {
+                0.0
+            };
             let attention = item.status == tray::ItemStatus::NeedsAttention;
             let icon = button(item.icon.view(ICON_SIZE))
                 .padding([4, 6])
-                .style(move |t, s| {
-                    let mut style = theme::ghost_button(t, s);
-                    if open {
-                        style.background = Some(iced::Background::Color(palette::SURFACE_ACTIVE));
-                    } else if attention {
-                        style.background = Some(iced::Background::Color(palette::ACCENT_SOFT));
-                    }
-                    style
-                })
+                .style(theme::tray_icon(glow, attention))
                 .on_press(Message::TrayActivate(item.key.clone()));
             strip = strip.push(
-                mouse_area(icon)
-                    .on_right_press(Message::TrayMenuOpen(item.key.clone()))
-                    .on_middle_press(Message::TraySecondary(item.key.clone())),
+                anim::press(
+                    mouse_area(icon)
+                        .on_right_press(Message::TrayMenuOpen(item.key.clone()))
+                        .on_middle_press(Message::TraySecondary(item.key.clone())),
+                )
+                .scale(crate::CAPSULE_PRESS_SCALE),
             );
         }
         any.then(|| strip.into())
@@ -189,6 +190,10 @@ impl Panel {
                 }
             }
             Message::TrayMenuClick(id) => {
+                // A menu that is fading out no longer takes clicks.
+                if self.tray_surface.is_none() {
+                    return Task::none();
+                }
                 let Some(menu) = self.tray_menu.clone() else {
                     return Task::none();
                 };
@@ -221,14 +226,28 @@ impl Panel {
         let close_qs = self.close_quick_settings();
         let catcher = iced::window::Id::unique();
         self.catcher = Some(catcher);
+        let catcher_task = Task::done(Message::NewLayerShell {
+            settings: crate::catcher_settings(),
+            id: catcher,
+        });
+        self.tray_pop.open();
+        // Still fading out: reuse that surface for the new menu.
+        if let Some(id) = self.tray_closing.take() {
+            self.tray_surface = Some(id);
+            return Task::batch([
+                close_qs,
+                catcher_task,
+                Task::done(Message::SizeChange {
+                    id,
+                    size: (MENU_WIDTH, height),
+                }),
+            ]);
+        }
         let surface = iced::window::Id::unique();
         self.tray_surface = Some(surface);
         Task::batch([
             close_qs,
-            Task::done(Message::NewLayerShell {
-                settings: crate::catcher_settings(),
-                id: catcher,
-            }),
+            catcher_task,
             Task::done(Message::NewLayerShell {
                 settings: NewLayerShellSettings {
                     size: Some((MENU_WIDTH, height)),
@@ -245,19 +264,36 @@ impl Panel {
         ])
     }
 
-    /// Close the menu; the catcher goes too unless Quick Settings uses it.
+    /// Start closing the menu (the surface goes when the animation ends,
+    /// see [`Panel::tray_menu_frame`]); the catcher goes at once unless
+    /// Quick Settings uses it.
     pub(crate) fn close_tray_menu(&mut self) -> Task<Message> {
-        self.tray_menu = None;
+        let Some(id) = self.tray_surface.take() else {
+            return Task::none();
+        };
         let mut tasks = Vec::new();
-        if let Some(id) = self.tray_surface.take() {
-            tasks.push(Task::done(Message::RemoveWindow(id)));
-            if self.qs_surface.is_none()
-                && let Some(catcher) = self.catcher.take()
-            {
-                tasks.push(Task::done(Message::RemoveWindow(catcher)));
-            }
+        if let Some(old) = self.tray_closing.replace(id) {
+            tasks.push(Task::done(Message::RemoveWindow(old)));
+        }
+        self.tray_pop.close();
+        if self.qs_surface.is_none()
+            && let Some(catcher) = self.catcher.take()
+        {
+            tasks.push(Task::done(Message::RemoveWindow(catcher)));
         }
         Task::batch(tasks)
+    }
+
+    /// Advance the menu's transition; remove the surface once it has closed.
+    pub(crate) fn tray_menu_frame(&mut self, now: std::time::Instant) -> Task<Message> {
+        self.tray_pop.tick(now);
+        if self.tray_pop.is_closed()
+            && let Some(id) = self.tray_closing.take()
+        {
+            self.tray_menu = None;
+            return Task::done(Message::RemoveWindow(id));
+        }
+        Task::none()
     }
 
     pub(crate) fn tray_menu_view(&self) -> Element<'_, Message> {
@@ -268,14 +304,14 @@ impl Panel {
             text(truncate(&menu.title, TITLE_MAX_CHARS))
                 .size(12)
                 .font(SEMIBOLD)
-                .color(palette::TEXT_MUTED),
+                .style(theme::text_color(palette::TEXT_MUTED)),
         )
         .height(Length::Fixed(HEADER_H))
         .padding([0, 10])
         .align_y(Alignment::Center);
 
         let list: Element<'_, Message> = if menu.entries.is_empty() {
-            container(text(strings::EMPTY_MENU).color(palette::TEXT_DIM))
+            container(text(strings::EMPTY_MENU).style(theme::text_color(palette::TEXT_DIM)))
                 .height(Length::Fixed(ROW_H))
                 .padding([0, 10])
                 .align_y(Alignment::Center)
@@ -288,12 +324,13 @@ impl Panel {
                 .into()
         };
 
-        widgets::glass_card(column![header, list])
-            .padding(PAD)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .clip(true)
-            .into()
+        self.tray_pop.view(
+            widgets::glass_card(column![header, list])
+                .padding(PAD)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .clip(true),
+        )
     }
 }
 
@@ -314,7 +351,7 @@ fn entry_view(entry: &MenuEntry) -> Element<'_, Message> {
             text(entry.label.as_str())
                 .size(12)
                 .font(SEMIBOLD)
-                .color(palette::TEXT_DIM),
+                .style(theme::text_color(palette::TEXT_DIM)),
         )
         .width(Length::Fill)
         .height(Length::Fixed(ROW_H))
@@ -334,15 +371,18 @@ fn entry_view(entry: &MenuEntry) -> Element<'_, Message> {
             let mut content = row![].spacing(8).align_y(Alignment::Center);
             match entry.toggle {
                 Toggle::Check(true) | Toggle::Radio(true) => {
-                    content =
-                        content.push(icons::symbolic(symbolic::CHECK, MARK_SIZE, palette::ACCENT));
+                    content = content.push(icons::symbolic(
+                        symbolic::CHECK,
+                        MARK_SIZE,
+                        palette::accent(),
+                    ));
                 }
                 Toggle::Check(false) | Toggle::Radio(false) => {
                     content = content.push(Space::new().width(Length::Fixed(MARK_SIZE)));
                 }
                 Toggle::None => {}
             }
-            content = content.push(text(entry.label.as_str()).color(color));
+            content = content.push(text(entry.label.as_str()).style(theme::text_color(color)));
             button(content)
                 .width(Length::Fill)
                 .height(Length::Fixed(ROW_H))

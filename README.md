@@ -33,13 +33,68 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-## Unreleased (since v0.1.1)
+## What's new in v0.1.3
+
+- **New `koon-settings` app (Kōon Settings).** A Kōon Dark glass window with a sidebar of six pages, opened from the **gear** in the Quick Settings header, from the launcher or dock (`koon-settings.desktop`), or with `koon-settings --page <appearance|panel|dock|display|network|about>`. A second start brings the open window to the front.
+  - **Appearance:** wallpaper thumbnails from `/usr/share/backgrounds`, `/usr/share/wallpapers` and `~/.local/share/wallpapers`, a file chooser (`zenity` / `kdialog`) or a typed path. The wallpaper changes at once (`swaybg`) and is saved as `KOON_WALLPAPER`. Also accent colour presets (Kōon Sky `#38bdf8`, Indigo, Emerald, Rose, Amber), glass opacity (50–95 %) and the animation mode (Smooth, Fast, Reduced motion).
+  - **Panel & Notifications:** 24/12-hour clock, seconds, date, top-bar module switches (workspaces, tray, battery percentage, network, volume), Do Not Disturb, popup duration (3–10 s) and popup corner (top right / bottom right).
+  - **Dock:** icon size (36–64 px), wave magnification, intelli-hide, and the pinned apps (move up / down, remove).
+  - **Display & Input:** resolution, refresh rate and scale per monitor through `wlr-randr` (for the running session), keyboard layout (TR / US), natural scrolling and pointer speed (labwc `rc.xml`).
+  - **Network & Bluetooth:** Wi-Fi on/off, current connection, network list with password prompt; Bluetooth on/off, paired devices (connect / disconnect / forget) and a 30 s device search with pairing.
+  - **About:** Kōon OS and `koon-shell` version, hardware summary (OS, kernel, CPU, GPU, memory), the Secure Boot MOK card (password `koonos`, one click runs `ujust enroll-secure-boot-key` in a terminal) and GitHub / Ko-fi / Kreosus links.
+- **Live config reload.** Settings are written to `~/.config/koon/shell.toml` key by key (your comments stay), then the signal `org.koon.Shell.ReloadConfig` is broadcast on the session bus. The running panel, dock and notification centre apply the change at once, with no new login. To apply a hand edit, run `busctl --user emit /org/koon/Shell org.koon.Shell ReloadConfig` or `koon-panel --ctl reload-config`.
+- **Do Not Disturb works end to end.**
+  - `koon-notify` now always owns its own bus name **`org.koon.Notify`** (`/org/koon/Notify`). It has `GetDoNotDisturb`, `SetDoNotDisturb`, `ToggleDoNotDisturb` and the signal `DoNotDisturbChanged`.
+  - If another daemon (plasmashell, mako…) holds `org.freedesktop.Notifications`, koon-notify no longer quits: Do Not Disturb and the drawer keep working, and it takes over notifications as soon as the other daemon leaves.
+  - The panel follows the service live (name-owner changes plus signals), so the Quick Settings tile shows On / Off instead of *Unavailable*. This also holds when koon-notify starts later or restarts.
+  - With Do Not Disturb on, the bar shows a struck-through bell on a soft accent glow. New notifications go only to the drawer; critical ones still pop up.
+  - The state is remembered across logins in `~/.local/state/koon-shell/dnd-state.json`.
+  - The session script starts koon-notify before the panel.
+- **Fluid 60–144 FPS animations everywhere.** A new shared engine (`koon_core::anim`) moves values with **damped spring physics** (stiffness/damping, solved in closed form over the real frame delta) and a soft `cubic-bezier(0.22, 1, 0.36, 1)` curve, with opening, closing and resizing landing in about 280–360 ms. Motion is identical on 60 Hz and 144 Hz displays (and survives dropped frames), retargeting mid-flight keeps the momentum, and nothing assumes a fixed 16 ms step. The frame subscription only runs while a value is still moving and stops on its own afterwards, so an idle shell uses **0 % CPU/GPU** for animation.
+  - **Panel:** new workspace pills (`ext-workspace-v1`); a single accent pill glides from slot to slot (spring on its x offset and width) when you switch workspaces. The right-hand capsules fade in a fill, a brighter edge and a soft glow on hover over 240 ms.
+  - **Dock:** a magnification wave follows the pointer: the icon under it grows to 1.24× and lifts 6 px, its neighbours to 1.12× and 1.04×, and everything springs back to 1.0× when the pointer leaves; icons hop with an accent flash when an app is launched, and the running indicator stretches smoothly from dots into a wide accent pill for the focused app.
+  - **Launcher:** the backdrop dims while the card scales (0.94 → 1.0), rises 14 px and fades in on one ~300 ms spring; it closes with a quicker spring, and the selection highlight follows the arrow keys on a stiff, buttery spring.
+  - **Notifications:** toasts slide in from the right edge while fading in and slide out when dismissed or expired, on ~320 ms springs, and the cards below close the gap smoothly.
+  - **Lock screen & greeter:** the login card springs in (~310 ms), the password field's focus ring fades in, and a wrong password shakes the card briefly.
+- **Redesigned lock screen (`koon-lock`).**
+  - The wallpaper (or the Kōon gradient) sits under a soft dark veil, with a faint sky `#38bdf8` / indigo `#6366f1` light that slowly breathes behind the centre (redrawn 10 times a second, not every frame, so a locked screen stays cheap).
+  - A large, light, slightly tracked clock (80 px) with the date in soft grey at the top; glass capsules with a bright edge for battery, keyboard layout and network in the top-right corner.
+  - The ringed avatar (your picture, or your initial on a sky-to-indigo badge), your name and the password field sit on a centred `rgba(15, 20, 34, 0.78)` glass card with a 1 px bright edge and a deep soft shadow. The field has a show/hide eye button, the submit arrow turns into a spinner while PAM checks, the Caps Lock warning sits right below, and a wrong password still shakes the card.
+  - A small glass power bar at the bottom: **Suspend**, **Restart** and **Power Off**. The first click turns the button red and asks "Click again to …"; only a second click within 4 s acts (`Esc` cancels).
+  - The greeter shares the new password field (eye button, spinner) and the ambient light.
+- **Bluetooth discovery and pairing in Quick Settings.**
+  - Opening the Bluetooth view starts a BlueZ scan (`StartDiscovery`) when the adapter is on; it stops after 30 s, on Back and when Quick Settings closes (`StopDiscovery`). The header has a **Scan** button that spins while scanning and starts a new round.
+  - **My Devices:** paired devices; click to connect or disconnect, the battery level (`org.bluez.Battery1`) shows next to connected ones, and the ⋮ button offers **Forget** (`RemoveDevice`).
+  - **Available Devices:** newly discovered devices with a real name (anonymous beacons that only have an address are hidden), strongest signal first. One click shows *Pairing…* / *Connecting…* while it runs `Pair()`, sets `Trusted = true` and calls `Connect()`; the device then moves up to My Devices. Errors appear as a short line under the list.
+  - Device icons follow BlueZ's `Icon` hint: headset, headphones, mouse, keyboard, gamepad, phone.
+  - Devices that need a PIN or passkey confirmation can't be paired from the panel yet (there is no pairing agent); use `bluetoothctl` for those.
+- **Redesigned `koon-launcher`.**
+  - Raycast-style glass layout: a large search field with an accent focus ring, a mode badge and a clear button; result cards with icon, bold name, a dim description and a category / `Enter` badge; a status bar with keyboard hints.
+  - Category tabs (**All, Frequent, Internet, Development, Multimedia, System**); `Tab` / `Shift+Tab` cycle them.
+  - Fuzzy search over `Name`, `GenericName`, `Keywords` and `Comment`, ranked by **frecency** (launch count × recency, stored in `~/.local/state/koon-shell/launcher-history.json`). With an empty search, the apps you open most come first.
+  - **Calculator:** type `128 * 4`, `(1920 - 40) / 2` or `15% of 240` for a live result card; `Enter` copies it with `wl-copy`.
+  - **Command runner:** `> htop`, `> btop`, `> ujust update` run a command directly or in the terminal (which stays open until you press Enter).
+  - **System actions:** Lock Screen (`koon-lock`), Log Out, Suspend, Restart and Shut Down straight from the results.
+  - Clicking the dimmed backdrop or pressing `Esc` closes it with an animation; `↑`/`↓`, `Ctrl+N`/`Ctrl+P` and `PageUp`/`PageDown` move the selection.
+- **Refined Kōon Dark glass.** Every component now shares a `#0b0e17` base, `rgba(15, 20, 34, 0.82)` glass, 1 px `rgba(148, 163, 184, 0.16)` hairlines and the sky `#38bdf8` / indigo `#6366f1` accents (the labwc `themerc` and the logo follow).
+- **Panel:** the tray, bell, volume, network, battery and power modules sit in one rounded group of padded capsules. Scrolling over the volume capsule changes the volume; the battery capsule shows the percentage and a charging icon.
+- **Dock:** a clearly visible glass edge and a 1 px divider between pinned apps and other open windows.
+  - **Glass depth:** a 1 px inner light line along the top edge, as if lit from above, and a layered soft shadow (tight contact shadow plus a wide ambient one).
+  - **Running indicators:** background apps show a dim 6×3 px bar; the focused app a rounded 14×3 px accent light line with a soft glow.
+  - **"All apps" capsule:** the 9-dot launcher button sits in its own rounded glass capsule that lights up in the accent colour on hover.
+  - **Name bubble:** hovering an icon shows the app's name in a dark glass bubble above it; it fades in and rises on a spring and glides sideways to the next icon as the pointer moves along the dock.
+  - **Right-click menu:** *New Window*, *Pin to Dock* / *Unpin from Dock* and *Close* (closes the app's windows). Pins are saved to `~/.config/koon-shell/dock-pins.json`; once that file exists it replaces `[dock].pinned`.
+  - **Intelli-hide** (`[dock] intelli_hide = true`): the dock slides off the screen while the focused window is maximised or fullscreen and slides back when the pointer touches the bottom 2 px of the screen below the dock. Wayland does not tell clients where windows are, so "maximised or fullscreen" stands for "covers the dock".
+- **`koon-welcome`:** the Secure Boot step now states the real MOK enrolment password of the Kōon OS image, **`koonos`**, instead of asking you to choose one.
+- `.github/FUNDING.yml` (Ko-fi and Kreosus).
+
+## What's new in v0.1.2
 
 - **System tray** in `koon-panel`. The panel is now the session's `org.kde.StatusNotifierWatcher` and tray host, so background apps that use StatusNotifierItem / AppIndicator (Steam, Discord, Tailscale, VPN clients…) show their icon to the left of the notification bell. Left click activates the app, middle click runs its secondary action, and right click opens the app's menu (DBusMenu) in a Kōon Dark glass popover. If another watcher already owns the name, the panel joins it as a host instead.
 - **`koon-welcome`**, a first-login welcome window with three pages:
   - **Language & Keyboard:** pick the language (`TR`/`EN`) and keyboard layout (`tr`/`us`). They are saved to `~/.config/koon/labwc/environment`; the layout switches at once and the language applies at your next login.
   - **Shortcuts:** a guide to the keyboard shortcuts.
-  - **System & Drivers:** one-click Secure Boot (MOK) key enrolment for the NVIDIA drivers (runs `ujust enroll-secure-boot-key` in a terminal), plus shortcuts to the software centre and Flathub.
+  - **System & Drivers:** one-click Secure Boot (MOK) key enrolment for the NVIDIA drivers (runs `ujust enroll-secure-boot-key` in a terminal; the MOK password of the Kōon OS image is **`koonos`**), plus shortcuts to the software centre and Flathub.
 
   `start-koon-desktop` opens it at every login until you untick **Show at startup**, which creates `~/.config/koon/welcome-shown`. You can reopen it from the launcher (**Welcome to Kōon**).
 - **Locked-down login screen.** `assets/greeter/labwc-greeter.xml` replaces all of labwc's default key and mouse bindings on the greeter, so nobody can open a terminal (`Super+Enter`), the root menu or the window switcher from the login screen. The greetd example now runs `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter`.
@@ -47,7 +102,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 ## What's new in v0.1.1
 
 - **`koon-notify`**, a native notification centre. It serves `org.freedesktop.Notifications` over D-Bus, shows toast popups in the top-right corner (at most three at a time, each with an icon, actions and a timeout bar), and keeps a history drawer with **Clear All** and **Do Not Disturb**.
-- **Quick Settings** in `koon-panel`: Wi-Fi (network picker included), Bluetooth (paired devices), Do Not Disturb, power profile, a volume slider with an output-device picker, a brightness slider, a media card for MPRIS2 players, battery status, and a power menu.
+- **Quick Settings** in `koon-panel`: Wi-Fi (network picker included), Bluetooth (paired devices), Do Not Disturb, power profile, a volume slider with an output-device picker, a brightness slider, a media card for MPRIS2 players, battery status, and a power menu. It springs open out of the panel's top-right corner and closes with the reverse animation; tiles cross-fade between on and off, glow on hover and dip when pressed, the output list and power menu unfold, and the sliders glide (mouse wheel works on them too). Tray menus and the notification drawer open and close the same way.
 - **Mini OSD**: a volume and brightness indicator above the dock, shown for 1.5 s whenever a media key is pressed.
 - **`koon-lock`**: an `ext-session-lock-v1` lock screen that checks your real password through PAM. It shows a Caps Lock warning, media controls, battery status and power buttons.
 - **`koon-greeter`**: a greetd login screen in the same visual style. It has a user picker, a session picker (Kōon Desktop is the default) and a keyboard-layout indicator.
@@ -58,33 +113,40 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 
 | Crate | Kind | Purpose |
 |---|---|---|
-| `koon-core` | library | Kōon Dark palette, widget styles and reusable widgets; symbolic icons and icon-theme lookup; `.desktop` and Wayland-session parsing; process launching; `shell.toml`; Unix-socket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, notification centre, StatusNotifierItem tray); volume and output devices; backlight; runtime-loaded PAM; user accounts and avatars; `wlr-foreign-toplevel` window tracking; first-run setup (session language and keyboard, welcome flag) |
-| `koon-panel` | binary | Top status bar with an exclusive zone. **Left:** logo (opens the launcher) and active window title. **Centre:** date and clock. **Right:** system tray icons (StatusNotifierItem; right click opens the app's menu), the notification bell (count, DND) and the system area (volume, network, battery). Clicking the system area opens **Quick Settings**; scrolling over it changes the volume. It also draws the volume and brightness **OSD** |
-| `koon-dock` | binary | Centred, rounded, translucent dock on the bottom edge. Shows pinned apps plus running apps that aren't pinned, with running indicators. Clicking an app launches it, focuses it, minimises it, or cycles through its windows |
-| `koon-launcher` | binary | Keyboard-driven launcher on the `Overlay` layer with fuzzy search over names, descriptions and keywords. Running it again closes it |
-| `koon-notify` | binary | Notification daemon (`org.freedesktop.Notifications`) with toast popups, a history drawer and Do Not Disturb |
-| `koon-lock` | binary | Session lock screen (`ext-session-lock-v1`) with PAM authentication, one surface per monitor |
+| `koon-core` | library | Kōon Dark palette (runtime accent, glass opacity, motion mode), widget styles and reusable widgets; symbolic icons and icon-theme lookup; `.desktop` and Wayland-session parsing; process launching; `shell.toml` (loading and comment-preserving edits); Unix-socket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, notification centre, StatusNotifierItem tray, live config reload); volume and output devices; backlight; monitors (`wlr-randr`); system information; runtime-loaded PAM; user accounts and avatars; `wlr-foreign-toplevel` window tracking; session setup (language, keyboard, wallpaper, pointer, welcome flag) |
+| `koon-panel` | binary | Top status bar with an exclusive zone. **Left:** logo (opens the launcher), animated workspace pills and active window title. **Centre:** date and clock. **Right:** one rounded group of hover-animated capsules: system tray icons (StatusNotifierItem; right click opens the app's menu), the notification bell (count, DND), volume (scroll to change it), network, battery (percentage, charging icon) and power. The system capsules open **Quick Settings**. It also draws the volume and brightness **OSD** |
+| `koon-dock` | binary | Centred, rounded glass dock on the bottom edge. Shows pinned apps, a divider, then running apps that aren't pinned, with animated running indicators. Icons magnify in a wave that follows the pointer, show a floating name bubble and hop on launch; right click offers New Window, Pin / Unpin and Close. Optional intelli-hide. Clicking an app launches it, focuses it, minimises it, or cycles through its windows |
+| `koon-launcher` | binary | Full-screen overlay launcher with category tabs, fuzzy + frecency search, a calculator (`Enter` copies), a `>` command runner and system actions (lock, log out, suspend, restart, shut down). Running it again closes it |
+| `koon-notify` | binary | Notification daemon (`org.freedesktop.Notifications`) with sliding toast popups (top-right or bottom-right), a history drawer and Do Not Disturb, controlled over `org.koon.Notify` |
+| `koon-lock` | binary | Session lock screen (`ext-session-lock-v1`) with PAM authentication, one surface per monitor: clock, glass login card, status capsules, media card and a power bar that asks for a second click |
 | `koon-greeter` | binary | greetd login screen with user picker, session picker, layout indicator and power menu |
 | `koon-welcome` | binary | First-login welcome window (a regular window, not a layer surface): language and keyboard layout, shortcut guide, Secure Boot key enrolment, software-centre shortcuts |
+| `koon-settings` | binary | Kōon Settings (a regular window): appearance, panel & notifications, dock, display & input, network & Bluetooth, about. Changes apply live |
 
 ### System integration
 
 | Feature | Source |
 |---|---|
 | Network status, Wi-Fi on/off, scanning, connecting | NetworkManager over the system bus (polkit authorises changes) |
-| Bluetooth power, paired devices | BlueZ (`org.bluez`) over the system bus |
+| Bluetooth power, discovery, pairing, paired devices, device battery | BlueZ (`org.bluez`) over the system bus |
 | Battery | UPower (`DisplayDevice`) |
 | Power profile | power-profiles-daemon (`org.freedesktop.UPower.PowerProfiles`, falling back to `net.hadess.PowerProfiles`) |
 | Suspend, restart, shut down | systemd-logind (polkit) |
 | Volume, mute, output devices | PipeWire `wpctl`, falling back to PulseAudio `pactl`. PipeWire has no standard D-Bus volume API, so this part doesn't use D-Bus |
 | Brightness | Read from `/sys/class/backlight`, written through logind `Session.SetBrightness`, with `brightnessctl` as fallback. The slider is hidden on machines without a backlight |
 | Media | MPRIS2 (`org.mpris.MediaPlayer2.*`) over the session bus |
-| Notifications | `koon-notify` owns `org.freedesktop.Notifications`; the panel talks to it through `org.koon.NotificationCenter` |
+| Notifications | `koon-notify` owns `org.koon.Notify` (always) and `org.freedesktop.Notifications` (or waits in the queue for it). The panel and koon-settings use `org.koon.Notify` for Do Not Disturb, the count and the drawer |
+| Live config reload | `org.koon.Shell.ReloadConfig` signal on the session bus (sent by `koon-settings`), followed by the panel, dock and notification centre |
+| Wallpaper | `koon-settings` writes `KOON_WALLPAPER` to labwc's `environment` file and restarts `swaybg` |
+| Monitors | `wlr-randr` (wlr-output-management) |
+| Natural scrolling, pointer speed | `koon-settings` edits the `<libinput>` block of labwc's `rc.xml` and runs `labwc --reconfigure` |
 | System tray | StatusNotifierItem: `koon-panel` owns `org.kde.StatusNotifierWatcher` on the session bus; menus come from `com.canonical.dbusmenu` |
-| Language, keyboard layout | `koon-welcome` writes `LANG` / `XKB_DEFAULT_LAYOUT` to labwc's `environment` file and runs `labwc --reconfigure` |
+| Language, keyboard layout | `koon-welcome` (language and layout) and `koon-settings` (layout) write `LANG` / `XKB_DEFAULT_LAYOUT` to labwc's `environment` file and run `labwc --reconfigure` |
 | Screen lock | `koon-lock`: `ext-session-lock-v1` + PAM service `koon-lock` |
 | Login | `koon-greeter` ↔ greetd over `$GREETD_SOCK` |
 | Active window, running apps | `zwlr_foreign_toplevel_manager_v1` (supported by labwc) |
+| Workspace pills | `ext_workspace_manager_v1` (labwc ≥ 0.9); hidden when the compositor lacks it |
+| Launcher history | `~/.local/state/koon-shell/launcher-history.json` (`$XDG_STATE_HOME`) |
 | Log out | `labwc --exit` |
 
 ## Requirements
@@ -117,8 +179,12 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | `swaybg` | wallpaper | optional |
 | `foot` (or set `TERMINAL`) | terminal shortcut and `Terminal=true` apps | optional |
 | `grim`, `slurp` | screenshots | optional |
+| `wl-clipboard` (`wl-copy`) | copying calculator results in the launcher | optional |
 | `brightnessctl` | brightness fallback if logind refuses | optional |
-| `ujust` (Universal Blue based images) | Secure Boot key enrolment in `koon-welcome` (the button is disabled without it) | optional |
+| `ujust` (Universal Blue based images) | Secure Boot key enrolment in `koon-welcome` and `koon-settings` (the button is disabled without it) | optional |
+| `wlr-randr` | monitor resolution, refresh rate and scale in `koon-settings` | optional |
+| `zenity` or `kdialog` | **Choose file…** for the wallpaper in `koon-settings` (a path can always be typed) | optional |
+| `pciutils` (`lspci`) | graphics card names on the About page (falls back to the vendor) | optional |
 | `bazaar`, `gnome-software` or `plasma-discover` | **Open software centre** in `koon-welcome` (otherwise only the Flathub link is shown) | optional |
 | Papirus / Adwaita / Breeze icon theme | app icons (`hicolor` and `pixmaps` are used as fallbacks) | recommended |
 
@@ -166,6 +232,7 @@ cargo run -p koon-notify                   # stop mako/dunst first
 notify-send -u critical "Hello" "from koon-notify"
 cargo run -p koon-greeter                  # demo mode without greetd; Esc quits
 cargo run -p koon-welcome                  # welcome window (a normal window, any compositor)
+cargo run -p koon-settings -- --page dock  # settings (a normal window, any compositor)
 ```
 
 > **Careful with `koon-lock`:** it really locks your session, and you unlock it with your real password. Try it inside a nested labwc first (`Super+L`).
@@ -198,14 +265,14 @@ greetd runs `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter`. That labwc
 With `--prefix /usr`, `scripts/install.sh` installs:
 
 ```
-/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome}
+/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome,koon-settings}
 /usr/bin/start-koon-desktop
 /usr/share/wayland-sessions/koon-desktop.desktop
 /usr/share/koon-shell/labwc/{rc.xml,autostart,environment,menu.xml,themerc}
 /usr/share/koon-shell/shell.toml
 /usr/share/koon-shell/greeter/greetd.toml
 /usr/share/koon/labwc-greeter.xml          # greeter kiosk config; copy to /etc/greetd/
-/usr/share/applications/koon-welcome.desktop
+/usr/share/applications/{koon-welcome,koon-settings}.desktop
 /usr/share/themes/Koon-Dark/labwc/themerc
 /usr/share/icons/hicolor/scalable/apps/koon-logo.svg
 /usr/share/licenses/koon-shell/LICENSE
@@ -219,32 +286,46 @@ On first login, `start-koon-desktop` copies `/usr/share/koon-shell/labwc/` to `~
 
 ### Shell: `~/.config/koon/shell.toml`
 
-Every key is optional. The annotated example is [`assets/config/shell.toml`](assets/config/shell.toml).
+Every key is optional. The annotated example is [`assets/config/shell.toml`](assets/config/shell.toml). **Kōon Settings** edits this file for you and the shell applies changes live; after a hand edit run `busctl --user emit /org/koon/Shell org.koon.Shell ReloadConfig`.
 
 ```toml
 terminal = "foot"
 lock_command = "koon-lock"
 
+[appearance]
+accent = "sky"                  # sky, indigo, emerald, rose, amber
+glass_opacity = 0.82            # 0.50 – 0.95
+motion = "smooth"               # smooth, fast, reduced
+
 [panel]
 clock_format = "%H:%M"
 date_format = "%a %e %b"        # localised via $LC_TIME / $LANG
+show_date = true
+show_workspaces = true          # top-bar modules
+show_tray = true
+show_battery_percent = true
+show_network = true
+show_volume = true
 status_interval_secs = 3
 
 [dock]
 pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop", "foot.desktop"]
 icon_size = 44
 exclusive = true
+intelli_hide = false            # hide while a maximised/fullscreen window is focused
+magnification = true            # the pointer wave
 
 [launcher]
-width = 640
-height = 460
+width = 720
+height = 540
 max_results = 50
 
 [notify]
 default_timeout_ms = 5000       # when the app doesn't choose
 max_visible = 3                 # popups at once
 history_limit = 100
-do_not_disturb = false
+do_not_disturb = false          # first start only; then ~/.local/state/koon-shell/dnd-state.json
+position = "top-right"          # or "bottom-right"
 
 [osd]
 timeout_ms = 1500
@@ -295,6 +376,9 @@ Environment variables: `KOON_ICON_THEME`, `KOON_WALLPAPER`, `TERMINAL`, `RUST_LO
 | `brightness-up`, `brightness-down` | Change brightness and show the OSD |
 | `quick-settings` | Toggle Quick Settings |
 | `notifications` | Toggle the `koon-notify` history drawer |
+| `reload-config` | Re-read `shell.toml` (koon-settings also broadcasts this over D-Bus) |
+
+Do Not Disturb from a script: `busctl --user call org.koon.Notify /org/koon/Notify org.koon.Notify ToggleDoNotDisturb`.
 
 ## Kōon OS integration
 
@@ -357,13 +441,19 @@ koon-shell/
 ├── Cargo.toml                    # workspace, shared dependencies, release profile
 ├── crates/
 │   ├── koon-core/src/
+│   │   ├── anim.rs               # tweens, easing, frame subscription, Transform widget
 │   │   ├── theme.rs              # Kōon Dark palette + iced styles
 │   │   ├── widgets.rs            # tiles, sliders, clock header, avatar, media card, password field
 │   │   ├── icons.rs              # symbolic SVGs, icon-theme lookup
-│   │   ├── desktop.rs            # .desktop discovery/parsing/search
+│   │   ├── desktop.rs            # .desktop discovery/parsing/fuzzy search
+│   │   ├── history.rs            # launcher frecency history
+│   │   ├── calc.rs               # launcher calculator
 │   │   ├── sessions.rs           # /usr/share/wayland-sessions
 │   │   ├── launch.rs             # process spawning
-│   │   ├── config.rs             # shell.toml
+│   │   ├── config.rs             # shell.toml (load + comment-preserving edits)
+│   │   ├── state.rs              # Do Not Disturb across logins
+│   │   ├── display.rs            # monitors via wlr-randr
+│   │   ├── sysinfo.rs            # OS / CPU / GPU / memory summary
 │   │   ├── ipc.rs                # Unix-socket IPC
 │   │   ├── audio.rs              # volume + output devices (wpctl / pactl)
 │   │   ├── brightness.rs         # backlight (sysfs + logind)
@@ -372,24 +462,27 @@ koon-shell/
 │   │   ├── keyboard.rs           # Caps Lock, keyboard layout
 │   │   ├── locale.rs             # localised dates
 │   │   ├── toplevel.rs           # wlr-foreign-toplevel tracking
-│   │   ├── setup.rs              # first-run setup: session environment, welcome flag
-│   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,tray}.rs
+│   │   ├── workspace.rs          # ext-workspace-v1 tracking
+│   │   ├── setup.rs              # session environment, wallpaper, libinput, welcome flag
+│   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,shell,tray}.rs
 │   ├── koon-panel/src/{main,quick_settings,tray,osd,ctl}.rs
 │   ├── koon-dock/src/main.rs
 │   ├── koon-launcher/src/main.rs
 │   ├── koon-notify/src/{main,server,notification}.rs
 │   ├── koon-lock/src/main.rs
 │   ├── koon-greeter/src/{main,greetd}.rs
-│   └── koon-welcome/src/{main,strings}.rs
+│   ├── koon-welcome/src/{main,strings}.rs
+│   └── koon-settings/src/{main,pages,strings}.rs
 ├── assets/
 │   ├── session/{start-koon-desktop,koon-desktop.desktop,koon-welcome.desktop}
+│   ├── applications/koon-settings.desktop
 │   ├── labwc/{rc.xml,autostart,environment,menu.xml,themerc}
 │   ├── greeter/{greetd.toml,labwc-greeter.xml}
 │   ├── pam/koon-lock
 │   ├── config/shell.toml
 │   └── icons/koon-logo.svg
 ├── scripts/install.sh
-└── .github/workflows/{ci.yml,release.yml}
+└── .github/{FUNDING.yml,release-notes.md,workflows/{ci.yml,release.yml}}
 ```
 
 ## Known limitations and roadmap
@@ -400,6 +493,8 @@ koon-shell/
 - The greeter shows the keyboard layout but can't switch it yet. Set the layout with `XKB_DEFAULT_LAYOUT` or `localectl`.
 - The tray menu opens in the top-right corner, not under its icon, and submenus are shown inline (indented). XEmbed tray icons (old X11 apps) aren't supported.
 - UI text is in English, and dates follow the system locale.
+- Monitor changes from Kōon Settings last for the running session (labwc has no output store); use `kanshi` to keep them.
+- While another notification daemon holds `org.freedesktop.Notifications` (e.g. plasmashell when testing nested in KDE), that daemon still shows the popups; koon-notify takes over when it leaves.
 - `Cargo.toml` temporarily pins `winit-core`/`winit-common`. `CLAUDE.md` explains why and when the pin can go.
 
 ## License

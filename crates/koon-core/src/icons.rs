@@ -66,6 +66,10 @@ pub mod symbolic {
     pub const BELL: &[u8] = icon!(
         r#"<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>"#
     );
+    /// Muted bell (Do Not Disturb on).
+    pub const BELL_OFF: &[u8] = icon!(
+        r#"<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/><path d="M3.5 3.5l17 17"/>"#
+    );
     /// Do Not Disturb (crescent moon).
     pub const MOON: &[u8] =
         icon!(r#"<path d="M19.5 14.5A8 8 0 1 1 9.5 4.5a6.5 6.5 0 0 0 10 10z"/>"#);
@@ -93,6 +97,31 @@ pub mod symbolic {
     pub const CHEVRON_RIGHT: &[u8] = icon!(r#"<path d="M9 5l7 7-7 7"/>"#);
     pub const CHEVRON_LEFT: &[u8] = icon!(r#"<path d="M15 5l-7 7 7 7"/>"#);
     pub const CHEVRON_DOWN: &[u8] = icon!(r#"<path d="M5 9l7 7 7-7"/>"#);
+    pub const CHEVRON_UP: &[u8] = icon!(r#"<path d="M5 15l7-7 7 7"/>"#);
+    /// Appearance (painter's palette).
+    pub const PALETTE: &[u8] = icon!(
+        r#"<path d="M12 3a9 9 0 0 0 0 18c1.2 0 1.8-.9 1.8-1.8 0-.5-.2-.9-.5-1.3-.3-.3-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1" fill="white"/><circle cx="10" cy="7" r="1" fill="white"/><circle cx="15" cy="7.5" r="1" fill="white"/>"#
+    );
+    /// Monitor.
+    pub const DISPLAY: &[u8] =
+        icon!(r#"<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>"#);
+    /// Information (About).
+    pub const INFO: &[u8] = icon!(
+        r#"<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r="0.6" fill="white"/>"#
+    );
+    pub const FOLDER: &[u8] = icon!(
+        r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#
+    );
+    /// Source code (`</>`).
+    pub const CODE: &[u8] = icon!(r#"<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>"#);
+    /// Support / donate.
+    pub const HEART: &[u8] = icon!(
+        r#"<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>"#
+    );
+    /// Opens in the browser.
+    pub const EXTERNAL: &[u8] = icon!(
+        r#"<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>"#
+    );
     pub const CHECK: &[u8] = icon!(r#"<path d="M4.5 12.5l5 5L19.5 7"/>"#);
     pub const ARROW_RIGHT: &[u8] = icon!(r#"<path d="M4 12h15"/><path d="M13 6l6 6-6 6"/>"#);
     pub const HEADPHONES: &[u8] = icon!(
@@ -112,6 +141,37 @@ pub mod symbolic {
     pub const SETTINGS: &[u8] = icon!(
         r#"<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>"#
     );
+    /// Cog wheel: opens Kōon Settings.
+    pub const GEAR: &[u8] = icon!(
+        r#"<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>"#
+    );
+    /// Show password.
+    pub const EYE: &[u8] = icon!(
+        r#"<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#
+    );
+    /// Hide password.
+    pub const EYE_OFF: &[u8] = icon!(
+        r#"<path d="M9.9 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.6 3.5"/><path d="M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M3 3l18 18"/>"#
+    );
+    /// Busy indicator: a faint ring with a bright quarter arc (rotate it).
+    pub const SPINNER: &[u8] = icon!(
+        r#"<circle cx="12" cy="12" r="9" stroke-opacity="0.22"/><path d="M12 3a9 9 0 0 1 9 9"/>"#
+    );
+    /// Headset (headphones with a boom microphone).
+    pub const HEADSET: &[u8] = icon!(
+        r#"<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/><path d="M19 19a4 4 0 0 1-4 3h-2"/>"#
+    );
+    pub const MOUSE: &[u8] =
+        icon!(r#"<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/>"#);
+    pub const GAMEPAD: &[u8] = icon!(
+        r#"<path d="M7 7h10a5 5 0 0 1 4.8 6.4l-1 3.4a2.5 2.5 0 0 1-4.3.9L14.5 16h-5l-2 1.7a2.5 2.5 0 0 1-4.3-.9l-1-3.4A5 5 0 0 1 7 7z"/><path d="M8 10v4M6 12h4"/><circle cx="16" cy="11" r="0.8" fill="white"/><circle cx="18" cy="13" r="0.8" fill="white"/>"#
+    );
+    pub const PHONE: &[u8] =
+        icon!(r#"<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>"#);
+    /// "More" (three dots, vertical).
+    pub const MORE: &[u8] = icon!(
+        r#"<circle cx="12" cy="5" r="1.3" fill="white"/><circle cx="12" cy="12" r="1.3" fill="white"/><circle cx="12" cy="19" r="1.3" fill="white"/>"#
+    );
     /// Fallback for applications without a resolvable icon.
     pub const APP_FALLBACK: &[u8] =
         icon!(r#"<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8 12h8M12 8v8"/>"#);
@@ -122,6 +182,21 @@ pub fn symbolic<'a, M: 'a>(bytes: &'static [u8], size: f32, color: iced::Color) 
     svg(svg::Handle::from_memory(bytes))
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
+        .style(crate::theme::svg_tint(color))
+        .into()
+}
+
+/// [`symbolic`] rotated by `radians` around its centre (spinners).
+pub fn symbolic_rotated<'a, M: 'a>(
+    bytes: &'static [u8],
+    size: f32,
+    color: iced::Color,
+    radians: f32,
+) -> Element<'a, M> {
+    svg(svg::Handle::from_memory(bytes))
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .rotation(radians)
         .style(crate::theme::svg_tint(color))
         .into()
 }
@@ -156,6 +231,29 @@ impl IconHandle {
     /// Raw RGBA8 pixels (`width * height * 4` bytes).
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Self {
         IconHandle::Raster(image::Handle::from_rgba(width, height, rgba))
+    }
+
+    /// [`IconHandle::view`] with an opacity (fade animations).
+    pub fn view_faded<'a, M: 'a>(&self, size: f32, opacity: f32) -> Element<'a, M> {
+        let len = Length::Fixed(size);
+        let opacity = opacity.clamp(0.0, 1.0);
+        match self {
+            IconHandle::Svg(h) => svg(h.clone())
+                .width(len)
+                .height(len)
+                .opacity(opacity)
+                .into(),
+            IconHandle::Raster(h) => image(h.clone())
+                .width(len)
+                .height(len)
+                .opacity(opacity)
+                .into(),
+            IconHandle::Fallback => symbolic(
+                symbolic::APP_FALLBACK,
+                size,
+                crate::anim::fade(crate::theme::palette::TEXT_MUTED, opacity),
+            ),
+        }
     }
 
     pub fn view<'a, M: 'a>(&self, size: f32) -> Element<'a, M> {

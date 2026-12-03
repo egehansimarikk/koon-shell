@@ -166,6 +166,11 @@
   </mouse>
 
   <libinput>
+    <!-- Every pointer; koon-settings edits this block (Display & Input). -->
+    <device category="default">
+      <naturalScroll>no</naturalScroll>
+      <pointerSpeed>0.00</pointerSpeed>
+    </device>
     <device category="touchpad">
       <naturalScroll>yes</naturalScroll>
       <tap>yes</tap>

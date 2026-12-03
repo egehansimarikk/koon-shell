@@ -1,0 +1,17 @@
+[package]
+name = "koon-settings"
+description = "Settings app for the Kōon desktop shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+koon-core.workspace = true
+iced.workspace = true
+image.workspace = true
+tokio.workspace = true
+futures.workspace = true
+log.workspace = true

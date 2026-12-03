@@ -18,6 +18,7 @@ pub mod network;
 pub mod notify_center;
 pub mod power_profiles;
 pub mod session;
+pub mod shell;
 pub mod tray;
 
 use tokio::sync::OnceCell;

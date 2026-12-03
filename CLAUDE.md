@@ -4,27 +4,36 @@ Repo: https://github.com/egehansimarikk/koon-shell · License: GNU GPL v3.0
 (`GPL-3.0-or-later`) · Package metadata lives in `[workspace.package]` of the
 root `Cargo.toml`; crates inherit it with `<field>.workspace = true`.
 
-Pure-Rust Wayland desktop shell for Kōon OS, currently **v0.1.1**. `labwc` is
+Pure-Rust Wayland desktop shell for Kōon OS, currently **v0.1.3**. `labwc` is
 the compositor (floating windows); our components are `wlr-layer-shell`
 clients built with **iced 0.14 + iced_layershell 0.19**, except `koon-lock`
-(`ext-session-lock-v1` via **iced_sessionlock 0.19**) and `koon-welcome` (a
-regular xdg window via plain `iced::application`, app id `koon-welcome`). No external desktop
+(`ext-session-lock-v1` via **iced_sessionlock 0.19**), `koon-welcome` and
+`koon-settings` (regular xdg windows via plain `iced::application`, app ids
+`koon-welcome` / `koon-settings`). No external desktop
 helpers: `koon-notify` replaces mako, `koon-lock` swaylock, `koon-greeter`
 (greetd) SDDM/GDM.
 
 ## Layout
 
 ```
-crates/koon-core      lib: theme + widgets, icons, .desktop/session parsing,
-                      launching, config, IPC, D-Bus (NetworkManager/UPower/
-                      logind/BlueZ/power-profiles/MPRIS2/notify centre/SNI tray
-                      watcher+host), audio + sinks, brightness, PAM (dlopen),
-                      users, keyboard, toplevels, `setup` (session env file,
-                      welcome flag)
+crates/koon-core      lib: theme + widgets, anim (tweens, frames(), Transform
+                      widget), icons, .desktop/session parsing + fuzzy search,
+                      launcher history (frecency) + calc,
+                      launching, config (+ `save_patch`, toml_edit), IPC,
+                      D-Bus (NetworkManager/UPower/logind/BlueZ/power-profiles/
+                      MPRIS2/notify centre (`org.koon.Notify`)/SNI tray
+                      watcher+host/`shell` reload signal), audio + sinks,
+                      brightness, PAM (dlopen), users, keyboard, toplevels,
+                      workspaces (ext-workspace-v1), dock pins (`dock_pins`,
+                      ~/.config/koon-shell/dock-pins.json), `state` (DND in
+                      ~/.local/state/koon-shell/dnd-state.json), `display`
+                      (wlr-randr), `sysinfo`, `setup` (session env file,
+                      wallpaper, rc.xml libinput, welcome flag)
 crates/koon-panel     bin (daemon): top bar (+ system tray strip) + Quick
                       Settings / tray-menu popovers + click catcher + OSD
                       surfaces; `--ctl <cmd>` IPC client
-crates/koon-dock      bin: bottom floating dock (Bottom anchor, resizes itself)
+crates/koon-dock      bin: bottom floating dock (Bottom anchor, resizes itself;
+                      oversized surface + input region for bubble/menu/hide)
 crates/koon-launcher  bin: Overlay launcher, exclusive keyboard, toggles via IPC
 crates/koon-notify    bin (daemon, Background start): org.freedesktop.Notifications
                       server + org.koon.NotificationCenter; toasts + drawer
@@ -32,8 +41,11 @@ crates/koon-lock      bin: ext-session-lock-v1 lock screen, PAM auth
 crates/koon-greeter   bin: greetd greeter (full-screen Overlay layer surface)
 crates/koon-welcome   bin: first-login welcome window (language/keyboard,
                       shortcuts, Secure Boot MOK enrolment, app store)
+crates/koon-settings  bin: Kōon Settings (sidebar, six pages; `--page <id>`;
+                      single instance via IPC socket `settings`)
 assets/session/       start-koon-desktop (session script), koon-desktop.desktop,
                       koon-welcome.desktop
+assets/applications/  koon-settings.desktop
 assets/labwc/         rc.xml, autostart, environment, menu.xml, themerc
 assets/config/        shell.toml (documented default user config)
 assets/greeter/       greetd.toml example, labwc-greeter.xml (kiosk rc.xml:
@@ -54,6 +66,8 @@ cargo build --release
 RUST_LOG=debug ./target/debug/koon-launcher             # one component, in any wlroots session
 ./target/debug/koon-greeter                             # demo mode without greetd (Esc quits)
 ./target/debug/koon-panel --ctl volume-up               # talk to the running panel
+./target/debug/koon-settings --page dock                # settings (any compositor)
+busctl --user emit /org/koon/Shell org.koon.Shell ReloadConfig   # live reload
 ```
 
 Build deps: `pkg-config` + libxkbcommon dev headers (SCTK's build script needs
@@ -65,8 +79,21 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 ## Rules
 
 - **Colours and widget styles come from `koon_core::theme` only.** Never
-  hard-code a colour in a binary crate. If you change the palette, update
-  `assets/labwc/themerc` too (its header lists the mapping). Reusable UI
+  hard-code a colour in a binary crate (accent presets live in
+  `palette::accent_preset`). The accent and glass are user settings, so use
+  `palette::accent()` / `accent_soft()` / `glass()` / `glass_strong()`
+  (functions, read at draw time), never a cached copy. If you change the
+  palette, update `assets/labwc/themerc` too (its header lists the mapping;
+  it keeps the default Sky accent).
+- **Live config:** every component calls `theme::apply(&config.appearance)`
+  after `Config::load()`. Long-running ones (panel, dock, notify) also
+  subscribe to `dbus::shell::reload_stream` and on `ReloadConfig` reload
+  `Config`, re-apply the theme and re-sync surfaces (the dock re-sends its
+  exclusive zone, including 0). Writers (`koon-settings`) use
+  `config::save_patch` (edits keys in place, rejects results that don't
+  parse) in `spawn_blocking`, then `dbus::shell::emit_reload`. New config
+  keys need `#[serde(default)]`-compatible defaults and an entry in
+  `assets/config/shell.toml` (a test parses it). Reusable UI
   pieces (tiles, sliders, clock header, avatar, media card, password field,
   backdrop) live in `koon_core::widgets`; lock screen and greeter must share
   them so they look identical.
@@ -88,9 +115,46 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   keeps them clear of the panel/dock. In the panel, Quick Settings and the
   tray menu share one click catcher and only one of them is open at a time:
   each `close_*` removes the catcher only if the other popover is closed.
+- Animations use `koon_core::anim` (the user's `[appearance].motion` scales
+  animation time globally via `anim::set_motion`; reduced motion is a fast
+  clock, not a skip, so closing animations still end through frames):
+  keep a `Tween` per animated property
+  (`Tween::spring(v, anim::spring::…)` for motion, timed `Easing::Smooth`
+  for fades/colours; springs integrate the real frame delta, never assume
+  a fixed step),
+  tick it on `Message::Frame(Instant)` and subscribe with
+  `anim::frames(any_tween_animating, Message::Frame)` so the frame
+  subscription stops when everything has settled (0 % idle CPU). Scale /
+  translate with `anim::transform` (draw-time only, layout unchanged; scale
+  origin via `.origin(x, y)`); fade by passing an opacity into a
+  `theme::*_faded` style or `anim::fade`, or fade a whole subtree with
+  `anim::opacity(content, o)`. Inside such a group colours must come from
+  group-aware theme styles: use `.style(theme::text_color(c))`, not
+  `text(..).color(c)`; images need an explicit `.opacity(o)`
+  (`widgets::avatar_faded`, `media_card_faded`, `IconHandle::view_faded`).
+  A theme style that builds on another passes only the colours it adds
+  through `anim::group_fade`, so nothing is faded twice.
+- Popovers (Quick Settings, tray menu, notification drawer) open and close
+  with `anim::Popover`: `close_*` moves the surface id to a `*_closing`
+  field and starts the exit spring; the `Frame` handler removes the surface
+  once `is_closed()`; re-opening while closing reuses that surface. The
+  catcher goes at once on close. `anim::press` (pressed micro-scale) runs
+  its own spring inside the widget and requests redraws itself, because a
+  button captures the press before any `mouse_area` around it sees it.
+  `anim::reveal` unfolds a sub-panel (its gap included, so a folded one
+  takes no space); `anim::clip_height` shows the top of fully laid-out
+  content (the Quick Settings card's height spring).
 - Self-sizing surfaces (Quick Settings, tray menu, toast stack) give every
   row a fixed height and compute the surface height from the same constants;
-  keep the view and the height function in sync.
+  keep the view and the height function in sync. Quick Settings grows its
+  surface at once and shrinks it only after the card's height spring has
+  settled, so it never resizes per frame.
+- The dock's layer surface is larger than its card (room for the name
+  bubble, context menu and shadows; margin 0, the bottom gap is inside the
+  surface). `Dock::input_region` (`Message::SetInputRegion`) must cover
+  only what is interactive: the card, the whole surface while the menu is
+  open, the 2 px reveal strip while intelli-hidden. `Dock::geometry` and
+  `cell_centers` mirror the view's layout; change them together.
 - koon-lock: `#[to_session_message]`; unlock only via `Task::done(Message::UnLock)`
   after a successful PAM check. Never unlock on errors.
 - D-Bus: zbus **5** (kept at one major version with the rest of the tree);
@@ -126,8 +190,23 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   use); `koon_core::setup` writes `LANG`/`XKB_DEFAULT_LAYOUT` there, so a
   source-checkout session edits its throwaway copy. It opens `koon-welcome`
   (unsupervised) unless `~/.config/koon/welcome-shown` exists.
-- `koon-notify` exits with status 0 if another daemon owns
-  `org.freedesktop.Notifications`, so the supervisor doesn't restart it.
+- BlueZ discovery is per D-Bus client and the panel's system-bus
+  connection lives forever, so every `bluetooth::start_discovery` needs a
+  matching `stop_discovery` (Quick Settings stops it after `SCAN_WINDOW`,
+  on Back and on close). Pairing has no agent yet: Just Works devices only.
+- `koon-notify` always owns `org.koon.Notify` (`/org/koon/Notify`, iface
+  `org.koon.Notify`: Get/Set/ToggleDoNotDisturb, `DoNotDisturbChanged`,
+  `Count` with PropertiesChanged, ToggleDrawer, ClearAll) and requests
+  `org.freedesktop.Notifications` with ReplaceExisting **queued**: next to
+  another daemon (plasmashell in a nested KDE test) it keeps running and
+  takes over when that one leaves. It exits (status 0, not restarted) only
+  if a second koon-notify already owns `org.koon.Notify`. The legacy
+  `org.koon.NotificationCenter` iface stays at the freedesktop path. Clients
+  (`dbus::notify_center`) never talk to the freedesktop name, so they can't
+  D-Bus-activate another daemon; the panel follows it with
+  `notify_center::stream` (NameOwnerChanged + signals), not polling. DND
+  persists in `state::dnd_path()`; `[notify].do_not_disturb` is only the
+  first-start default.
 - Media keys call `koon-panel --ctl …` (IPC socket `panel`); without a
   running panel the command is executed directly (no OSD).
 - `koon-lock` is single-instance via the IPC socket `lock`; it stays in the
@@ -141,9 +220,9 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 ## Releasing
 
 Push a `vX.Y.Z` tag → `.github/workflows/release.yml` builds, stages with
-`scripts/install.sh --prefix /usr --destdir dist/root`, checks that all seven
+`scripts/install.sh --prefix /usr --destdir dist/root`, checks that all eight
 binaries (`koon-panel`, `koon-dock`, `koon-launcher`, `koon-notify`,
-`koon-lock`, `koon-greeter`, `koon-welcome`) and
+`koon-lock`, `koon-greeter`, `koon-welcome`, `koon-settings`) and
 `usr/share/koon/labwc-greeter.xml` are there, and uploads
 `koon-shell-linux-x86_64.tar.gz` (`usr/` + `etc/pam.d/koon-lock`) to the
 GitHub Release. CI runs the same staging on every push. Bump

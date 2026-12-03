@@ -2,8 +2,8 @@
 # start-koon-desktop — session entry point for the Kōon Desktop.
 #
 #   start-koon-desktop                 start labwc with the Kōon shell
-#   start-koon-desktop --components    (internal) supervise koon-panel,
-#                                      koon-dock and koon-notify, and open
+#   start-koon-desktop --components    (internal) supervise koon-notify,
+#                                      koon-panel and koon-dock, and open
 #                                      koon-welcome on first login; labwc
 #                                      runs this via -s
 #
@@ -84,11 +84,16 @@ supervise() {
 }
 
 if [[ "${1:-}" == "--components" ]]; then
+    # Notification centre first, so org.freedesktop.Notifications is ours
+    # before anything sends a notification and the panel's Do Not Disturb
+    # tile finds org.koon.Notify at once (the panel also follows it live, so
+    # a later start or a restart is picked up too). If another daemon holds
+    # the standard name, koon-notify keeps serving org.koon.Notify and waits
+    # in the queue for it; it exits (cleanly, not restarted) only when a
+    # second koon-notify is already running.
+    supervise koon-notify &
     supervise koon-panel &
     supervise koon-dock &
-    # Notification centre (org.freedesktop.Notifications). It exits cleanly
-    # if another daemon already owns the name, so it is never restarted then.
-    supervise koon-notify &
     # First-login welcome: a one-shot app, not supervised. Unticking "Show
     # at startup" in it creates the flag file and stops this.
     welcome_flag="${XDG_CONFIG_HOME:-$HOME/.config}/koon/welcome-shown"

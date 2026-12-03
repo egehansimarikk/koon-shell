@@ -33,13 +33,68 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-## Yayımlanmamış değişiklikler (v0.1.1'den sonra)
+## v0.1.3'teki yenilikler
+
+- **Yeni `koon-settings` uygulaması (Kōon Ayarları).** Kōon Dark cam tasarımlı, sol kenar çubuğunda altı sayfası olan bir pencere. Hızlı Ayarlar başlığındaki **dişli** ikonundan, launcher'dan ya da dock'tan (`koon-settings.desktop`) veya `koon-settings --page <appearance|panel|dock|display|network|about>` komutuyla açılır. Zaten açıksa ikinci başlatma açık pencereyi öne getirir.
+  - **Görünüm:** `/usr/share/backgrounds`, `/usr/share/wallpapers` ve `~/.local/share/wallpapers` klasörlerindeki duvar kağıtlarının küçük önizlemeleri, dosya seçici (`zenity` / `kdialog`) veya elle yazılan yol. Duvar kağıdı anında değişir (`swaybg`) ve `KOON_WALLPAPER` olarak kaydedilir. Ayrıca vurgu rengi paletleri (Kōon Sky `#38bdf8`, Indigo, Emerald, Rose, Amber), cam opaklığı (%50–95) ve animasyon modu (Akıcı, Hızlı, Azaltılmış hareket).
+  - **Panel ve Bildirimler:** 24/12 saat, saniye ve tarih gösterimi; üst çubuk modül anahtarları (çalışma alanları, sistem tepsisi, pil yüzdesi, ağ, ses); Rahatsız Etme; bildirim ekranda kalma süresi (3–10 sn) ve bildirim köşesi (sağ üst / sağ alt).
+  - **Dock:** simge boyutu (36–64 px), dalga büyütmesi, akıllı gizlenme ve sabitlenmiş uygulamalar (yukarı / aşağı taşı, kaldır).
+  - **Ekran ve Giriş:** `wlr-randr` ile monitör başına çözünürlük, yenileme hızı ve ölçek (çalışan oturum için); klavye düzeni (TR / US); doğal kaydırma ve fare hızı (labwc `rc.xml`).
+  - **Ağ ve Bluetooth:** Wi-Fi aç/kapat, mevcut bağlantı, şifre sorulan ağ listesi; Bluetooth aç/kapat, eşleşmiş cihazlar (bağlan / bağlantıyı kes / unut) ve eşleştirmeli 30 sn'lik cihaz arama.
+  - **Hakkında:** Kōon OS ve `koon-shell` sürümü, donanım özeti (sistem, çekirdek, işlemci, ekran kartı, bellek), Secure Boot MOK kartı (şifre `koonos`; tek tıkla terminalde `ujust enroll-secure-boot-key` çalışır) ve GitHub / Ko-fi / Kreosus bağlantıları.
+- **Canlı yapılandırma yenileme.** Ayarlar `~/.config/koon/shell.toml` dosyasına anahtar anahtar yazılır (yorumlarınız korunur), ardından oturum D-Bus'ında `org.koon.Shell.ReloadConfig` sinyali yayınlanır. Çalışan panel, dock ve bildirim merkezi değişikliği yeniden oturum açmadan hemen uygular. Elle yaptığınız bir değişikliği uygulamak için `busctl --user emit /org/koon/Shell org.koon.Shell ReloadConfig` ya da `koon-panel --ctl reload-config` çalıştırın.
+- **Rahatsız Etme uçtan uca çalışıyor.**
+  - `koon-notify` artık kendi D-Bus adını **`org.koon.Notify`** (`/org/koon/Notify`) her zaman alır. Bu arayüzde `GetDoNotDisturb`, `SetDoNotDisturb`, `ToggleDoNotDisturb` metotları ve `DoNotDisturbChanged` sinyali var.
+  - `org.freedesktop.Notifications` adını başka bir sunucu (plasmashell, mako…) tutuyorsa koon-notify artık kapanmıyor: Rahatsız Etme ve çekmece çalışmaya devam eder, diğer sunucu çekilince bildirimleri devralır.
+  - Panel servisi canlı izler (ad sahibi değişiklikleri ve sinyaller). Bu yüzden Hızlı Ayarlar kutucuğu *Unavailable* yerine Açık / Kapalı gösterir; koon-notify sonradan başlasa ya da yeniden başlasa da öyle kalır.
+  - Rahatsız Etme açıkken üst çubukta hafif vurgu parıltısı üzerinde üstü çizili bir zil görünür. Yeni bildirimler yalnızca çekmeceye gider; kritik olanlar yine açılır.
+  - Durum, oturumlar arasında `~/.local/state/koon-shell/dnd-state.json` dosyasında saklanır.
+  - Oturum betiği koon-notify'ı panelden önce başlatır.
+- **Her yerde akıcı 60–144 FPS animasyonlar.** Yeni ortak animasyon motoru (`koon_core::anim`), değerleri **sönümlü yay fiziğiyle** (sertlik/sönüm; gerçek kare süresi üzerinden kapalı formda çözülür) ve yumuşak `cubic-bezier(0.22, 1, 0.36, 1)` eğrisiyle hareket ettirir; açılış, kapanış ve boyut geçişleri yaklaşık 280–360 ms'de oturur. Hareket 60 Hz ve 144 Hz ekranlarda birebir aynıdır (kare atlansa bile), hareket sırasında hedef değişirse ivme korunur ve hiçbir yerde sabit 16 ms adım varsayılmaz. Kare aboneliği yalnızca bir değer hâlâ hareket ederken çalışır ve sonra kendiliğinden durur; boştaki kabuk animasyon için **%0 CPU/GPU** harcar.
+  - **Panel:** Yeni çalışma alanı hapları (`ext-workspace-v1`); çalışma alanı değişince tek bir vurgu hapı yuvadan yuvaya akarak kayar (konum ve genişliği yayla). Sağdaki kapsüllerin dolgusu, kenar parlaklığı ve hafif ışıltısı fare üzerine gelince 240 ms'de yumuşakça belirir.
+  - **Dock:** Fareyi izleyen bir büyütme dalgası: imlecin altındaki simge 1.24× büyüyüp 6 px kalkar, komşuları 1.12× ve 1.04× olur, fare dock'tan çıkınca hepsi yaylanarak 1.0×'a döner; uygulama başlatılınca simge vurgu rengiyle parlayıp zıplar; çalışan uygulama göstergesi noktalardan odaktaki uygulama için geniş bir vurgu çizgisine akıcı biçimde uzar.
+  - **Başlatıcı:** Arka plan kararırken kart tek bir ~300 ms yay ile ölçeklenir (0.94 → 1.0), 14 px yükselir ve belirir; daha hızlı bir yayla kapanır. Seçim vurgusu ok tuşlarını sert ve yağ gibi akan bir yayla izler.
+  - **Bildirimler:** Baloncuklar ~320 ms'lik yaylarla sağ kenardan kayarak ve belirerek gelir, kapatılınca veya süresi dolunca kayarak çıkar; alttaki kartlar boşluğu akıcı şekilde doldurur.
+  - **Kilit ekranı ve giriş ekranı:** Giriş kartı yaylanarak (~310 ms) açılır, şifre kutusunun odak halkası yavaşça parlar, hatalı şifrede kart kısa ve zarif bir şekilde titrer.
+- **Yeniden tasarlanan kilit ekranı (`koon-lock`).**
+  - Duvar kâğıdı (ya da Kōon gradyanı) yumuşak koyu bir katmanın altında durur; merkezin arkasında çok hafif, yavaşça nefes alan gök mavisi `#38bdf8` / çivit `#6366f1` bir ortam ışığı parlar (her karede değil saniyede 10 kez çizilir; kilitli ekran az kaynak harcar).
+  - Üstte büyük, ince ve hafif harf aralıklı saat (80 px) ile altında yumuşak gri tarih; sağ üst köşede pil, klavye düzeni ve ağ için parlak kenarlı cam kapsüller.
+  - Halkalı avatar (resminiz ya da gök mavisinden çivide geçen rozette baş harfiniz), adınız ve şifre kutusu ortalanmış `rgba(15, 20, 34, 0.78)` cam bir kartta durur: 1 px parlak kenarlık ve derin, yumuşak gölge. Şifre kutusunda göster/gizle göz düğmesi var; PAM doğrularken gönder oku dönen bir yükleme halkasına dönüşür, Caps Lock uyarısı hemen altında çıkar, hatalı şifrede kart yine titrer.
+  - Altta küçük cam bir güç çubuğu: **Uyku**, **Yeniden Başlat** ve **Kapat**. İlk tıklamada düğme kırmızıya döner ve "Click again to …" (onaylamak için tekrar tıklayın) yazar; yalnızca 4 sn içindeki ikinci tıklama eylemi yapar (`Esc` iptal eder).
+  - Giriş ekranı da yeni şifre kutusunu (göz düğmesi, yükleme halkası) ve ortam ışığını kullanır.
+- **Hızlı Ayarlar'da Bluetooth cihaz tarama ve eşleştirme.**
+  - Bluetooth görünümü açılınca adaptör açıksa BlueZ taraması (`StartDiscovery`) başlar; 30 sn sonra, geri okuna basınca ve Hızlı Ayarlar kapanınca durur (`StopDiscovery`). Başlıktaki **Tara** düğmesi tarama sürerken döner ve yeni bir tur başlatır.
+  - **Cihazlarım (My Devices):** Eşleşmiş cihazlar; tıklayınca bağlanır ya da bağlantı kesilir, bağlı cihazların yanında pil yüzdesi (`org.bluez.Battery1`) görünür, ⋮ düğmesi **Unut** (`RemoveDevice`) seçeneğini açar.
+  - **Kullanılabilir Cihazlar (Available Devices):** Yeni keşfedilen, gerçek bir adı olan cihazlar (yalnızca MAC adresi olan isimsiz sinyaller gizlenir), en güçlü sinyal en üstte. Tek tıklamayla satırda *Pairing…* / *Connecting…* görünür; arka planda `Pair()`, `Trusted = true` ve `Connect()` çalışır, cihaz ardından Cihazlarım listesine geçer. Hata olursa listenin altında kısa bir uyarı çıkar.
+  - Cihaz ikonları BlueZ'nin `Icon` ipucunu izler: kulaklık-mikrofon, kulaklık, fare, klavye, oyun kolu, telefon.
+  - PIN ya da şifre onayı isteyen cihazlar henüz panelden eşleştirilemez (eşleştirme ajanı yok); bunlar için `bluetoothctl` kullanın.
+- **Yenilenen `koon-launcher`.**
+  - Raycast tarzı cam düzen: Odaklanınca vurgu rengiyle parlayan geniş arama kutusu, mod rozeti ve temizleme butonu; ikon, kalın uygulama adı, soluk açıklama ve kategori / `Enter` rozetinden oluşan sonuç kartları; klavye kısayollarını gösteren ince durum çubuğu.
+  - Kategori sekmeleri (**All, Frequent, Internet, Development, Multimedia, System** — Tümü, Sık Kullanılanlar, İnternet, Geliştirme, Multimedya, Sistem); `Tab` / `Shift+Tab` ile aralarında geçilir.
+  - `Name`, `GenericName`, `Keywords` ve `Comment` alanlarında bulanık (fuzzy) arama; sonuçlar **frecency**'ye (açılma sayısı × yakınlık, `~/.local/state/koon-shell/launcher-history.json` dosyasında tutulur) göre sıralanır. Arama boşken en çok açtığınız uygulamalar en üstte görünür.
+  - **Hesap makinesi:** `128 * 4`, `(1920 - 40) / 2` veya `15% of 240` yazınca canlı bir sonuç kartı çıkar; `Enter` sonucu `wl-copy` ile panoya kopyalar.
+  - **Komut çalıştırıcı:** `> htop`, `> btop`, `> ujust update` komutu doğrudan ya da terminalde çalıştırır (terminal Enter'a basana kadar açık kalır).
+  - **Sistem eylemleri:** Ekranı Kilitle (`koon-lock`), Oturumu Kapat, Uyku, Yeniden Başlat ve Bilgisayarı Kapat doğrudan sonuçlarda.
+  - Karartılmış arka plana tıklayınca veya `Esc` ile animasyonlu kapanır; `↑`/`↓`, `Ctrl+N`/`Ctrl+P` ve `PageUp`/`PageDown` seçimi taşır.
+- **Rafine Kōon Dark cam tasarım.** Bütün bileşenler artık `#0b0e17` taban, `rgba(15, 20, 34, 0.82)` cam, 1 px `rgba(148, 163, 184, 0.16)` kenar çizgisi ve gök mavisi `#38bdf8` / çivit `#6366f1` vurgu renklerini paylaşır (labwc `themerc` dosyası ve logo da güncellendi).
+- **Panel:** Sistem tepsisi, zil, ses, ağ, pil ve güç modülleri iç boşluklu kapsüllerden oluşan tek bir yuvarlak grupta. Ses kapsülü üzerinde fare tekerleği sesi değiştirir; pil kapsülü yüzdeyi ve şarj ikonunu gösterir.
+- **Dock:** Belirgin cam kenarlık ve sabitlenmiş uygulamalarla diğer açık pencereler arasında 1 px dikey ayırıcı.
+  - **Cam derinliği:** Üst kenarda, ışık yukarıdan vuruyormuş hissi veren 1 px'lik iç parlama çizgisi ve katmanlı yumuşak gölge (dar temas gölgesi ile geniş ortam gölgesi).
+  - **Çalışma göstergeleri:** Arka plandaki uygulamalarda soluk 6×3 px çizgi, odaktaki uygulamada hafifçe parlayan yuvarlatılmış 14×3 px vurgu ışık çizgisi.
+  - **"Tüm uygulamalar" kapsülü:** 9 noktalı başlatıcı düğmesi kendi yuvarlak cam kapsülünde durur, üzerine gelince vurgu rengiyle parlar.
+  - **İsim baloncuğu:** Bir simgenin üzerine gelince uygulamanın adı simgenin üstünde koyu cam bir baloncukta görünür; yayla belirip hafifçe yükselir, fare dock boyunca gezerken yatay olarak yeni simgenin üzerine kayar.
+  - **Sağ tık menüsü:** *New Window* (Yeni Pencere), *Pin to Dock* / *Unpin from Dock* (Sabitle / Sabitlemeyi Kaldır) ve *Close* (uygulamanın pencerelerini kapatır). Sabitlemeler `~/.config/koon-shell/dock-pins.json` dosyasına kaydedilir; bu dosya oluştuktan sonra `[dock].pinned` yerine o kullanılır.
+  - **Akıllı gizlenme** (`[dock] intelli_hide = true`): Odaktaki pencere büyütülmüş veya tam ekranken dock ekranın altına kayarak gizlenir; fare dock'un altındaki en alt 2 px'e değince geri yükselir. Wayland pencere konumlarını istemcilere bildirmediği için "büyütülmüş veya tam ekran" durumu "dock ile çakışıyor" kabul edilir.
+- **`koon-welcome`:** Secure Boot adımı artık şifre seçmenizi istemek yerine Kōon OS imajının gerçek MOK kayıt şifresini, **`koonos`**, açıkça gösterir.
+- `.github/FUNDING.yml` (Ko-fi ve Kreosus).
+
+## v0.1.2'deki yenilikler
 
 - **Sistem tepsisi** (`koon-panel`). Panel artık oturumun `org.kde.StatusNotifierWatcher` servisi ve tepsi sunucusudur (host). StatusNotifierItem / AppIndicator kullanan arka plan uygulamalarının (Steam, Discord, Tailscale, VPN istemcileri…) ikonları bildirim zilinin solunda görünür. Sol tık uygulamayı etkinleştirir, orta tık ikincil eylemini çalıştırır, sağ tık uygulamanın menüsünü (DBusMenu) Kōon Dark cam efektli bir açılır pencerede gösterir. Bu adı başka bir watcher zaten almışsa panel ona host olarak bağlanır.
 - **`koon-welcome`**: İlk girişte açılan, üç sayfalı karşılama penceresi:
   - **Dil ve Klavye:** Dil (`TR`/`EN`) ve klavye düzeni (`tr`/`us`) seçilir. Seçim `~/.config/koon/labwc/environment` dosyasına kaydedilir; klavye düzeni hemen değişir, dil bir sonraki girişte uygulanır.
   - **Kısayollar:** Klavye kısayolları rehberi.
-  - **Sistem ve Sürücüler:** NVIDIA sürücüleri için tek tıkla Secure Boot (MOK) anahtarı kaydı (terminalde `ujust enroll-secure-boot-key` çalıştırır), ayrıca yazılım merkezi ve Flathub kısayolları.
+  - **Sistem ve Sürücüler:** NVIDIA sürücüleri için tek tıkla Secure Boot (MOK) anahtarı kaydı (terminalde `ujust enroll-secure-boot-key` çalıştırır; Kōon OS imajının MOK şifresi **`koonos`**), ayrıca yazılım merkezi ve Flathub kısayolları.
 
   **Başlangıçta göster** işareti kaldırılana kadar `start-koon-desktop` onu her girişte açar. İşaret kaldırılınca `~/.config/koon/welcome-shown` dosyası oluşturulur. Pencereyi başlatıcıdan (**Welcome to Kōon**) yeniden açabilirsiniz.
 - **Kilitli giriş ekranı.** `assets/greeter/labwc-greeter.xml`, giriş ekranında labwc'nin bütün varsayılan klavye ve fare kısayollarını devre dışı bırakır. Böylece giriş ekranından terminal (`Super+Enter`), kök menü veya pencere değiştirici açılamaz. greetd örneği artık `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter` komutunu çalıştırır.
@@ -47,7 +102,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 ## v0.1.1'deki yenilikler
 
 - **`koon-notify`**: Yerel bildirim merkezi. D-Bus üzerinde `org.freedesktop.Notifications` sunucusu olarak çalışır. Bildirimleri sağ üst köşede baloncuk olarak gösterir: aynı anda en fazla üç tane, her birinde ikon, aksiyon butonları ve zaman aşımı çubuğu bulunur. Geçmiş çekmecesinde **Tümünü Temizle** ve **Rahatsız Etme** seçenekleri yer alır.
-- **Hızlı Ayarlar** (`koon-panel`): Wi-Fi (ağ seçici dahil), Bluetooth (eşleşmiş cihazlar), Rahatsız Etme, güç profili, ses kaydırıcısı ve çıkış cihazı seçici, parlaklık kaydırıcısı, MPRIS2 medya kartı, pil durumu ve güç menüsü.
+- **Hızlı Ayarlar** (`koon-panel`): Wi-Fi (ağ seçici dahil), Bluetooth (eşleşmiş cihazlar), Rahatsız Etme, güç profili, ses kaydırıcısı ve çıkış cihazı seçici, parlaklık kaydırıcısı, MPRIS2 medya kartı, pil durumu ve güç menüsü. Panelin sağ üst köşesinden yaylanarak açılır, kapanırken aynı animasyonu tersine oynatır; kutucuklar açık/kapalı arasında yumuşakça renk değiştirir, fare üzerine gelince parlar ve basılınca hafifçe içe göçer, çıkış cihazı listesi ile güç menüsü yaylanarak açılır ve kaydırıcılar yumuşakça kayar (fare tekerleği de çalışır). Tepsi menüleri ve bildirim çekmecesi de aynı şekilde açılıp kapanır.
 - **Mini OSD**: Ses veya parlaklık tuşlarına basıldığında dock'un üzerinde 1,5 saniye görünen gösterge.
 - **`koon-lock`**: `ext-session-lock-v1` kilit ekranı. Gerçek kullanıcı şifresini PAM üzerinden doğrular. Caps Lock uyarısı, medya kontrolleri, pil durumu ve güç butonları içerir.
 - **`koon-greeter`**: Aynı görsel dille tasarlanmış greetd giriş ekranı. Kullanıcı seçici, oturum seçici (varsayılan Kōon Desktop) ve klavye düzeni göstergesi içerir.
@@ -58,33 +113,40 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 
 | Crate | Tür | Görev |
 |---|---|---|
-| `koon-core` | kütüphane | Kōon Dark paleti, widget stilleri ve yeniden kullanılabilir widget'lar; sembolik ikonlar ve ikon teması çözümleme; `.desktop` ve Wayland oturumu ayrıştırma; süreç başlatma; `shell.toml` yapılandırması; Unix soket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, bildirim merkezi, StatusNotifierItem sistem tepsisi); ses seviyesi ve çıkış cihazları; ekran parlaklığı; çalışma zamanında yüklenen PAM; kullanıcı hesapları ve avatarlar; `wlr-foreign-toplevel` pencere takibi; ilk kurulum (oturum dili ve klavyesi, karşılama bayrağı) |
-| `koon-panel` | program | Üst kenara sabit, alan ayıran (exclusive zone) ince durum çubuğu. **Solda** Kōon logosu (başlatıcıyı açar) ve aktif pencere başlığı, **ortada** tarih ve saat, **sağda** sistem tepsisi ikonları (StatusNotifierItem; sağ tık uygulamanın menüsünü açar), bildirim zili (sayı, Rahatsız Etme) ve sistem alanı (ses, ağ, pil) bulunur. Sistem alanına tıklayınca **Hızlı Ayarlar** açılır, üzerinde fare tekerleğini çevirince ses değişir. Ses ve parlaklık **OSD**'sini de panel çizer |
-| `koon-dock` | program | Alt kenarda ortalanmış, yuvarlak köşeli, yarı saydam dock. Sabitlenmiş uygulamaları ve sabitlenmemiş çalışan uygulamaları gösterir; çalışan uygulamalar için gösterge vardır. Tıklama davranışı: çalışmıyorsa başlatır, çalışıyorsa öne getirir, odaktaysa simge durumuna küçültür, birden fazla penceresi varsa aralarında geçiş yapar |
-| `koon-launcher` | program | `Overlay` katmanında, klavyeyi tamamen alan hızlı başlatıcı. Yazdıkça filtreler (ad, açıklama, anahtar kelime, bulanık eşleşme). Açıkken tekrar çağrılırsa kapanır |
-| `koon-notify` | program | Bildirim sunucusu (`org.freedesktop.Notifications`): baloncuklar, geçmiş çekmecesi, Rahatsız Etme |
-| `koon-lock` | program | Oturum kilidi (`ext-session-lock-v1`), PAM ile doğrulama, her monitörde ayrı yüzey |
+| `koon-core` | kütüphane | Kōon Dark paleti, widget stilleri ve yeniden kullanılabilir widget'lar; sembolik ikonlar ve ikon teması çözümleme; `.desktop` ve Wayland oturumu ayrıştırma; süreç başlatma; `shell.toml` yapılandırması (okuma ve yorumları koruyan düzenleme); Unix soket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, bildirim merkezi, StatusNotifierItem sistem tepsisi, canlı yapılandırma yenileme); ses seviyesi ve çıkış cihazları; ekran parlaklığı; monitörler (`wlr-randr`); sistem bilgisi; çalışma zamanında yüklenen PAM; kullanıcı hesapları ve avatarlar; `wlr-foreign-toplevel` pencere takibi; oturum ayarları (dil, klavye, duvar kağıdı, fare, karşılama bayrağı). Vurgu rengi, cam opaklığı ve animasyon modu çalışırken değiştirilebilir |
+| `koon-panel` | program | Üst kenara sabit, alan ayıran (exclusive zone) ince durum çubuğu. **Solda** Kōon logosu (başlatıcıyı açar), animasyonlu çalışma alanı hapları ve aktif pencere başlığı, **ortada** tarih ve saat, **sağda** fare üzerine gelince canlanan kapsüllerden oluşan yuvarlak bir grup bulunur: sistem tepsisi ikonları (StatusNotifierItem; sağ tık uygulamanın menüsünü açar), bildirim zili (sayı, Rahatsız Etme), ses (tekerlekle değişir), ağ, pil (yüzde, şarj ikonu) ve güç. Sistem kapsülleri **Hızlı Ayarlar**'ı açar. Ses ve parlaklık **OSD**'sini de panel çizer |
+| `koon-dock` | program | Alt kenarda ortalanmış, yuvarlak köşeli cam dock. Sabitlenmiş uygulamaları, bir ayırıcıyı ve ardından sabitlenmemiş çalışan uygulamaları animasyonlu çalışma göstergeleriyle gösterir. Simgeler fareyi izleyen bir dalgayla büyür, üstlerinde yüzen bir isim baloncuğu gösterir, başlatılınca zıplar; sağ tık Yeni Pencere, Sabitle / Kaldır ve Kapat seçeneklerini sunar. İsteğe bağlı akıllı gizlenme. Tıklama davranışı: çalışmıyorsa başlatır, çalışıyorsa öne getirir, odaktaysa simge durumuna küçültür, birden fazla penceresi varsa aralarında geçiş yapar |
+| `koon-launcher` | program | Tam ekran katmanda açılan başlatıcı: kategori sekmeleri, bulanık + frecency arama, hesap makinesi (`Enter` kopyalar), `>` komut çalıştırıcı ve sistem eylemleri (kilitle, oturumu kapat, uyku, yeniden başlat, kapat). Açıkken tekrar çağrılırsa kapanır |
+| `koon-notify` | program | Bildirim sunucusu (`org.freedesktop.Notifications`): kayarak gelen baloncuklar (sağ üst veya sağ alt), geçmiş çekmecesi, Rahatsız Etme; `org.koon.Notify` üzerinden yönetilir |
+| `koon-lock` | program | Oturum kilidi (`ext-session-lock-v1`), PAM ile doğrulama, her monitörde ayrı yüzey: saat, cam giriş kartı, durum kapsülleri, medya kartı ve ikinci tıklamayla onaylanan güç çubuğu |
 | `koon-greeter` | program | greetd giriş ekranı: kullanıcı seçici, oturum seçici, klavye düzeni göstergesi, güç menüsü |
 | `koon-welcome` | program | İlk girişte açılan karşılama penceresi (katman yüzeyi değil, normal pencere): dil ve klavye düzeni, kısayol rehberi, Secure Boot anahtarı kaydı, yazılım merkezi kısayolları |
+| `koon-settings` | program | Kōon Ayarları (normal pencere): görünüm, panel ve bildirimler, dock, ekran ve giriş, ağ ve Bluetooth, hakkında. Değişiklikler canlı uygulanır |
 
 ### Sistem entegrasyonu
 
 | Bilgi | Kaynak |
 |---|---|
 | Ağ durumu, Wi-Fi aç/kapat, tarama, bağlanma | NetworkManager, sistem D-Bus'ı (değişikliklere polkit izin verir) |
-| Bluetooth gücü, eşleşmiş cihazlar | BlueZ (`org.bluez`), sistem D-Bus'ı |
+| Bluetooth gücü, tarama, eşleştirme, eşleşmiş cihazlar, cihaz pili | BlueZ (`org.bluez`), sistem D-Bus'ı |
 | Pil | UPower, sistem D-Bus'ı (`DisplayDevice`) |
 | Güç profili | power-profiles-daemon (`org.freedesktop.UPower.PowerProfiles`, yoksa `net.hadess.PowerProfiles`) |
 | Askıya alma / yeniden başlatma / kapatma | systemd-logind (yetkiyi polkit verir) |
 | Ses seviyesi, sessize alma, çıkış cihazları | PipeWire `wpctl`, yoksa PulseAudio `pactl`. PipeWire'ın standart bir D-Bus ses API'si olmadığı için bu kısım D-Bus kullanmaz |
 | Parlaklık | `/sys/class/backlight`'tan okunur, logind `Session.SetBrightness` ile yazılır (yedek: `brightnessctl`). Arka ışığı olmayan makinelerde kaydırıcı gizlenir |
 | Medya | MPRIS2 (`org.mpris.MediaPlayer2.*`), oturum D-Bus'ı |
-| Bildirimler | `org.freedesktop.Notifications` adını `koon-notify` alır. Panel onunla `org.koon.NotificationCenter` arayüzü üzerinden konuşur |
+| Bildirimler | `koon-notify`, `org.koon.Notify` adını her zaman alır; `org.freedesktop.Notifications` adını da alır ya da onun için sırada bekler. Panel ve koon-settings Rahatsız Etme, sayaç ve çekmece için `org.koon.Notify` kullanır |
+| Canlı yapılandırma yenileme | Oturum D-Bus'ında `org.koon.Shell.ReloadConfig` sinyali (`koon-settings` gönderir); panel, dock ve bildirim merkezi dinler |
+| Duvar kağıdı | `koon-settings`, labwc'nin `environment` dosyasına `KOON_WALLPAPER` yazar ve `swaybg`'yi yeniden başlatır |
+| Monitörler | `wlr-randr` (wlr-output-management) |
+| Doğal kaydırma, fare hızı | `koon-settings`, labwc `rc.xml` dosyasındaki `<libinput>` bloğunu düzenler ve `labwc --reconfigure` çalıştırır |
 | Sistem tepsisi | StatusNotifierItem: oturum D-Bus'ında `org.kde.StatusNotifierWatcher` adını `koon-panel` alır; menüler `com.canonical.dbusmenu` üzerinden okunur |
-| Dil, klavye düzeni | `koon-welcome`, labwc'nin `environment` dosyasına `LANG` / `XKB_DEFAULT_LAYOUT` yazar ve `labwc --reconfigure` çalıştırır |
+| Dil, klavye düzeni | `koon-welcome` (dil ve düzen) ve `koon-settings` (düzen), labwc'nin `environment` dosyasına `LANG` / `XKB_DEFAULT_LAYOUT` yazar ve `labwc --reconfigure` çalıştırır |
 | Kilitleme | `koon-lock`: `ext-session-lock-v1` + `koon-lock` PAM servisi |
 | Giriş | `koon-greeter` ↔ greetd (`$GREETD_SOCK`) |
 | Aktif pencere, çalışan uygulamalar | Wayland `zwlr_foreign_toplevel_manager_v1` (labwc destekler) |
+| Çalışma alanı hapları | `ext_workspace_manager_v1` (labwc ≥ 0.9); bileşik yönetici desteklemiyorsa gizlenir |
+| Başlatıcı geçmişi | `~/.local/state/koon-shell/launcher-history.json` (`$XDG_STATE_HOME`) |
 | Oturumu kapatma | `labwc --exit` |
 
 ## Gereksinimler
@@ -117,8 +179,12 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | `swaybg` | duvar kâğıdı | isteğe bağlı |
 | `foot` (veya `TERMINAL` değişkeni) | terminal kısayolu ve `Terminal=true` uygulamalar | isteğe bağlı |
 | `grim`, `slurp` | ekran görüntüsü | isteğe bağlı |
+| `wl-clipboard` (`wl-copy`) | başlatıcıda hesap sonucunu kopyalama | isteğe bağlı |
 | `brightnessctl` | logind izin vermezse parlaklık için yedek | isteğe bağlı |
-| `ujust` (Universal Blue tabanlı imajlar) | `koon-welcome` içinde Secure Boot anahtarı kaydı (yoksa buton devre dışıdır) | isteğe bağlı |
+| `ujust` (Universal Blue tabanlı imajlar) | `koon-welcome` ve `koon-settings` içinde Secure Boot anahtarı kaydı (yoksa buton devre dışıdır) | isteğe bağlı |
+| `wlr-randr` | `koon-settings` içinde monitör çözünürlüğü, yenileme hızı ve ölçek | isteğe bağlı |
+| `zenity` veya `kdialog` | `koon-settings` içinde duvar kağıdı için **Choose file…** (yol her zaman elle yazılabilir) | isteğe bağlı |
+| `pciutils` (`lspci`) | Hakkında sayfasında ekran kartı adları (yoksa yalnızca üretici gösterilir) | isteğe bağlı |
 | `bazaar`, `gnome-software` veya `plasma-discover` | `koon-welcome` içindeki **Open software centre** butonu (yoksa yalnızca Flathub bağlantısı görünür) | isteğe bağlı |
 | Papirus / Adwaita / Breeze ikon teması | uygulama ikonları (`hicolor` ve `pixmaps` yedek olarak kullanılır) | önerilir |
 
@@ -166,6 +232,7 @@ cargo run -p koon-notify                     # önce mako/dunst'ı kapatın
 notify-send -u critical "Merhaba" "koon-notify'dan"
 cargo run -p koon-greeter                    # greetd olmadan demo modu; Esc ile çıkılır
 cargo run -p koon-welcome                    # karşılama penceresi (normal pencere, her compositor'de)
+cargo run -p koon-settings -- --page dock    # ayarlar (normal pencere, her compositor'de)
 ```
 
 > **`koon-lock`'a dikkat:** Oturumunuzu gerçekten kilitler ve yalnızca gerçek şifrenizle açılır. İlk denemeyi iç içe labwc içinde yapın (`Super+L`).
@@ -198,14 +265,14 @@ greetd, `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter` komutunu çalı
 `scripts/install.sh` dosyaları şu yerlere kurar (`--prefix /usr` ile):
 
 ```
-/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome}
+/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome,koon-settings}
 /usr/bin/start-koon-desktop
 /usr/share/wayland-sessions/koon-desktop.desktop
 /usr/share/koon-shell/labwc/{rc.xml,autostart,environment,menu.xml,themerc}
 /usr/share/koon-shell/shell.toml
 /usr/share/koon-shell/greeter/greetd.toml
 /usr/share/koon/labwc-greeter.xml          # giriş ekranı kiosk yapılandırması; /etc/greetd/ altına kopyalayın
-/usr/share/applications/koon-welcome.desktop
+/usr/share/applications/{koon-welcome,koon-settings}.desktop
 /usr/share/themes/Koon-Dark/labwc/themerc
 /usr/share/icons/hicolor/scalable/apps/koon-logo.svg
 /usr/share/licenses/koon-shell/LICENSE
@@ -219,32 +286,46 @@ greetd, `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter` komutunu çalı
 
 ### Kabuk: `~/.config/koon/shell.toml`
 
-Tüm anahtarlar isteğe bağlıdır. Açıklamalı örnek dosya: [`assets/config/shell.toml`](assets/config/shell.toml).
+Tüm anahtarlar isteğe bağlıdır. Açıklamalı örnek dosya: [`assets/config/shell.toml`](assets/config/shell.toml). **Kōon Ayarları** bu dosyayı sizin yerinize düzenler ve kabuk değişiklikleri canlı uygular; elle düzenledikten sonra `busctl --user emit /org/koon/Shell org.koon.Shell ReloadConfig` çalıştırın.
 
 ```toml
 terminal = "foot"
 lock_command = "koon-lock"
 
+[appearance]
+accent = "sky"                  # sky, indigo, emerald, rose, amber
+glass_opacity = 0.82            # 0.50 – 0.95
+motion = "smooth"               # smooth, fast, reduced
+
 [panel]
 clock_format = "%H:%M"
 date_format = "%a %e %b"        # $LC_TIME / $LANG diline göre yerelleştirilir
+show_date = true
+show_workspaces = true          # üst çubuk modülleri
+show_tray = true
+show_battery_percent = true
+show_network = true
+show_volume = true
 status_interval_secs = 3
 
 [dock]
 pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop", "foot.desktop"]
 icon_size = 44
 exclusive = true                # büyütülmüş pencereler dock'un üstüne taşmaz
+intelli_hide = false            # büyütülmüş/tam ekran pencere odaktayken gizlen
+magnification = true            # imleç dalgası
 
 [launcher]
-width = 640
-height = 460
+width = 720
+height = 540
 max_results = 50
 
 [notify]
 default_timeout_ms = 5000       # uygulama süre belirtmezse
 max_visible = 3                 # aynı anda gösterilen baloncuk
 history_limit = 100
-do_not_disturb = false
+do_not_disturb = false          # yalnızca ilk açılış; sonra ~/.local/state/koon-shell/dnd-state.json
+position = "top-right"          # veya "bottom-right"
 
 [osd]
 timeout_ms = 1500
@@ -295,6 +376,9 @@ Ortam değişkenleri: `KOON_ICON_THEME` (ikon teması), `KOON_WALLPAPER` (duvar 
 | `brightness-up`, `brightness-down` | Parlaklığı değiştir, OSD göster |
 | `quick-settings` | Hızlı Ayarlar'ı aç/kapat |
 | `notifications` | `koon-notify` geçmiş çekmecesini aç/kapat |
+| `reload-config` | `shell.toml` dosyasını yeniden oku (koon-settings bunu D-Bus üzerinden de yayınlar) |
+
+Betikten Rahatsız Etme: `busctl --user call org.koon.Notify /org/koon/Notify org.koon.Notify ToggleDoNotDisturb`.
 
 ## Kōon OS entegrasyonu
 
@@ -357,13 +441,19 @@ koon-shell/
 ├── Cargo.toml                    # workspace, ortak bağımlılıklar, release profili
 ├── crates/
 │   ├── koon-core/src/
+│   │   ├── anim.rs               # tween, yumuşatma eğrileri, kare aboneliği, Transform widget'ı
 │   │   ├── theme.rs              # Kōon Dark paleti + iced stilleri
 │   │   ├── widgets.rs            # kutucuk, kaydırıcı, saat başlığı, avatar, medya kartı, şifre alanı
 │   │   ├── icons.rs              # sembolik SVG'ler, ikon teması araması
-│   │   ├── desktop.rs            # .desktop keşfi/ayrıştırma/arama
+│   │   ├── desktop.rs            # .desktop keşfi/ayrıştırma/bulanık arama
+│   │   ├── history.rs            # başlatıcı frecency geçmişi
+│   │   ├── calc.rs               # başlatıcı hesap makinesi
 │   │   ├── sessions.rs           # /usr/share/wayland-sessions
 │   │   ├── launch.rs             # süreç başlatma
-│   │   ├── config.rs             # shell.toml
+│   │   ├── config.rs             # shell.toml (okuma + yorumları koruyan düzenleme)
+│   │   ├── state.rs              # oturumlar arası Rahatsız Etme durumu
+│   │   ├── display.rs            # wlr-randr ile monitörler
+│   │   ├── sysinfo.rs            # sistem / işlemci / ekran kartı / bellek özeti
 │   │   ├── ipc.rs                # Unix soket IPC
 │   │   ├── audio.rs              # ses seviyesi + çıkış cihazları (wpctl / pactl)
 │   │   ├── brightness.rs         # arka ışık (sysfs + logind)
@@ -372,24 +462,27 @@ koon-shell/
 │   │   ├── keyboard.rs           # Caps Lock, klavye düzeni
 │   │   ├── locale.rs             # yerelleştirilmiş tarih
 │   │   ├── toplevel.rs           # wlr-foreign-toplevel takibi
-│   │   ├── setup.rs              # ilk kurulum: oturum ortamı, karşılama bayrağı
-│   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,tray}.rs
+│   │   ├── workspace.rs          # ext-workspace-v1 takibi
+│   │   ├── setup.rs              # oturum ortamı, duvar kağıdı, libinput, karşılama bayrağı
+│   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,shell,tray}.rs
 │   ├── koon-panel/src/{main,quick_settings,tray,osd,ctl}.rs
 │   ├── koon-dock/src/main.rs
 │   ├── koon-launcher/src/main.rs
 │   ├── koon-notify/src/{main,server,notification}.rs
 │   ├── koon-lock/src/main.rs
 │   ├── koon-greeter/src/{main,greetd}.rs
-│   └── koon-welcome/src/{main,strings}.rs
+│   ├── koon-welcome/src/{main,strings}.rs
+│   └── koon-settings/src/{main,pages,strings}.rs
 ├── assets/
 │   ├── session/{start-koon-desktop,koon-desktop.desktop,koon-welcome.desktop}
+│   ├── applications/koon-settings.desktop
 │   ├── labwc/{rc.xml,autostart,environment,menu.xml,themerc}
 │   ├── greeter/{greetd.toml,labwc-greeter.xml}
 │   ├── pam/koon-lock
 │   ├── config/shell.toml
 │   └── icons/koon-logo.svg
 ├── scripts/install.sh
-└── .github/workflows/{ci.yml,release.yml}
+└── .github/{FUNDING.yml,release-notes.md,workflows/{ci.yml,release.yml}}
 ```
 
 ## Bilinen sınırlamalar ve yol haritası
@@ -400,6 +493,8 @@ koon-shell/
 - Giriş ekranı klavye düzenini gösterir ama henüz değiştiremez. Düzeni `XKB_DEFAULT_LAYOUT` veya `localectl` ile ayarlayın.
 - Tepsi menüsü ikonun altında değil, sağ üst köşede açılır; alt menüler iç içe (girintili) gösterilir. XEmbed tepsi ikonları (eski X11 uygulamaları) desteklenmez.
 - Arayüz metinleri İngilizce. Tarih biçimi sistem diline göre yerelleştirilir.
+- Kōon Ayarları'ndan yapılan monitör değişiklikleri çalışan oturum için geçerlidir (labwc monitör ayarı saklamaz); kalıcı olması için `kanshi` kullanın.
+- `org.freedesktop.Notifications` adını başka bir bildirim sunucusu tutarken (ör. KDE içinde iç içe test ederken plasmashell) açılır bildirimleri o sunucu göstermeye devam eder; koon-notify o sunucu çekilince devralır.
 - `Cargo.toml` dosyasında `winit-core`/`winit-common` için geçici bir sürüm sabitlemesi var. Nedeni ve kaldırılma koşulu `CLAUDE.md` dosyasında açıklanıyor.
 
 ## Lisans

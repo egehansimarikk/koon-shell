@@ -260,60 +260,144 @@ pub fn binary_exists(bin: &str) -> bool {
 /// Rank entries against `query`. Returns indices into `entries`, best first.
 /// An empty query returns every entry in its original (alphabetical) order.
 pub fn search(entries: &[DesktopEntry], query: &str) -> Vec<usize> {
+    search_ranked(entries, query, |_| 0.0)
+}
+
+/// Like [`search`], with a per-entry `boost` (e.g. launch frecency) added to
+/// the match score. With an empty query, entries are ordered by boost and
+/// then alphabetically, so frequently used apps come first.
+pub fn search_ranked(
+    entries: &[DesktopEntry],
+    query: &str,
+    boost: impl Fn(usize) -> f64,
+) -> Vec<usize> {
     let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return (0..entries.len()).collect();
-    }
-    let mut scored: Vec<(u32, usize)> = entries
-        .iter()
-        .enumerate()
-        .filter_map(|(i, e)| score(e, &q).map(|s| (s, i)))
-        .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut scored: Vec<(f64, usize)> = if q.is_empty() {
+        (0..entries.len()).map(|i| (boost(i), i)).collect()
+    } else {
+        entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| score(e, &q).map(|s| (f64::from(s) + boost_points(boost(i)), i)))
+            .collect()
+    };
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     scored.into_iter().map(|(_, i)| i).collect()
 }
 
-fn score(entry: &DesktopEntry, q: &str) -> Option<u32> {
-    let name = entry.name.to_lowercase();
-    if name == q {
-        return Some(1000);
+/// Turn a raw boost (frecency) into match points: logarithmic and capped at
+/// 120, so a much-used app can overtake the next tier (e.g. a word-start
+/// match beats a rarely used prefix match) but never an exact name match.
+fn boost_points(boost: f64) -> f64 {
+    if boost <= 0.0 {
+        0.0
+    } else {
+        (boost.ln_1p() * 30.0).min(120.0)
     }
-    if name.starts_with(q) {
-        return Some(800);
-    }
-    if name.split_whitespace().any(|w| w.starts_with(q)) {
-        return Some(650);
-    }
-    if name.contains(q) {
-        return Some(500);
-    }
-    let in_field = |v: &Option<String>| v.as_ref().is_some_and(|s| s.to_lowercase().contains(q));
-    if in_field(&entry.generic_name) {
-        return Some(400);
-    }
-    if entry
-        .keywords
-        .iter()
-        .any(|k| k.to_lowercase().starts_with(q))
-    {
-        return Some(350);
-    }
-    if entry.stem().to_lowercase().contains(q) || entry.exec.to_lowercase().contains(q) {
-        return Some(250);
-    }
-    if in_field(&entry.comment) {
-        return Some(150);
-    }
-    if fuzzy_subsequence(&name, q) {
-        return Some(100);
-    }
-    None
 }
 
-/// Every character of `q` appears in `hay` in order (`"ffx"` → `"firefox"`).
-fn fuzzy_subsequence(hay: &str, q: &str) -> bool {
-    let mut it = hay.chars();
-    q.chars().all(|c| it.any(|h| h == c))
+/// Match quality of `entry` for the lower-cased query `q`, or `None`.
+/// Name, GenericName, Keywords, the desktop ID / binary and Comment are
+/// searched, in that order of weight; a fuzzy subsequence match on the name
+/// or generic name is the last resort (`"ffx"` → Firefox).
+pub fn score(entry: &DesktopEntry, q: &str) -> Option<u32> {
+    let name = entry.name.to_lowercase();
+    let word_prefix = |s: &str| {
+        s.split(|c: char| !c.is_alphanumeric())
+            .any(|w| w.starts_with(q))
+    };
+    let mut best: Option<u32> = None;
+    let mut consider = |v: u32| best = Some(best.map_or(v, |b| b.max(v)));
+
+    if name == q {
+        return Some(1200);
+    }
+    if name.starts_with(q) {
+        consider(900);
+    } else if word_prefix(&name) {
+        consider(800);
+    } else if name.contains(q) {
+        consider(650);
+    }
+
+    if let Some(generic) = entry.generic_name.as_deref().map(str::to_lowercase) {
+        if word_prefix(&generic) {
+            consider(560);
+        } else if generic.contains(q) {
+            consider(460);
+        }
+        if let Some(f) = fuzzy_score(&generic, q) {
+            consider(60 + f / 2);
+        }
+    }
+
+    for keyword in entry.keywords.iter().map(|k| k.to_lowercase()) {
+        if keyword == q {
+            consider(540);
+        } else if keyword.starts_with(q) {
+            consider(500);
+        } else if keyword.contains(q) {
+            consider(380);
+        }
+    }
+
+    if entry.stem().to_lowercase().contains(q) || entry.exec.to_lowercase().contains(q) {
+        consider(300);
+    }
+
+    if let Some(comment) = entry.comment.as_deref().map(str::to_lowercase) {
+        if word_prefix(&comment) {
+            consider(240);
+        } else if comment.contains(q) {
+            consider(180);
+        }
+    }
+
+    if let Some(f) = fuzzy_score(&name, q) {
+        consider(100 + f);
+    }
+    best
+}
+
+/// Fuzzy subsequence score in `0..=99`: every character of `q` must appear
+/// in `hay` in order. Consecutive runs and matches at word starts score
+/// higher, gaps lower.
+pub fn fuzzy_score(hay: &str, q: &str) -> Option<u32> {
+    if q.is_empty() {
+        return Some(0);
+    }
+    let hay: Vec<char> = hay.chars().collect();
+    let mut points: i32 = 0;
+    let mut pos = 0usize;
+    let mut prev: Option<usize> = None;
+    for qc in q.chars() {
+        let found = (pos..hay.len()).find(|&i| hay[i] == qc)?;
+        let word_start = found == 0 || !hay[found - 1].is_alphanumeric();
+        points += 4;
+        if word_start {
+            points += 6;
+        }
+        match prev {
+            Some(p) if found == p + 1 => points += 5,
+            Some(p) => points -= ((found - p - 1) as i32).min(6),
+            None => points -= (found as i32).min(6),
+        }
+        prev = Some(found);
+        pos = found + 1;
+    }
+    // Normalise by the best possible score for this query length.
+    let max = 15 * q.chars().count() as i32;
+    Some(((points.max(0) * 99) / max.max(1)).clamp(0, 99) as u32)
+}
+
+impl DesktopEntry {
+    /// Does the entry list any of `categories` (freedesktop main or
+    /// additional categories, e.g. `"Network"`, `"Development"`)?
+    pub fn has_category(&self, categories: &[&str]) -> bool {
+        self.categories
+            .iter()
+            .any(|c| categories.iter().any(|w| c.eq_ignore_ascii_case(w)))
+    }
 }
 
 #[cfg(test)]
@@ -371,5 +455,50 @@ mod tests {
         assert_eq!(search(&entries, "fire"), vec![1]);
         assert_eq!(search(&entries, "web"), vec![0, 1]);
         assert_eq!(search(&entries, "ffx"), vec![1]);
+    }
+
+    #[test]
+    fn searches_generic_name_keywords_and_comment() {
+        let mut e = entry(&[]);
+        e.comment = Some("Browse the World Wide Web".into());
+        let entries = vec![e];
+        assert_eq!(search(&entries, "browser"), vec![0]); // GenericName
+        assert_eq!(search(&entries, "internet"), vec![0]); // Keywords
+        assert_eq!(search(&entries, "world"), vec![0]); // Comment
+        assert!(search(&entries, "zzz").is_empty());
+    }
+
+    #[test]
+    fn frecency_boost_reorders_ties_and_empty_query() {
+        let mut a = entry(&[]);
+        a.name = "Firefox Nightly".into();
+        a.id = "nightly.desktop".into();
+        let b = entry(&[]);
+        let entries = vec![a, b];
+        // Without boost the exact name wins over the prefix match.
+        assert_eq!(search(&entries, "firefox"), vec![1, 0]);
+        // Empty query: most used first.
+        assert_eq!(search_ranked(&entries, "", |i| [5.0, 0.0][i]), vec![0, 1]);
+        // A boost never lifts a fuzzy match over an exact one.
+        assert_eq!(
+            search_ranked(&entries, "firefox", |i| [99.0, 0.0][i]),
+            vec![1, 0]
+        );
+    }
+
+    #[test]
+    fn fuzzy_prefers_word_starts_and_runs() {
+        let tight = fuzzy_score("visual studio code", "vsc").unwrap();
+        let loose = fuzzy_score("devices and settings", "vsc").unwrap_or(0);
+        assert!(tight > loose, "{tight} vs {loose}");
+        assert!(fuzzy_score("firefox", "xyz").is_none());
+    }
+
+    #[test]
+    fn category_membership() {
+        let mut e = entry(&[]);
+        e.categories = vec!["Network".into(), "WebBrowser".into()];
+        assert!(e.has_category(&["webbrowser"]));
+        assert!(!e.has_category(&["Development"]));
     }
 }
