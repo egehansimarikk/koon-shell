@@ -33,6 +33,12 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## v0.1.4'teki yenilikler
+
+- **[koon-apps](#koon-apps-entegrasyonu) entegrasyonu:** performans, ses, güncelleme ve anlık tekrar için panel rozetleri; tüm kabukta duvar kâğıdı vurgu rengi (yeni varsayılan `accent = "auto"`).
+- **Yeni kısayollar:** `Print` seçili alan, `Shift+Print` tam ekran görüntüsü alır; `Super+V` pano geçmişini açar, `Super+Shift+R` tekrarı kaydeder; labwc'yi yeniden yükleme `Super+Ctrl+R` oldu.
+- **[Monitör düzeni](#monitör-düzeni) kalıcı:** Ekran sayfası düzeni `kanshi` profili olarak kaydeder.
+
 ## v0.1.3'teki yenilikler
 
 - **Yeni `koon-settings` uygulaması (Kōon Ayarları).** Kōon Dark cam tasarımlı, sol kenar çubuğunda altı sayfası olan bir pencere. Hızlı Ayarlar başlığındaki **dişli** ikonundan, launcher'dan ya da dock'tan (`koon-settings.desktop`) veya `koon-settings --page <appearance|panel|dock|display|network|about>` komutuyla açılır. Zaten açıksa ikinci başlatma açık pencereyi öne getirir.
@@ -138,7 +144,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | Bildirimler | `koon-notify`, `org.koon.Notify` adını her zaman alır; `org.freedesktop.Notifications` adını da alır ya da onun için sırada bekler. Panel ve koon-settings Rahatsız Etme, sayaç ve çekmece için `org.koon.Notify` kullanır |
 | Canlı yapılandırma yenileme | Oturum D-Bus'ında `org.koon.Shell.ReloadConfig` sinyali (`koon-settings` gönderir); panel, dock ve bildirim merkezi dinler |
 | Duvar kağıdı | `koon-settings`, labwc'nin `environment` dosyasına `KOON_WALLPAPER` yazar ve `swaybg`'yi yeniden başlatır |
-| Monitörler | `wlr-randr` (wlr-output-management) |
+| Monitörler | Değişiklikleri `wlr-randr` (wlr-output-management) uygular; `~/.config/kanshi/config` ve `kanshi` kalıcı kılar |
 | Doğal kaydırma, fare hızı | `koon-settings`, labwc `rc.xml` dosyasındaki `<libinput>` bloğunu düzenler ve `labwc --reconfigure` çalıştırır |
 | Sistem tepsisi | StatusNotifierItem: oturum D-Bus'ında `org.kde.StatusNotifierWatcher` adını `koon-panel` alır; menüler `com.canonical.dbusmenu` üzerinden okunur |
 | Dil, klavye düzeni | `koon-welcome` (dil ve düzen) ve `koon-settings` (düzen), labwc'nin `environment` dosyasına `LANG` / `XKB_DEFAULT_LAYOUT` yazar ve `labwc --reconfigure` çalıştırır |
@@ -179,10 +185,12 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | `swaybg` | duvar kâğıdı | isteğe bağlı |
 | `foot` (veya `TERMINAL` değişkeni) | terminal kısayolu ve `Terminal=true` uygulamalar | isteğe bağlı |
 | `grim`, `slurp` | ekran görüntüsü | isteğe bağlı |
+| [koon-apps](https://github.com/egehansimarikk/koon-apps) | ekran görüntüsü, pano geçmişi, tekrar kaydı, panel rozetleri, duvar kâğıdı vurgu rengi ([ayrıntılar](#koon-apps-entegrasyonu)) | isteğe bağlı |
 | `wl-clipboard` (`wl-copy`) | başlatıcıda hesap sonucunu kopyalama | isteğe bağlı |
 | `brightnessctl` | logind izin vermezse parlaklık için yedek | isteğe bağlı |
 | `ujust` (Universal Blue tabanlı imajlar) | `koon-welcome` ve `koon-settings` içinde Secure Boot anahtarı kaydı (yoksa buton devre dışıdır) | isteğe bağlı |
 | `wlr-randr` | `koon-settings` içinde monitör çözünürlüğü, yenileme hızı ve ölçek | isteğe bağlı |
+| `kanshi` | yeniden başlatma veya monitör takma sonrasında monitör düzenini geri yükleme | isteğe bağlı |
 | `zenity` veya `kdialog` | `koon-settings` içinde duvar kağıdı için **Choose file…** (yol her zaman elle yazılabilir) | isteğe bağlı |
 | `pciutils` (`lspci`) | Hakkında sayfasında ekran kartı adları (yoksa yalnızca üretici gösterilir) | isteğe bağlı |
 | `bazaar`, `gnome-software` veya `plasma-discover` | `koon-welcome` içindeki **Open software centre** butonu (yoksa yalnızca Flathub bağlantısı görünür) | isteğe bağlı |
@@ -282,6 +290,32 @@ greetd, `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter` komutunu çalı
 
 İlk girişte `start-koon-desktop`, `/usr/share/koon-shell/labwc/` içeriğini `~/.config/koon/labwc/` klasörüne kopyalar. `themerc` dosyası orada `themerc-override` adını alır. Sonraki girişlerde kullanıcının kopyası kullanılır. Varsayılanlara dönmek için bu klasörü silmeniz yeterlidir.
 
+## koon-apps entegrasyonu
+
+Kabuk [koon-apps](https://github.com/egehansimarikk/koon-apps) paketiyle birlikte çalışır. Buradaki her şey isteğe bağlıdır: uygulamalar yoksa hiçbir şey gösterilmez ve hata kaydı yazılmaz.
+
+| Servis | Kabuğun gösterdiği | Tıklayınca açılan |
+|---|---|---|
+| `org.koon.Perf` | çubukta güç profili ve GPU modu rozeti (yeniden başlatma beklerken uyarı renginde) ve Quick Settings'te *Graphics* satırı | `koon-perf` |
+| `org.koon.Audio` | ses ve sessize alma bunu izler, ekolayzır açıkken `EQ` etiketi; Quick Settings'te *Advanced audio settings* | `koon-audio` |
+| `org.koon.Hub` | bekleyen güncelleme sayısını gösteren gök mavisi rozet | `koon-hub` |
+| `org.koon.Capture` | anlık tekrar arabelleği kayıttayken kırmızı nokta | `koon-capture` |
+| `org.koon.Wall` | `accent = "auto"` iken duvar kâğıdı vurgu rengi tüm kabukta (`~/.config/koon/theme.json` dosyasından da okunur) | |
+
+`koon-perf`, `koon-audio` ve `koon-hub` D-Bus servisini yalnızca pencereleri açıkken sunar; rozetleri de o zaman görünür (`koon-hub` kapandıktan sonra son güncelleme sayısı kalır). GPU modu `koon-perf` içinden değiştirilir; kabuk yalnızca gösterir.
+
+labwc XDG autostart çalıştırmaz; bu yüzden oturumun `autostart` dosyası, kuruluysa `koon-clip --daemon` ve `koon-wall --restore` komutlarını başlatır. `koon-wall` ile kaydedilen duvar kâğıdı, girişte Kōon Ayarları'nda seçilenin yerini alır; pencere süslemeleri gök mavisi vurguyu, kilit ekranı ise `KOON_WALLPAPER` görselini korur.
+
+**Yükseltme:** `~/.config/koon/labwc/rc.xml` ve `autostart` yalnızca ilk girişte kopyalanır. `/usr/share/koon-shell/labwc/` altındaki yeni satırları kendi kopyalarınıza ekleyin. Mevcut `accent = "sky"` ayarı gök mavisi kalır; duvar kâğıdını izlemek için `accent = "auto"` yazın.
+
+## Monitör düzeni
+
+Ekran sayfasındaki **Apply**, monitörü `wlr-randr` ile anında değiştirir; ardından etkin düzenin tamamını (mod, konum, ölçek, döndürme, açık/kapalı) `~/.config/kanshi/config` dosyasına kaydedip `kanshi`'yi yeniden yükler veya başlatır. Oturumun `autostart` dosyası onu girişte başlatır. `kanshi` kurulu değilse dosya yine yazılır.
+
+Yalnızca `koon-settings` işaret satırları arasındaki bölüm yeniden yazılır; bağlı her monitör kümesi için bir profil tutulur ve kendi profilleriniz korunur. Bu bölüm en üstte durduğu için aynı monitörlere ait elle yazılmış bir profilin önüne geçer.
+
+Mevcut kurulumda `command -v kanshi >/dev/null 2>&1 && kanshi >/dev/null 2>&1 &` satırını `~/.config/koon/labwc/autostart` dosyasına ekleyin.
+
 ## Yapılandırma
 
 ### Kabuk: `~/.config/koon/shell.toml`
@@ -293,7 +327,7 @@ terminal = "foot"
 lock_command = "koon-lock"
 
 [appearance]
-accent = "sky"                  # sky, indigo, emerald, rose, amber
+accent = "auto"                 # auto (duvar kâğıdı), sky, indigo, emerald, rose, amber
 glass_opacity = 0.82            # 0.50 – 0.95
 motion = "smooth"               # smooth, fast, reduced
 
@@ -363,8 +397,10 @@ Ortam değişkenleri: `KOON_ICON_THEME` (ikon teması), `KOON_WALLPAPER` (duvar 
 | `Alt+Shift+Space` | Pencere menüsü |
 | Ses ve parlaklık tuşları | `koon-panel --ctl …`: seviyeyi değiştirir, OSD gösterir |
 | Mikrofon tuşu | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` |
-| `Print` / `Shift+Print` | Tam ekran / seçili alan görüntüsü → `~/Pictures/Screenshots` |
-| `Super+Shift+R` | labwc yapılandırmasını yeniden yükle |
+| `Print` / `Shift+Print` | Seçili alan / tam ekran görüntüsü (`koon-capture`; yoksa `grim` + `slurp`) |
+| `Super+V` | Pano geçmişi (`koon-clip --toggle`) |
+| `Super+Shift+R` | Anlık tekrarı kaydet (`koon-capture --save-replay`; tekrar arabelleği çalışıyor olmalı) |
+| `Super+Ctrl+R` | labwc yapılandırmasını yeniden yükle |
 
 ### Panel uzaktan kontrolü
 
@@ -382,14 +418,14 @@ Betikten Rahatsız Etme: `busctl --user call org.koon.Notify /org/koon/Notify or
 
 ## Kōon OS entegrasyonu
 
-`v*` biçiminde bir etiket gönderildiğinde [`release.yml`](.github/workflows/release.yml) workflow'u testleri çalıştırır, yedi programın release derlemesini alır, `scripts/install.sh` ile hazırlar ve `koon-shell-linux-x86_64.tar.gz` arşivini (yanında `.sha256` ile) GitHub Release'e yükler. Arşiv `usr/` ağacını ve `etc/pam.d/koon-lock` dosyasını içerir, yani doğrudan `/` dizinine açılabilir.
+`v*` biçiminde bir etiket gönderildiğinde [`release.yml`](.github/workflows/release.yml) workflow'u testleri çalıştırır, sekiz programın release derlemesini alır, `scripts/install.sh` ile hazırlar ve `koon-shell-linux-x86_64.tar.gz` arşivini (yanında `.sha256` ile) GitHub Release'e yükler. Arşiv `usr/` ağacını ve `etc/pam.d/koon-lock` dosyasını içerir, yani doğrudan `/` dizinine açılabilir.
 
 Yeni sürüm yayınlamak için:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.1"
-git tag v0.1.1
-git push origin v0.1.1
+# Cargo.toml → [workspace.package] version = "0.1.4"
+git tag v0.1.4
+git push origin v0.1.4
 ```
 
 Kōon OS imajının `recipe.yml` dosyasında (BlueBuild) kullanım:
@@ -414,7 +450,7 @@ modules:
   - type: script
     snippets:
       # Tekrarlanabilir imajlar için "latest" yerine sabit bir etiket kullanın:
-      #   .../releases/download/v0.1.1/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.4/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz
@@ -453,6 +489,7 @@ koon-shell/
 │   │   ├── config.rs             # shell.toml (okuma + yorumları koruyan düzenleme)
 │   │   ├── state.rs              # oturumlar arası Rahatsız Etme durumu
 │   │   ├── display.rs            # wlr-randr ile monitörler
+│   │   ├── kanshi.rs             # kayıtlı monitör düzenleri (kanshi profilleri)
 │   │   ├── sysinfo.rs            # sistem / işlemci / ekran kartı / bellek özeti
 │   │   ├── ipc.rs                # Unix soket IPC
 │   │   ├── audio.rs              # ses seviyesi + çıkış cihazları (wpctl / pactl)
@@ -493,7 +530,7 @@ koon-shell/
 - Giriş ekranı klavye düzenini gösterir ama henüz değiştiremez. Düzeni `XKB_DEFAULT_LAYOUT` veya `localectl` ile ayarlayın.
 - Tepsi menüsü ikonun altında değil, sağ üst köşede açılır; alt menüler iç içe (girintili) gösterilir. XEmbed tepsi ikonları (eski X11 uygulamaları) desteklenmez.
 - Arayüz metinleri İngilizce. Tarih biçimi sistem diline göre yerelleştirilir.
-- Kōon Ayarları'ndan yapılan monitör değişiklikleri çalışan oturum için geçerlidir (labwc monitör ayarı saklamaz); kalıcı olması için `kanshi` kullanın.
+- Kōon Ayarları çözünürlük, yenileme hızı ve ölçeği değiştirir. Konum, döndürme ve açık/kapalı durumu olduğu gibi kaydedilir, ancak henüz bunlar için denetim yoktur.
 - `org.freedesktop.Notifications` adını başka bir bildirim sunucusu tutarken (ör. KDE içinde iç içe test ederken plasmashell) açılır bildirimleri o sunucu göstermeye devam eder; koon-notify o sunucu çekilince devralır.
 - `Cargo.toml` dosyasında `winit-core`/`winit-common` için geçici bir sürüm sabitlemesi var. Nedeni ve kaldırılma koşulu `CLAUDE.md` dosyasında açıklanıyor.
 

@@ -154,6 +154,8 @@ impl Layout {
 
 #[derive(Debug, Clone)]
 enum Message {
+    /// The wallpaper accent changed ([`koon_core::accent`]).
+    WallAccent(u32),
     Page(Page),
     Next,
     Back,
@@ -210,6 +212,7 @@ impl Welcome {
             terminal: {
                 let config = Config::load();
                 theme::apply(&config.appearance);
+                koon_core::accent::init();
                 config.terminal
             },
             has_ujust: launch::find_in_path("ujust").is_some(),
@@ -226,17 +229,22 @@ impl Welcome {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        keyboard::listen().filter_map(|event| match event {
+        let keys = keyboard::listen().filter_map(|event| match event {
             keyboard::Event::KeyPressed {
                 key: Key::Named(Named::Escape),
                 ..
             } => Some(Message::Close),
             _ => None,
-        })
+        });
+        Subscription::batch([
+            keys,
+            Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
+        ])
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::WallAccent(rgb) => theme::set_wall_accent(rgb),
             Message::Page(page) => self.page = page,
             Message::Next => match Page::ALL.get(self.page.index() + 1) {
                 Some(page) => self.page = *page,

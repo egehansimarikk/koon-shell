@@ -43,6 +43,7 @@ pub mod palette {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::hex;
+    use crate::accent::DEFAULT_ACCENT;
     use crate::config::Accent;
     use iced::Color;
 
@@ -73,14 +74,20 @@ pub mod palette {
     pub const TEXT_MUTED: Color = hex(0x94a3b8, 1.0);
     pub const TEXT_DIM: Color = hex(0x64748b, 1.0);
 
-    /// Primary accent: Kōon Sky (`#38bdf8`) unless `[appearance].accent`
-    /// picks another preset (see [`accent_preset`], [`super::apply`]).
+    /// Primary accent: the preset `[appearance].accent` pins (see
+    /// [`accent_preset`], [`super::apply`]), or with `"auto"` the wallpaper
+    /// accent ([`wall_accent`]).
     pub fn accent() -> Color {
-        hex(ACCENT_RGB.load(Ordering::Relaxed), 1.0)
+        hex(accent_now(), 1.0)
     }
     /// Accent tint for selected backgrounds.
     pub fn accent_soft() -> Color {
-        hex(ACCENT_RGB.load(Ordering::Relaxed), 0.18)
+        hex(accent_now(), 0.18)
+    }
+    /// The `koon-wall` accent, Kōon Sky without one (see
+    /// [`super::set_wall_accent`]).
+    pub fn wall_accent() -> Color {
+        hex(WALL_RGB.load(Ordering::Relaxed), 1.0)
     }
 
     /// Accent presets offered by `koon-settings`.
@@ -88,9 +95,13 @@ pub mod palette {
         hex(accent_rgb(accent), 1.0)
     }
 
+    /// Kōon Sky regardless of the accent setting.
+    pub const SKY: Color = hex(DEFAULT_ACCENT, 1.0);
+
     const fn accent_rgb(accent: Accent) -> u32 {
         match accent {
-            Accent::Sky => 0x38bdf8,
+            // `Auto` without a wallpaper palette.
+            Accent::Auto | Accent::Sky => DEFAULT_ACCENT,
             Accent::Indigo => 0x6366f1,
             Accent::Emerald => 0x10b981,
             Accent::Rose => 0xf43f5e,
@@ -99,7 +110,37 @@ pub mod palette {
     }
 
     const GLASS_RGB: u32 = 0x0f1422;
-    static ACCENT_RGB: AtomicU32 = AtomicU32::new(accent_rgb(Accent::Sky));
+    /// The pinned preset, or [`FOLLOW_WALLPAPER`].
+    static ACCENT_RGB: AtomicU32 = AtomicU32::new(FOLLOW_WALLPAPER);
+    static WALL_RGB: AtomicU32 = AtomicU32::new(DEFAULT_ACCENT);
+    /// Not a colour: colours are 24-bit.
+    const FOLLOW_WALLPAPER: u32 = u32::MAX;
+
+    pub(super) const fn resolve(setting: u32, wall: u32) -> u32 {
+        if setting == FOLLOW_WALLPAPER {
+            wall
+        } else {
+            setting
+        }
+    }
+
+    pub(super) const fn setting(accent: Accent) -> u32 {
+        match accent {
+            Accent::Auto => FOLLOW_WALLPAPER,
+            preset => accent_rgb(preset),
+        }
+    }
+
+    fn accent_now() -> u32 {
+        resolve(
+            ACCENT_RGB.load(Ordering::Relaxed),
+            WALL_RGB.load(Ordering::Relaxed),
+        )
+    }
+
+    pub(super) fn set_wall(rgb: u32) {
+        WALL_RGB.store(rgb & 0x00ff_ffff, Ordering::Relaxed);
+    }
     /// `f32` bits of the glass alpha.
     static GLASS_ALPHA: AtomicU32 = AtomicU32::new(0x3f51_eb85); // 0.82
 
@@ -109,7 +150,7 @@ pub mod palette {
 
     /// Set the runtime accent and glass opacity (see [`super::apply`]).
     pub(super) fn set(accent: Accent, glass: f32) {
-        ACCENT_RGB.store(accent_rgb(accent), Ordering::Relaxed);
+        ACCENT_RGB.store(setting(accent), Ordering::Relaxed);
         GLASS_ALPHA.store(glass.to_bits(), Ordering::Relaxed);
     }
     /// Secondary accent (indigo), used in gradients and highlights.
@@ -149,6 +190,12 @@ use palette::*;
 pub fn apply(appearance: &crate::config::AppearanceConfig) {
     palette::set(appearance.accent, appearance.glass());
     crate::anim::set_motion(appearance.motion);
+}
+
+/// Set the wallpaper accent (`0xRRGGBB`, see [`crate::accent`]). It shows
+/// while `[appearance].accent` is `"auto"`.
+pub fn set_wall_accent(rgb: u32) {
+    palette::set_wall(rgb);
 }
 
 /// The iced theme every Kōon component renders with.
@@ -1022,6 +1069,18 @@ pub fn dim_backdrop(opacity: f32) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
+/// A small round status light (recording, pending updates).
+pub fn status_dot(color: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(color)),
+        border: Border {
+            radius: Radius::from(999.0),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
 /// Rounded group that holds the panel's right-hand modules.
 pub fn module_group(_theme: &Theme) -> container::Style {
     container::Style {
@@ -1480,5 +1539,18 @@ pub fn toast_faded(critical: bool, opacity: f32) -> impl Fn(&Theme) -> container
         style.border.color = fade(style.border.color, opacity);
         style.shadow.color = fade(style.shadow.color, opacity);
         style
+    }
+}
+
+#[cfg(test)]
+mod accent_tests {
+    use super::palette::{resolve, setting};
+    use crate::config::Accent;
+
+    #[test]
+    fn only_auto_follows_the_wallpaper() {
+        assert_eq!(resolve(setting(Accent::Auto), 0xa855f7), 0xa855f7);
+        assert_eq!(resolve(setting(Accent::Sky), 0xa855f7), 0x38bdf8);
+        assert_eq!(resolve(setting(Accent::Rose), 0xa855f7), 0xf43f5e);
     }
 }

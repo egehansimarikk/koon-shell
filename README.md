@@ -33,6 +33,12 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## What's new in v0.1.4
+
+- **[koon-apps](#koon-apps-integration) integration:** panel badges for performance, audio, updates and instant replay, and a wallpaper accent across the shell (new default `accent = "auto"`).
+- **New shortcuts:** `Print` is a region screenshot and `Shift+Print` full screen, `Super+V` opens clipboard history, `Super+Shift+R` saves the replay; reloading labwc moved to `Super+Ctrl+R`.
+- **[Monitor layout](#monitor-layout) persists:** the Display page saves it as `kanshi` profiles.
+
 ## What's new in v0.1.3
 
 - **New `koon-settings` app (Kōon Settings).** A Kōon Dark glass window with a sidebar of six pages, opened from the **gear** in the Quick Settings header, from the launcher or dock (`koon-settings.desktop`), or with `koon-settings --page <appearance|panel|dock|display|network|about>`. A second start brings the open window to the front.
@@ -138,7 +144,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | Notifications | `koon-notify` owns `org.koon.Notify` (always) and `org.freedesktop.Notifications` (or waits in the queue for it). The panel and koon-settings use `org.koon.Notify` for Do Not Disturb, the count and the drawer |
 | Live config reload | `org.koon.Shell.ReloadConfig` signal on the session bus (sent by `koon-settings`), followed by the panel, dock and notification centre |
 | Wallpaper | `koon-settings` writes `KOON_WALLPAPER` to labwc's `environment` file and restarts `swaybg` |
-| Monitors | `wlr-randr` (wlr-output-management) |
+| Monitors | `wlr-randr` (wlr-output-management) applies changes; `~/.config/kanshi/config` and `kanshi` keep them |
 | Natural scrolling, pointer speed | `koon-settings` edits the `<libinput>` block of labwc's `rc.xml` and runs `labwc --reconfigure` |
 | System tray | StatusNotifierItem: `koon-panel` owns `org.kde.StatusNotifierWatcher` on the session bus; menus come from `com.canonical.dbusmenu` |
 | Language, keyboard layout | `koon-welcome` (language and layout) and `koon-settings` (layout) write `LANG` / `XKB_DEFAULT_LAYOUT` to labwc's `environment` file and run `labwc --reconfigure` |
@@ -179,10 +185,12 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | `swaybg` | wallpaper | optional |
 | `foot` (or set `TERMINAL`) | terminal shortcut and `Terminal=true` apps | optional |
 | `grim`, `slurp` | screenshots | optional |
+| [koon-apps](https://github.com/egehansimarikk/koon-apps) | screenshots, clipboard history, replay, panel badges, wallpaper accent ([details](#koon-apps-integration)) | optional |
 | `wl-clipboard` (`wl-copy`) | copying calculator results in the launcher | optional |
 | `brightnessctl` | brightness fallback if logind refuses | optional |
 | `ujust` (Universal Blue based images) | Secure Boot key enrolment in `koon-welcome` and `koon-settings` (the button is disabled without it) | optional |
 | `wlr-randr` | monitor resolution, refresh rate and scale in `koon-settings` | optional |
+| `kanshi` | restoring the monitor layout after a reboot or when a monitor is plugged in | optional |
 | `zenity` or `kdialog` | **Choose file…** for the wallpaper in `koon-settings` (a path can always be typed) | optional |
 | `pciutils` (`lspci`) | graphics card names on the About page (falls back to the vendor) | optional |
 | `bazaar`, `gnome-software` or `plasma-discover` | **Open software centre** in `koon-welcome` (otherwise only the Flathub link is shown) | optional |
@@ -282,6 +290,32 @@ With `--prefix /usr`, `scripts/install.sh` installs:
 
 On first login, `start-koon-desktop` copies `/usr/share/koon-shell/labwc/` to `~/.config/koon/labwc/`, renaming `themerc` to `themerc-override`. Later logins use your copy. Delete that folder to return to the defaults.
 
+## koon-apps integration
+
+The shell works with the [koon-apps](https://github.com/egehansimarikk/koon-apps) suite. Everything here is optional: without the apps nothing is shown and no errors are logged.
+
+| Service | What the shell shows | Click opens |
+|---|---|---|
+| `org.koon.Perf` | power profile and GPU mode badge in the bar (warning colour while a restart is pending) and a *Graphics* row in Quick Settings | `koon-perf` |
+| `org.koon.Audio` | volume and mute follow it, `EQ` tag while the equalizer is on; Quick Settings has *Advanced audio settings* | `koon-audio` |
+| `org.koon.Hub` | sky-blue badge with the number of pending updates | `koon-hub` |
+| `org.koon.Capture` | red dot while the instant replay buffer records | `koon-capture` |
+| `org.koon.Wall` | wallpaper accent across the shell with `accent = "auto"` (also read from `~/.config/koon/theme.json`) | |
+
+`koon-perf`, `koon-audio` and `koon-hub` serve D-Bus only while their window is open, so their badges appear then (the last update count stays after `koon-hub` closes). The GPU mode is switched in `koon-perf`; the shell only displays it.
+
+labwc does not run XDG autostart, so the session's `autostart` starts `koon-clip --daemon` and `koon-wall --restore` when they are installed. A wallpaper saved by `koon-wall` replaces the one chosen in Kōon Settings at login; window decorations keep the sky accent and the lock screen keeps `KOON_WALLPAPER`.
+
+**Upgrading:** `~/.config/koon/labwc/rc.xml` and `autostart` are copied only on first login. Merge the new lines from `/usr/share/koon-shell/labwc/` into your copies. An existing `accent = "sky"` stays sky; set `accent = "auto"` to follow the wallpaper.
+
+## Monitor layout
+
+**Apply** on the Display page changes the monitor at once with `wlr-randr`, then saves the whole active layout (mode, position, scale, transform, on/off) to `~/.config/kanshi/config` and reloads or starts `kanshi`. The session's `autostart` starts it at login. Without `kanshi` installed the file is still written.
+
+Only the section between the `koon-settings` marker lines is rewritten, with one profile per set of connected monitors; your own profiles stay. That section sits at the top, so it wins over a hand-written profile for the same monitors.
+
+On an existing install, add `command -v kanshi >/dev/null 2>&1 && kanshi >/dev/null 2>&1 &` to `~/.config/koon/labwc/autostart`.
+
 ## Configuration
 
 ### Shell: `~/.config/koon/shell.toml`
@@ -293,7 +327,7 @@ terminal = "foot"
 lock_command = "koon-lock"
 
 [appearance]
-accent = "sky"                  # sky, indigo, emerald, rose, amber
+accent = "auto"                 # auto (wallpaper), sky, indigo, emerald, rose, amber
 glass_opacity = 0.82            # 0.50 – 0.95
 motion = "smooth"               # smooth, fast, reduced
 
@@ -363,8 +397,10 @@ Environment variables: `KOON_ICON_THEME`, `KOON_WALLPAPER`, `TERMINAL`, `RUST_LO
 | `Alt+Shift+Space` | Window menu |
 | Volume and brightness keys | `koon-panel --ctl …`: changes the level and shows the OSD |
 | Mic mute key | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` |
-| `Print` / `Shift+Print` | Full-screen / region screenshot → `~/Pictures/Screenshots` |
-| `Super+Shift+R` | Reload the labwc config |
+| `Print` / `Shift+Print` | Region / full-screen screenshot (`koon-capture`; `grim` + `slurp` without it) |
+| `Super+V` | Clipboard history (`koon-clip --toggle`) |
+| `Super+Shift+R` | Save the instant replay (`koon-capture --save-replay`; the replay buffer must be running) |
+| `Super+Ctrl+R` | Reload the labwc config |
 
 ### Panel remote control
 
@@ -382,14 +418,14 @@ Do Not Disturb from a script: `busctl --user call org.koon.Notify /org/koon/Noti
 
 ## Kōon OS integration
 
-Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests the code, builds all seven binaries, stages them with `scripts/install.sh`, and uploads `koon-shell-linux-x86_64.tar.gz` (plus a `.sha256`) to the GitHub Release. The archive contains `usr/` and `etc/pam.d/koon-lock` and can be unpacked directly onto `/`.
+Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests the code, builds all eight binaries, stages them with `scripts/install.sh`, and uploads `koon-shell-linux-x86_64.tar.gz` (plus a `.sha256`) to the GitHub Release. The archive contains `usr/` and `etc/pam.d/koon-lock` and can be unpacked directly onto `/`.
 
 To release:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.1"
-git tag v0.1.1
-git push origin v0.1.1
+# Cargo.toml → [workspace.package] version = "0.1.4"
+git tag v0.1.4
+git push origin v0.1.4
 ```
 
 In the Kōon OS image's `recipe.yml` (BlueBuild):
@@ -414,7 +450,7 @@ modules:
   - type: script
     snippets:
       # Pin a tag instead of "latest" for reproducible images:
-      #   .../releases/download/v0.1.1/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.4/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz
@@ -453,6 +489,7 @@ koon-shell/
 │   │   ├── config.rs             # shell.toml (load + comment-preserving edits)
 │   │   ├── state.rs              # Do Not Disturb across logins
 │   │   ├── display.rs            # monitors via wlr-randr
+│   │   ├── kanshi.rs             # saved monitor layouts (kanshi profiles)
 │   │   ├── sysinfo.rs            # OS / CPU / GPU / memory summary
 │   │   ├── ipc.rs                # Unix-socket IPC
 │   │   ├── audio.rs              # volume + output devices (wpctl / pactl)
@@ -493,7 +530,7 @@ koon-shell/
 - The greeter shows the keyboard layout but can't switch it yet. Set the layout with `XKB_DEFAULT_LAYOUT` or `localectl`.
 - The tray menu opens in the top-right corner, not under its icon, and submenus are shown inline (indented). XEmbed tray icons (old X11 apps) aren't supported.
 - UI text is in English, and dates follow the system locale.
-- Monitor changes from Kōon Settings last for the running session (labwc has no output store); use `kanshi` to keep them.
+- Kōon Settings changes resolution, refresh rate and scale. Position, rotation and on/off are saved as they are, but have no controls yet.
 - While another notification daemon holds `org.freedesktop.Notifications` (e.g. plasmashell when testing nested in KDE), that daemon still shows the popups; koon-notify takes over when it leaves.
 - `Cargo.toml` temporarily pins `winit-core`/`winit-common`. `CLAUDE.md` explains why and when the pin can go.
 

@@ -38,6 +38,7 @@ use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerSh
 use koon_core::anim::{self, Easing, Tween, spring};
 use koon_core::audio::{self, Sink, Volume};
 use koon_core::brightness;
+use koon_core::dbus::apps::Perf;
 use koon_core::dbus::battery::Battery;
 use koon_core::dbus::bluetooth::{self, BluetoothDevice, BluetoothState};
 use koon_core::dbus::mpris::{self, MediaInfo};
@@ -84,6 +85,11 @@ mod strings {
     pub const CONNECTING: &str = "Connecting…";
     pub const RESCAN: &str = "Scan again";
     pub const OUTPUT: &str = "Output";
+    pub const ADVANCED_AUDIO: &str = "Advanced audio settings";
+    pub const EQ_ON: &str = "EQ on";
+    pub const GPU: &str = "Graphics";
+    pub const GPU_UNKNOWN: &str = "Unknown";
+    pub const RESTART_NEEDED: &str = "Log out or reboot to apply";
 }
 
 const PAD: f32 = 16.0;
@@ -239,6 +245,9 @@ pub struct Snapshot {
     brightness: Option<u8>,
     media: Option<MediaInfo>,
     center: Option<CenterState>,
+    /// Whether `koon-audio` / `koon-perf` are installed.
+    audio_app: bool,
+    perf_app: bool,
 }
 
 pub async fn fetch() -> Snapshot {
@@ -263,6 +272,8 @@ pub async fn fetch() -> Snapshot {
         media,
         // Fed by the panel's live notification-centre stream.
         center: None,
+        audio_app: koon_core::launch::find_in_path("koon-audio").is_some(),
+        perf_app: koon_core::launch::find_in_path("koon-perf").is_some(),
     }
 }
 
@@ -271,6 +282,9 @@ pub struct QuickSettings {
     anim: QsAnim,
     view: View,
     data: Snapshot,
+    /// Fed by the panel's live koon-apps streams.
+    perf: Option<Perf>,
+    eq: bool,
     user: Option<UserAccount>,
     sinks_open: bool,
     power_open: bool,
@@ -324,6 +338,28 @@ impl QuickSettings {
                 .as_ref()
                 .is_some_and(|p| p.active != PowerProfile::Balanced),
         ]
+    }
+
+    pub(crate) fn perf(&self) -> Option<&Perf> {
+        self.perf.as_ref()
+    }
+
+    pub(crate) fn set_perf(&mut self, perf: Option<Perf>) {
+        self.perf = perf;
+    }
+
+    /// The koon-audio equalizer is active.
+    pub(crate) fn eq(&self) -> bool {
+        self.eq
+    }
+
+    pub(crate) fn set_eq(&mut self, eq: bool) {
+        self.eq = eq;
+    }
+
+    /// The graphics row shows while koon-perf runs and can be opened.
+    fn gpu_row_shown(&self) -> bool {
+        self.perf.is_some() && self.data.perf_app
     }
 
     pub(crate) fn volume_drag_idle(&self) -> bool {
@@ -430,6 +466,9 @@ impl QuickSettings {
         let rows: Vec<f32> = match self.view {
             View::Main => {
                 let mut rows = vec![HEADER_H, TILE_HEIGHT * 2.0 + TILE_GAP];
+                if self.gpu_row_shown() {
+                    rows.push(SINK_ROW_H);
+                }
                 if self.data.volume.is_some() {
                     let mut audio = SECTION_PAD * 2.0 + SLIDER_ROW_HEIGHT;
                     if !self.data.sinks.is_empty() {
@@ -437,6 +476,9 @@ impl QuickSettings {
                         if self.sinks_open {
                             audio += self.data.sinks.len() as f32 * (INNER_GAP + SINK_ROW_H);
                         }
+                    }
+                    if self.data.audio_app {
+                        audio += INNER_GAP + SINK_ROW_H;
                     }
                     rows.push(audio);
                 }
@@ -512,6 +554,47 @@ fn device_icon(icon: &str) -> &'static [u8] {
         i if i.starts_with("phone") => symbolic::PHONE,
         _ => symbolic::BLUETOOTH,
     }
+}
+
+/// A full-width row that starts `program`; `line` gets a chevron.
+fn launch_row<'a>(
+    line: iced::widget::Row<'a, Message>,
+    program: &'static str,
+) -> Element<'a, Message> {
+    let chevron = icons::symbolic(symbolic::CHEVRON_RIGHT, 12.0, palette::TEXT_MUTED);
+    button(line.push(chevron))
+        .width(Length::Fill)
+        .height(Length::Fixed(SINK_ROW_H))
+        .padding([4, 8])
+        .style(theme::ghost_button)
+        .on_press(Message::Launch(program))
+        .into()
+}
+
+/// GPU mode from koon-perf. `org.koon.Perf` has no setters, so switching
+/// happens in the app the row opens.
+fn gpu_row(perf: &Perf) -> Element<'_, Message> {
+    let mode = perf.gpu.as_deref().unwrap_or(strings::GPU_UNKNOWN);
+    let (note, color) = if perf.action_required {
+        (strings::RESTART_NEEDED, palette::WARNING)
+    } else {
+        ("", palette::TEXT_MUTED)
+    };
+    let line = row![
+        icons::symbolic(symbolic::DISPLAY, 14.0, color),
+        text(strings::GPU)
+            .size(12)
+            .style(theme::text_color(palette::TEXT_MUTED)),
+        text(mode).size(12),
+        text(note)
+            .size(11)
+            .style(theme::text_color(color))
+            .width(Length::Fill)
+            .align_x(Alignment::End),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    launch_row(line, "koon-perf")
 }
 
 impl QuickSettings {
@@ -1134,6 +1217,11 @@ impl Panel {
     fn qs_main(&self) -> Element<'_, Message> {
         let d = &self.qs.data;
         let mut col = column![self.qs_header(), self.qs_tiles()].spacing(GAP);
+        if self.qs.gpu_row_shown()
+            && let Some(perf) = &self.qs.perf
+        {
+            col = col.push(gpu_row(perf));
+        }
 
         if let (Some(vol), Some(level)) = (d.volume, self.qs.volume_level()) {
             let icon = if vol.muted {
@@ -1152,6 +1240,9 @@ impl Panel {
             .spacing(INNER_GAP);
             if !d.sinks.is_empty() {
                 audio = audio.push(self.sink_picker());
+            }
+            if d.audio_app {
+                audio = audio.push(self.advanced_audio_row());
             }
             col = col.push(
                 mouse_area(
@@ -1334,6 +1425,24 @@ impl Panel {
         ]
         .spacing(TILE_GAP)
         .into()
+    }
+
+    /// Opens koon-audio (equalizer, per-app volume).
+    fn advanced_audio_row(&self) -> Element<'_, Message> {
+        let mut line = row![
+            icons::symbolic(symbolic::SETTINGS, 14.0, palette::TEXT_MUTED),
+            text(strings::ADVANCED_AUDIO).size(12).width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if self.qs.eq {
+            line = line.push(
+                text(strings::EQ_ON)
+                    .size(11)
+                    .style(theme::text_color(palette::accent())),
+            );
+        }
+        launch_row(line, "koon-audio")
     }
 
     fn sink_picker(&self) -> Element<'_, Message> {

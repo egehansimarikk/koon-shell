@@ -146,16 +146,24 @@
       <action name="Execute" command="koon-panel --ctl brightness-down" />
     </keybind>
 
-    <!-- Screenshots (grim + slurp) -->
+    <!-- koon-apps. Execute starts commands detached, so none of these
+         blocks the compositor. Without koon-capture the screenshot keys fall
+         back to grim + slurp. -->
     <keybind key="Print">
-      <action name="Execute" command="sh -c 'mkdir -p ~/Pictures/Screenshots &amp;&amp; grim ~/Pictures/Screenshots/$(date +%Y%m%d-%H%M%S).png'" />
+      <action name="Execute" command="sh -c 'command -v koon-capture >/dev/null 2>&amp;1 &amp;&amp; exec koon-capture --region; mkdir -p ~/Pictures/Screenshots &amp;&amp; grim -g &quot;$(slurp)&quot; ~/Pictures/Screenshots/$(date +%Y%m%d-%H%M%S).png'" />
     </keybind>
     <keybind key="S-Print">
-      <action name="Execute" command="sh -c 'mkdir -p ~/Pictures/Screenshots &amp;&amp; grim -g &quot;$(slurp)&quot; ~/Pictures/Screenshots/$(date +%Y%m%d-%H%M%S).png'" />
+      <action name="Execute" command="sh -c 'command -v koon-capture >/dev/null 2>&amp;1 &amp;&amp; exec koon-capture --fullscreen; mkdir -p ~/Pictures/Screenshots &amp;&amp; grim ~/Pictures/Screenshots/$(date +%Y%m%d-%H%M%S).png'" />
+    </keybind>
+    <keybind key="W-v">
+      <action name="Execute" command="koon-clip --toggle" />
+    </keybind>
+    <keybind key="W-S-r">
+      <action name="Execute" command="koon-capture --save-replay" />
     </keybind>
 
     <!-- Reload labwc config after editing it -->
-    <keybind key="W-S-r">
+    <keybind key="W-C-r">
       <action name="Reconfigure" />
     </keybind>
   </keyboard>

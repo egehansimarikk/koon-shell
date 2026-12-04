@@ -1,8 +1,8 @@
 //! Monitors via `wlr-randr` (wlr-output-management, which labwc speaks).
 //!
 //! [`outputs`] parses `wlr-randr --json`; [`apply`] sets one output's mode
-//! and scale. Changes last for the running session: labwc keeps no output
-//! store of its own (a `kanshi` profile makes them permanent).
+//! and scale for the running session. labwc keeps no output store of its own,
+//! so [`crate::kanshi::apply`] also saves the layout as a `kanshi` profile.
 
 use serde::Deserialize;
 
@@ -30,10 +30,23 @@ impl Mode {
         self.refresh.round() as u32
     }
 
-    /// The `--mode` argument of `wlr-randr`.
-    fn arg(&self) -> String {
-        format!("{}x{}@{:.3}Hz", self.width, self.height, self.refresh)
+    /// `1920x1080@60.000Hz`, as `wlr-randr --mode` and `kanshi` take it.
+    /// Virtual and nested outputs report no refresh rate; it is left out.
+    pub(crate) fn arg(&self) -> String {
+        let size = format!("{}x{}", self.width, self.height);
+        if self.refresh > 0.0 {
+            format!("{size}@{:.3}Hz", self.refresh)
+        } else {
+            size
+        }
     }
+}
+
+/// Top-left corner of an output in the global layout.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct Position {
+    pub x: i32,
+    pub y: i32,
 }
 
 /// A connected monitor.
@@ -48,6 +61,12 @@ pub struct Output {
     pub modes: Vec<Mode>,
     #[serde(default = "one")]
     pub scale: f64,
+    /// Absent for disabled outputs.
+    #[serde(default)]
+    pub position: Position,
+    /// `normal`, `90`, `flipped-180`, …
+    #[serde(default)]
+    pub transform: String,
 }
 
 fn one() -> f64 {
@@ -158,10 +177,15 @@ mod tests {
         assert_eq!(o.name, "eDP-1");
         assert!(o.enabled);
         assert_eq!(o.scale, 1.25);
+        assert_eq!(o.position, Position { x: 0, y: 0 });
+        assert_eq!(o.transform, "normal");
         assert_eq!(o.current_mode().unwrap().hz(), 60);
         assert_eq!(o.resolutions(), vec![(2560, 1600), (1920, 1200)]);
         let hz: Vec<u32> = o.modes_for(2560, 1600).iter().map(Mode::hz).collect();
         assert_eq!(hz, vec![165, 60]);
         assert_eq!(o.current_mode().unwrap().arg(), "2560x1600@60.000Hz");
+        let mut unrated = o.current_mode().unwrap();
+        unrated.refresh = 0.0;
+        assert_eq!(unrated.arg(), "2560x1600");
     }
 }

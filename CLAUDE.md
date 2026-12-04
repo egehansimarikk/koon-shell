@@ -4,7 +4,7 @@ Repo: https://github.com/egehansimarikk/koon-shell · License: GNU GPL v3.0
 (`GPL-3.0-or-later`) · Package metadata lives in `[workspace.package]` of the
 root `Cargo.toml`; crates inherit it with `<field>.workspace = true`.
 
-Pure-Rust Wayland desktop shell for Kōon OS, currently **v0.1.3**. `labwc` is
+Pure-Rust Wayland desktop shell for Kōon OS, currently **v0.1.4**. `labwc` is
 the compositor (floating windows); our components are `wlr-layer-shell`
 clients built with **iced 0.14 + iced_layershell 0.19**, except `koon-lock`
 (`ext-session-lock-v1` via **iced_sessionlock 0.19**), `koon-welcome` and
@@ -21,13 +21,14 @@ crates/koon-core      lib: theme + widgets, anim (tweens, frames(), Transform
                       launcher history (frecency) + calc,
                       launching, config (+ `save_patch`, toml_edit), IPC,
                       D-Bus (NetworkManager/UPower/logind/BlueZ/power-profiles/
-                      MPRIS2/notify centre (`org.koon.Notify`)/SNI tray
+                      MPRIS2/notify centre (`org.koon.Notify`)/koon-apps
+                      services (`dbus::apps`)/wallpaper accent (`accent`)/SNI tray
                       watcher+host/`shell` reload signal), audio + sinks,
                       brightness, PAM (dlopen), users, keyboard, toplevels,
                       workspaces (ext-workspace-v1), dock pins (`dock_pins`,
                       ~/.config/koon-shell/dock-pins.json), `state` (DND in
                       ~/.local/state/koon-shell/dnd-state.json), `display`
-                      (wlr-randr), `sysinfo`, `setup` (session env file,
+                      (wlr-randr), `kanshi` (saved layouts), `sysinfo`, `setup` (session env file,
                       wallpaper, rc.xml libinput, welcome flag)
 crates/koon-panel     bin (daemon): top bar (+ system tray strip) + Quick
                       Settings / tray-menu popovers + click catcher + OSD
@@ -171,6 +172,18 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 
 ## Gotchas
 
+- `~/.config/kanshi/config` may hold the user's own profiles:
+  `koon_core::kanshi` rewrites only its marked section. kanshi applies a
+  profile only when it names exactly the connected outputs.
+- koon-apps (separate repo) is optional. `dbus::apps` keeps its own thin
+  clients (no `koon-ipc` dependency); a service exists only while its app
+  runs, `org.koon.Perf` has no setters, and koon-audio/koon-perf publish a
+  placeholder before their first query (empty sink name / GPU `Unknown`).
+- Accent: `[appearance].accent = "auto"` follows `accent::stream` (koon-wall
+  signal + `theme.json`); presets pin. Every UI component calls
+  `accent::init()` next to `theme::apply` and subscribes to it.
+- labwc runs no XDG autostart; `assets/labwc/autostart` starts what
+  koon-apps would register there.
 - `Cargo.toml` pins `winit-core`/`winit-common` to `=0.31.0-beta.2`:
   `iced_exdevtools 0.19.1` doesn't compile against beta.4. Remove the pins
   (and the `use … as _` lines in `koon-core/src/lib.rs`) once

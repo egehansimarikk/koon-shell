@@ -78,6 +78,8 @@ fn main() -> Result<(), iced_layershell::Error> {
 #[to_layer_message(multi)]
 #[derive(Debug, Clone)]
 enum Message {
+    /// The wallpaper accent changed ([`koon_core::accent`]).
+    WallAccent(u32),
     Server(ServerEvent),
     Tick,
     Frame(Instant),
@@ -147,6 +149,7 @@ impl App {
     fn new() -> (Self, Task<Message>) {
         let full = Config::load();
         theme::apply(&full.appearance);
+        koon_core::accent::init();
         let config = full.notify;
         // The last toggle wins over the configured default.
         let dnd = koon_core::state::load_dnd().unwrap_or(config.do_not_disturb);
@@ -170,6 +173,7 @@ impl App {
     fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             Subscription::run(server::stream).map(Message::Server),
+            Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
             Subscription::run(koon_core::dbus::shell::reload_stream)
                 .map(|()| Message::ReloadConfig),
             iced::window::close_events().map(Message::WindowClosed),
@@ -246,6 +250,10 @@ impl App {
 
     fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::WallAccent(rgb) => {
+                theme::set_wall_accent(rgb);
+                Task::none()
+            }
             Message::Server(event) => self.on_server(event),
             Message::Frame(now) => {
                 for t in &mut self.toasts {

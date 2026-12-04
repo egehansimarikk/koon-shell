@@ -286,6 +286,8 @@ enum Item {
 #[to_layer_message]
 #[derive(Debug, Clone)]
 enum Message {
+    /// The wallpaper accent changed ([`koon_core::accent`]).
+    WallAccent(u32),
     Query(String),
     Clear,
     Move(isize),
@@ -330,6 +332,7 @@ impl Launcher {
     fn new() -> (Self, Task<Message>) {
         let config = Config::load();
         theme::apply(&config.appearance);
+        koon_core::accent::init();
         let mut tabs = [Tween::ease_out(0.0); 6];
         tabs[0].snap(1.0);
         let mut open = Tween::spring(0.0, spring::SMOOTH);
@@ -385,6 +388,7 @@ impl Launcher {
         });
         Subscription::batch([
             keys,
+            Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
             Subscription::run_with(IPC_NAME, ipc::listen).map(Message::Ipc),
             anim::frames(self.animating(), Message::Frame),
         ])
@@ -505,6 +509,10 @@ impl Launcher {
             return Task::none();
         }
         match message {
+            Message::WallAccent(rgb) => {
+                theme::set_wall_accent(rgb);
+                Task::none()
+            }
             Message::Query(query) => {
                 self.query = query;
                 self.rebuild();

@@ -46,7 +46,9 @@ pub const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["Super", "↑"], "Maximise window"),
     (&["Super", "← / →"], "Snap to left / right half"),
     (&["Super", "1…4"], "Switch workspace"),
-    (&["Print"], "Screenshot (Shift: area)"),
+    (&["Print"], "Screenshot of an area (Shift: full screen)"),
+    (&["Super", "V"], "Clipboard history"),
+    (&["Super", "Shift", "R"], "Save instant replay"),
     (&["Volume keys"], "Volume, with on-screen level"),
     (&["Brightness keys"], "Screen brightness"),
 ];

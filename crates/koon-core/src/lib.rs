@@ -7,6 +7,7 @@
 //!
 //! | Module         | Responsibility                                              |
 //! |----------------|-------------------------------------------------------------|
+//! | [`accent`]     | Wallpaper accent from `koon-wall` (`theme.json` + signal)   |
 //! | [`anim`]       | Tweens, easing curves, frame subscription, `Transform` widget |
 //! | [`theme`]      | Kōon Dark palette, iced `Theme` and widget style functions  |
 //! | [`widgets`]    | Reusable tiles, sliders, clock header, avatar, media card   |
@@ -18,11 +19,12 @@
 //! | [`launch`]     | Detached process spawning (desktop entries, shell commands) |
 //! | [`config`]     | `~/.config/koon/shell.toml` loading and comment-preserving edits |
 //! | [`ipc`]        | Unix-socket IPC between shell components                    |
-//! | [`dbus`]       | NetworkManager, UPower, logind, BlueZ, power profiles, MPRIS2, notification centre, system tray (SNI), live config reload |
+//! | [`dbus`]       | NetworkManager, UPower, logind, BlueZ, power profiles, MPRIS2, notification centre, system tray (SNI), live config reload, koon-apps services |
 //! | [`audio`]      | Volume and output devices via PipeWire (`wpctl`) / `pactl`  |
 //! | [`brightness`] | Backlight via sysfs + logind (`brightnessctl` fallback)     |
 //! | [`pam`]        | Password checks through runtime-loaded Linux-PAM            |
 //! | [`users`]      | Local accounts and avatars                                  |
+//! | [`kanshi`]     | Monitor layout saved as `kanshi` profiles                   |
 //! | [`keyboard`]   | Caps Lock detection and keyboard layout name                |
 //! | [`locale`]     | System locale for localised dates                           |
 //! | [`toplevel`]   | Open windows via `wlr-foreign-toplevel-management`          |
@@ -36,6 +38,7 @@
 use winit_common as _;
 use winit_core as _;
 
+pub mod accent;
 pub mod anim;
 pub mod audio;
 pub mod brightness;
@@ -48,6 +51,7 @@ pub mod dock_pins;
 pub mod history;
 pub mod icons;
 pub mod ipc;
+pub mod kanshi;
 pub mod keyboard;
 pub mod launch;
 pub mod locale;

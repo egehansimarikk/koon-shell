@@ -16,8 +16,10 @@ terminal = "foot"
 lock_command = "koon-lock"
 
 [appearance]
-# Accent colour: "sky" (Kōon Sky #38bdf8), "indigo", "emerald", "rose", "amber"
-accent = "sky"
+# Accent colour: "auto" follows the koon-wall wallpaper
+# (~/.config/koon/theme.json, Kōon Sky without one); "sky" (#38bdf8),
+# "indigo", "emerald", "rose" and "amber" pin a colour
+accent = "auto"
 # Opacity of the glass surfaces (panel, popovers, dock, toasts): 0.50 – 0.95
 glass_opacity = 0.82
 # Animations: "smooth", "fast" or "reduced" (near-instant)

@@ -14,6 +14,11 @@
 //! the top-right corner and play the reverse before their surface goes
 //! ([`anim::Popover`]).
 //!
+//! The koon-apps services ([`koon_core::dbus::apps`]) add a recording dot
+//! (replay buffer), a sky badge with the pending update count, a power
+//! profile / GPU mode badge and an `EQ` tag on the volume capsule. Clicking a
+//! dot or badge opens its app.
+//!
 //! The panel runs as an iced_layershell daemon so it can own several
 //! layer surfaces: the bar itself, the Quick Settings popover or a tray
 //! menu (with a shared transparent click-catcher behind it) and the
@@ -43,11 +48,13 @@ use iced_layershell::to_layer_message;
 use koon_core::anim::{self, Easing, Popover, Tween, spring};
 use koon_core::audio::{self, Volume};
 use koon_core::config::Config;
+use koon_core::dbus::apps;
 use koon_core::dbus::battery::{self, Battery};
 use koon_core::dbus::bluetooth::BluetoothState;
 use koon_core::dbus::mpris::MediaCommand;
 use koon_core::dbus::network::{self, AccessPoint, NetworkStatus};
 use koon_core::dbus::notify_center::{self, CenterState};
+use koon_core::dbus::power_profiles::PowerProfile;
 use koon_core::dbus::session::SessionAction;
 use koon_core::dbus::tray::{MenuEntry, TrayEvent, TrayItem};
 use koon_core::icons::{self, symbolic};
@@ -76,6 +83,13 @@ pub(crate) const IPC_NAME: &str = "panel";
 /// Accent glow of the bell capsule while Do Not Disturb is on (an open
 /// popover glows at 1.0).
 const DND_GLOW: f32 = 0.35;
+/// Diameter of the recording and update dots.
+const DOT_SIZE: f32 = 7.0;
+
+/// UI strings.
+mod strings {
+    pub const EQ: &str = "EQ";
+}
 
 fn main() -> Result<(), iced_layershell::Error> {
     koon_core::init_logging();
@@ -146,6 +160,9 @@ pub(crate) enum Module {
     Network,
     Battery,
     Power,
+    Replay,
+    Updates,
+    Perf,
 }
 
 #[to_layer_message(multi)]
@@ -166,6 +183,15 @@ enum Message {
     ReloadConfig,
     /// koon-notify appeared, left or changed (`None`: not running).
     Center(Option<CenterState>),
+    /// The wallpaper accent changed ([`koon_core::accent`]).
+    WallAccent(u32),
+    /// koon-apps services (`None`: not running).
+    Perf(Option<apps::Perf>),
+    Updates(Option<u32>),
+    AppAudio(Option<apps::Audio>),
+    Replay(Option<bool>),
+    /// Start a koon-apps program and close the popovers.
+    Launch(&'static str),
     Ipc(String),
     /// Result of a key command: show the OSD with the new level.
     Osd(OsdKind, Option<u8>, bool),
@@ -246,6 +272,11 @@ struct Panel {
     status: Option<Status>,
     /// The notification centre, followed live over D-Bus.
     center: Option<CenterState>,
+    /// Pending updates; kept when koon-hub quits, as it only serves while
+    /// its window is open.
+    updates: u32,
+    /// The instant replay buffer is recording.
+    replay: bool,
     qs: QuickSettings,
     /// The open Quick Settings surface (`None` while closing).
     qs_surface: Option<Id>,
@@ -282,6 +313,7 @@ impl Panel {
     fn new() -> (Self, Task<Message>) {
         let config = Config::load();
         theme::apply(&config.appearance);
+        koon_core::accent::init();
         let panel = Panel {
             config,
             locale: koon_core::locale::system_locale(),
@@ -289,6 +321,8 @@ impl Panel {
             windows: Arc::default(),
             status: None,
             center: None,
+            updates: 0,
+            replay: false,
             qs: QuickSettings::default(),
             qs_surface: None,
             qs_closing: None,
@@ -326,6 +360,11 @@ impl Panel {
             anim::frames(self.animating(), Message::Frame),
             Subscription::run(koon_core::dbus::tray::stream).map(Message::Tray),
             Subscription::run(notify_center::stream).map(Message::Center),
+            Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
+            Subscription::run(apps::perf_stream).map(Message::Perf),
+            Subscription::run(apps::updates_stream).map(Message::Updates),
+            Subscription::run(apps::audio_stream).map(Message::AppAudio),
+            Subscription::run(apps::replay_stream).map(Message::Replay),
             Subscription::run(koon_core::dbus::shell::reload_stream)
                 .map(|()| Message::ReloadConfig),
             Subscription::run_with(IPC_NAME, ipc::listen).map(Message::Ipc),
@@ -510,6 +549,34 @@ impl Panel {
                 self.qs.set_center(center);
                 Task::none()
             }
+            Message::WallAccent(rgb) => {
+                theme::set_wall_accent(rgb);
+                Task::none()
+            }
+            Message::Perf(perf) => {
+                self.qs.set_perf(perf);
+                Task::none()
+            }
+            Message::Updates(count) => {
+                if let Some(count) = count {
+                    self.updates = count;
+                }
+                Task::none()
+            }
+            Message::AppAudio(audio) => {
+                self.apply_app_audio(audio);
+                Task::none()
+            }
+            Message::Replay(active) => {
+                self.replay = active.unwrap_or(false);
+                Task::none()
+            }
+            Message::Launch(program) => {
+                if let Err(err) = koon_core::launch::spawn_shell(program, None) {
+                    log::error!("cannot start {program}: {err}");
+                }
+                Task::done(Message::ClosePopovers)
+            }
             Message::Ipc(line) => match Command::parse(&line) {
                 Some(cmd) => self.run_command(cmd),
                 None => {
@@ -597,6 +664,28 @@ impl Panel {
         }
     }
 
+    /// Volume, mute and EQ state from koon-audio. A slider being dragged
+    /// keeps its own value.
+    fn apply_app_audio(&mut self, audio: Option<apps::Audio>) {
+        self.qs.set_eq(audio.is_some_and(|a| a.eq_enabled));
+        let Some(audio) = audio else {
+            return;
+        };
+        if !self.qs.volume_drag_idle() {
+            return;
+        }
+        let volume = Some(Volume {
+            percent: audio.volume.min(150) as u8,
+            muted: audio.muted,
+        });
+        if let Some(status) = &mut self.status {
+            status.volume = volume;
+        }
+        if self.qs_surface.is_some() {
+            self.qs.set_volume(volume);
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Bar
     // -----------------------------------------------------------------------
@@ -645,10 +734,19 @@ impl Panel {
         let center = center.push(text(time).font(SEMIBOLD));
 
         let mut modules = row![].spacing(2).align_y(Alignment::Center);
+        if self.replay {
+            modules = modules.push(self.replay_dot());
+        }
         if panel.show_tray
             && let Some(tray) = self.tray_strip()
         {
             modules = modules.push(tray);
+        }
+        if let Some(badge) = self.updates_badge() {
+            modules = modules.push(badge);
+        }
+        if let Some(badge) = self.perf_badge() {
+            modules = modules.push(badge);
         }
         if let Some(bell) = self.bell() {
             modules = modules.push(bell);
@@ -789,6 +887,58 @@ impl Panel {
         Some(self.capsule(Module::Bell, content, glow, Message::Bell))
     }
 
+    /// Shown while the instant replay buffer records.
+    fn replay_dot(&self) -> Element<'_, Message> {
+        self.capsule(
+            Module::Replay,
+            dot(palette::DANGER),
+            0.0,
+            Message::Launch("koon-capture"),
+        )
+    }
+
+    /// Sky dot and count while updates are pending.
+    fn updates_badge(&self) -> Option<Element<'_, Message>> {
+        if self.updates == 0 {
+            return None;
+        }
+        let content = row![
+            dot(palette::SKY),
+            text(self.updates.to_string()).size(11).color(palette::SKY)
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center);
+        Some(self.capsule(Module::Updates, content, 0.0, Message::Launch("koon-hub")))
+    }
+
+    /// Power profile and GPU mode from koon-perf, in the warning colour
+    /// while a GPU switch waits for a logout or reboot.
+    fn perf_badge(&self) -> Option<Element<'_, Message>> {
+        let perf = self.qs.perf()?;
+        let color = if perf.action_required {
+            palette::WARNING
+        } else {
+            palette::TEXT_MUTED
+        };
+        let icon = if perf.profile == Some(PowerProfile::PowerSaver) {
+            symbolic::LEAF
+        } else {
+            symbolic::GAUGE
+        };
+        let label = [perf.profile.map(PowerProfile::label), perf.gpu.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let mut content = row![icons::symbolic(icon, ICON_SIZE, color)]
+            .spacing(5)
+            .align_y(Alignment::Center);
+        if !label.is_empty() {
+            content = content.push(text(label).size(12).color(color));
+        }
+        Some(self.capsule(Module::Perf, content, 0.0, Message::Launch("koon-perf")))
+    }
+
     /// Volume (scrollable), network, battery and power capsules; each
     /// opens Quick Settings.
     fn status_capsules(&self) -> Vec<Element<'_, Message>> {
@@ -805,12 +955,15 @@ impl Panel {
                 } else {
                     (symbolic::VOLUME, palette::TEXT)
                 };
-                let content = row![
+                let mut content = row![
                     icons::symbolic(icon, ICON_SIZE, color),
                     text(format!("{}%", vol.percent)).color(color)
                 ]
                 .spacing(5)
                 .align_y(Alignment::Center);
+                if self.qs.eq() {
+                    content = content.push(text(strings::EQ).size(10).color(palette::accent()));
+                }
                 out.push(
                     mouse_area(self.capsule(
                         Module::Volume,
@@ -876,6 +1029,15 @@ impl Panel {
         ));
         out
     }
+}
+
+/// A small round status light.
+fn dot<'a>(color: iced::Color) -> Element<'a, Message> {
+    container(Space::new())
+        .width(Length::Fixed(DOT_SIZE))
+        .height(Length::Fixed(DOT_SIZE))
+        .style(theme::status_dot(color))
+        .into()
 }
 
 /// The transparent full-screen surface behind a popover (Quick Settings or a

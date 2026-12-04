@@ -109,6 +109,8 @@ fn main() -> Result<(), iced_sessionlock::Error> {
 #[to_session_message]
 #[derive(Debug, Clone)]
 enum Message {
+    /// The wallpaper accent changed ([`koon_core::accent`]).
+    WallAccent(u32),
     Tick,
     Frame(Instant),
     Breath(Instant),
@@ -164,6 +166,7 @@ impl Lock {
     fn new() -> (Self, Task<Message>) {
         let full = Config::load();
         theme::apply(&full.appearance);
+        koon_core::accent::init();
         let config = full.lock;
         let now = Instant::now();
         let lock = Lock {
@@ -208,6 +211,7 @@ impl Lock {
             || self.checking;
         Subscription::batch([
             anim::frames(animating, Message::Frame),
+            Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
             iced::time::every(BREATH_STEP).map(Message::Breath),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             event::listen_with(|event, _status, _id| match event {
@@ -233,6 +237,10 @@ impl Lock {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::WallAccent(rgb) => {
+                theme::set_wall_accent(rgb);
+                Task::none()
+            }
             Message::Tick => {
                 self.now = Local::now();
                 if let Some(caps) = kb::caps_lock_led() {

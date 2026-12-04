@@ -326,7 +326,7 @@ fn appearance(app: &App) -> Element<'_, Message> {
                     .height(Length::Fixed(30.0))
             )
             .padding(0)
-            .style(theme::swatch(palette::accent_preset(accent), selected))
+            .style(theme::swatch(swatch_color(accent), selected))
             .on_press(Message::Accent(accent)),
             text(accent_label(accent))
                 .size(11)
@@ -387,8 +387,16 @@ fn appearance(app: &App) -> Element<'_, Message> {
     column![wallpaper, accent, glass, motion].spacing(16).into()
 }
 
+fn swatch_color(accent: Accent) -> iced::Color {
+    match accent {
+        Accent::Auto => palette::wall_accent(),
+        preset => palette::accent_preset(preset),
+    }
+}
+
 fn accent_label(accent: Accent) -> &'static str {
     match accent {
+        Accent::Auto => strings::ACCENT_AUTO,
         Accent::Sky => strings::ACCENT_SKY,
         Accent::Indigo => strings::ACCENT_INDIGO,
         Accent::Emerald => strings::ACCENT_EMERALD,
@@ -583,7 +591,12 @@ fn display(app: &App) -> Element<'_, Message> {
         None => hint(strings::LOADING),
         Some(Err(err)) => hint(err.as_str()),
         Some(Ok(outputs)) => {
-            let mut col = column![hint(strings::DISPLAY_HINT)].spacing(16);
+            let persistence = if app.has_kanshi {
+                strings::DISPLAY_HINT
+            } else {
+                strings::DISPLAY_HINT_NO_KANSHI
+            };
+            let mut col = column![hint(persistence)].spacing(16);
             for o in outputs {
                 let title = if o.description.is_empty() {
                     o.name.clone()
@@ -640,7 +653,10 @@ fn display(app: &App) -> Element<'_, Message> {
                 )
                 .padding([7, 16])
                 .style(theme::accent_button)
-                .on_press_maybe((!busy && changed).then_some(Message::OutputApply(o.name.clone())));
+                .on_press_maybe(
+                    (app.applying_output.is_none() && changed)
+                        .then_some(Message::OutputApply(o.name.clone())),
+                );
                 col = col.push(
                     column![
                         text(title).font(SEMIBOLD),

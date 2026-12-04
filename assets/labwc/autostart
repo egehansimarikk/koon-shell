@@ -5,6 +5,11 @@
 # own background services below; every line is guarded so missing tools are
 # simply skipped.
 
+# Monitor layout saved by Kōon Settings (~/.config/kanshi/config). Started
+# first so the geometry settles before the wallpaper is drawn. Without a saved
+# layout kanshi just exits; Kōon Settings starts it on the first Apply.
+command -v kanshi >/dev/null 2>&1 && kanshi >/dev/null 2>&1 &
+
 # Wallpaper: Kōon anthracite, or an image if you set KOON_WALLPAPER in
 # ~/.config/koon/labwc/environment
 if command -v swaybg >/dev/null 2>&1; then
@@ -13,6 +18,17 @@ if command -v swaybg >/dev/null 2>&1; then
     else
         swaybg -c '#111217' >/dev/null 2>&1 &
     fi
+fi
+
+# koon-apps (skipped when not installed). labwc does not run XDG autostart,
+# so the two entries koon-apps installs there are started here: the clipboard
+# history recorder behind Super+V, and the saved wallpaper and accent. The
+# delay lets the swaybg above start first, so koon-wall can replace it.
+if command -v koon-clip >/dev/null 2>&1; then
+    koon-clip --daemon >/dev/null 2>&1 &
+fi
+if command -v koon-wall >/dev/null 2>&1; then
+    (sleep 1; exec koon-wall --restore) >/dev/null 2>&1 &
 fi
 
 # Polkit authentication agent (needed for privileged actions in apps)

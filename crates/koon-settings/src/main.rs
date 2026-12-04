@@ -49,7 +49,7 @@ use koon_core::icons::{IconHandle, symbolic};
 use koon_core::setup::{self, Libinput};
 use koon_core::sysinfo::{self, SystemInfo};
 use koon_core::theme;
-use koon_core::{dock_pins, ipc, launch};
+use koon_core::{dock_pins, ipc, kanshi, launch};
 
 const IPC_NAME: &str = "settings";
 const APP_ID: &str = "koon-settings";
@@ -325,6 +325,8 @@ pub enum BtAction {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// The wallpaper accent changed ([`koon_core::accent`]).
+    WallAccent(u32),
     Page(Page),
     Frame(Instant),
     Ipc(String),
@@ -440,6 +442,8 @@ pub struct App {
     pub outputs: Option<Result<Vec<Output>, String>>,
     pub output_choice: HashMap<String, OutputChoice>,
     pub applying_output: Option<String>,
+    /// `kanshi` is installed, so a saved layout is restored.
+    pub has_kanshi: bool,
     pub layout: Layout,
     pub libinput: Libinput,
 
@@ -463,6 +467,7 @@ impl App {
     fn new(page: Page) -> (Self, Task<Message>) {
         let config = Config::load();
         theme::apply(&config.appearance);
+        koon_core::accent::init();
         let pins = dock_pins::load().unwrap_or_else(|| config.dock.pinned.clone());
         let app = App {
             page,
@@ -484,6 +489,7 @@ impl App {
             outputs: None,
             output_choice: HashMap::new(),
             applying_output: None,
+            has_kanshi: kanshi::installed(),
             layout: Layout::Us,
             libinput: Libinput::default(),
             net: NetSnapshot::default(),
@@ -519,6 +525,7 @@ impl App {
         let mut subs = vec![
             Subscription::run_with(IPC_NAME, ipc::listen).map(Message::Ipc),
             Subscription::run(notify_center::stream).map(Message::Center),
+            Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
             window::close_requests().map(Message::CloseRequested),
             anim::frames(self.page_in.is_animating(), Message::Frame),
         ];
@@ -590,6 +597,10 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::WallAccent(rgb) => {
+                theme::set_wall_accent(rgb);
+                Task::none()
+            }
             Message::Page(page) => {
                 if page == self.page {
                     return Task::none();
@@ -906,6 +917,10 @@ impl App {
                 Task::none()
             }
             Message::OutputApply(name) => {
+                // One at a time: each apply rewrites the saved layout.
+                if self.applying_output.is_some() {
+                    return Task::none();
+                }
                 let Some(choice) = self.output_choice.get(&name).copied() else {
                     return Task::none();
                 };
@@ -919,7 +934,7 @@ impl App {
                 };
                 self.applying_output = Some(name.clone());
                 Task::perform(
-                    async move { display::apply(&name, mode, choice.scale).await },
+                    async move { kanshi::apply(&name, mode, choice.scale).await },
                     Message::OutputApplied,
                 )
             }

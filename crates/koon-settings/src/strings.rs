@@ -25,6 +25,7 @@ pub const CHOOSE_FILE: &str = "Choose file…";
 pub const WALLPAPER_PATH: &str = "/path/to/image.jpg";
 pub const SET: &str = "Set";
 pub const ACCENT: &str = "Accent colour";
+pub const ACCENT_AUTO: &str = "Wallpaper";
 pub const ACCENT_SKY: &str = "Kōon Sky";
 pub const ACCENT_INDIGO: &str = "Indigo";
 pub const ACCENT_EMERALD: &str = "Emerald";
@@ -73,7 +74,9 @@ pub const NOT_INSTALLED: &str = "Not installed";
 
 // Display & input
 pub const DISPLAYS: &str = "Displays";
-pub const DISPLAY_HINT: &str = "Applies to the running session.";
+pub const DISPLAY_HINT: &str = "Applied now and saved for the next login and monitor changes.";
+pub const DISPLAY_HINT_NO_KANSHI: &str =
+    "Applied now and saved. Install kanshi to restore it after a reboot.";
 pub const RESOLUTION: &str = "Resolution";
 pub const REFRESH: &str = "Refresh rate";
 pub const SCALE: &str = "Scale";

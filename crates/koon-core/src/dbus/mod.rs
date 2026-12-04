@@ -3,7 +3,8 @@
 //! System bus: NetworkManager (status, Wi-Fi), UPower (battery), logind
 //! (power actions, brightness), BlueZ (Bluetooth), power-profiles-daemon.
 //! Session bus: MPRIS2 media players, the `koon-notify` notification
-//! centre and the StatusNotifierItem system tray (watcher + host).
+//! centre, the StatusNotifierItem system tray (watcher + host) and the
+//! koon-apps services ([`apps`]).
 //!
 //! All calls are async and must run on the tokio runtime iced provides
 //! (`iced` is built with the `tokio` feature). One connection per bus is
@@ -11,6 +12,7 @@
 //! created without property caching so a one-shot query doesn't install
 //! signal match rules.
 
+pub mod apps;
 pub mod battery;
 pub mod bluetooth;
 pub mod mpris;

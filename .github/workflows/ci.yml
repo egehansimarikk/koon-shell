@@ -51,7 +51,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      # GitHub-hosted runners only: on the self-hosted VDS the cache action
+      # would interfere with the shared rustup installation.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -99,7 +102,10 @@ jobs:
             exit 1
           fi
       - uses: dtolnay/rust-toolchain@stable
+      # GitHub-hosted runners only: on the self-hosted VDS the cache action
+      # would interfere with the shared rustup installation.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
       - run: cargo build --workspace --release --locked
       - name: Stage with install.sh
         # Start from an empty staging tree; the runner may be persistent.

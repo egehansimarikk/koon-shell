@@ -96,6 +96,7 @@ fn main() -> Result<(), iced_layershell::Error> {
 
     let config = Config::load();
     theme::apply(&config.appearance);
+    koon_core::accent::init();
     let entries = Arc::new(desktop::load_all());
     let initial = Dock::create(config.clone(), entries.clone());
     let size = initial.surface_size();
@@ -298,6 +299,8 @@ fn menu_height(rows: usize) -> f32 {
 #[to_layer_message]
 #[derive(Debug, Clone)]
 enum Message {
+    /// The wallpaper accent changed ([`koon_core::accent`]).
+    WallAccent(u32),
     Toplevel(ToplevelEvent),
     Pressed(AppKey),
     Hover(AppKey, bool),
@@ -389,6 +392,7 @@ impl Dock {
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             Subscription::run(toplevel::stream).map(Message::Toplevel),
+            Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
             Subscription::run(koon_core::dbus::shell::reload_stream)
                 .map(|()| Message::ReloadConfig),
             anim::frames(self.animating(), Message::Frame),
@@ -892,6 +896,10 @@ impl Dock {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::WallAccent(rgb) => {
+                theme::set_wall_accent(rgb);
+                Task::none()
+            }
             Message::Toplevel(ToplevelEvent::Ready(control)) => {
                 self.control = Some(control);
                 Task::none()

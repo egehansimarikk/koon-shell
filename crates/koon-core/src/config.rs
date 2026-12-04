@@ -30,11 +30,15 @@ pub struct Config {
     pub greeter: GreeterConfig,
 }
 
-/// Accent colour preset (the colours live in `theme::palette`).
+/// Accent colour: follow the wallpaper, or pin a preset (the colours live in
+/// `theme::palette`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Accent {
+    /// The `koon-wall` wallpaper accent ([`crate::accent`]), Kōon Sky
+    /// without one.
     #[default]
+    Auto,
     Sky,
     Indigo,
     Emerald,
@@ -43,7 +47,8 @@ pub enum Accent {
 }
 
 impl Accent {
-    pub const ALL: [Accent; 5] = [
+    pub const ALL: [Accent; 6] = [
+        Accent::Auto,
         Accent::Sky,
         Accent::Indigo,
         Accent::Emerald,
@@ -54,6 +59,7 @@ impl Accent {
     /// The value written to `shell.toml`.
     pub fn as_str(self) -> &'static str {
         match self {
+            Accent::Auto => "auto",
             Accent::Sky => "sky",
             Accent::Indigo => "indigo",
             Accent::Emerald => "emerald",
@@ -100,7 +106,7 @@ pub struct AppearanceConfig {
 impl Default for AppearanceConfig {
     fn default() -> Self {
         Self {
-            accent: Accent::Sky,
+            accent: Accent::Auto,
             glass_opacity: GLASS_OPACITY_DEFAULT,
             motion: Motion::Smooth,
         }
