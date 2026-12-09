@@ -33,6 +33,13 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## v0.1.5'teki yenilikler
+
+- **Boşta ekran kapatma:** 15 dakika boşta kalınca `swayidle`, `wlopm` ile ekranları kapatır (herhangi bir giriş uyandırır); ekran 10 dakikada kilitlenir.
+- **Düşük pil uyarısı:** pil %15'in altına düşünce bir kez kritik bildirim (şarjda ya da %20 üstünde yeniden devreye girer).
+- Kōon Ayarları'nda **Kısayollar sayfası:** `rc.xml` kısayolları okunur tabloda; geçerlilik ve çakışma denetimiyle yerinde tuş değiştirme, ardından `labwc --reconfigure`.
+- Hızlı Ayarlar **Çıkış** satırında **örnekleme hızı** (`48 kHz`, `192 kHz`…).
+
 ## v0.1.4'teki yenilikler
 
 - **[koon-apps](#koon-apps-entegrasyonu) entegrasyonu:** performans, ses, güncelleme ve anlık tekrar için panel rozetleri; tüm kabukta duvar kâğıdı vurgu rengi (yeni varsayılan `accent = "auto"`).
@@ -41,7 +48,6 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 
 ## v0.1.3'teki yenilikler
 
-- **Ayrıca:** pil %15'in altına düştüğünde panel bir kez kritik bildirim gönderir (%20 üstünde ya da şarjda yeniden devreye girer); Hızlı Ayarlar'daki **Çıkış** satırı varsayılan çıkışın örnekleme hızını (örn. `48 kHz`, `192 kHz`) gösterir.
 - **Yeni `koon-settings` uygulaması (Kōon Ayarları).** Kōon Dark cam tasarımlı, sol kenar çubuğunda yedi sayfası olan bir pencere. Hızlı Ayarlar başlığındaki **dişli** ikonundan, launcher'dan ya da dock'tan (`koon-settings.desktop`) veya `koon-settings --page <appearance|panel|dock|display|shortcuts|network|about>` komutuyla açılır. Zaten açıksa ikinci başlatma açık pencereyi öne getirir.
   - **Görünüm:** `/usr/share/backgrounds`, `/usr/share/wallpapers` ve `~/.local/share/wallpapers` klasörlerindeki duvar kağıtlarının küçük önizlemeleri, dosya seçici (`zenity` / `kdialog`) veya elle yazılan yol. Duvar kağıdı anında değişir (`swaybg`) ve `KOON_WALLPAPER` olarak kaydedilir. Ayrıca vurgu rengi paletleri (Kōon Sky `#38bdf8`, Indigo, Emerald, Rose, Amber), cam opaklığı (%50–95) ve animasyon modu (Akıcı, Hızlı, Azaltılmış hareket).
   - **Panel ve Bildirimler:** 24/12 saat, saniye ve tarih gösterimi; üst çubuk modül anahtarları (çalışma alanları, sistem tepsisi, pil yüzdesi, ağ, ses); Rahatsız Etme; bildirim ekranda kalma süresi (3–10 sn) ve bildirim köşesi (sağ üst / sağ alt).
@@ -426,9 +432,9 @@ Betikten Rahatsız Etme: `busctl --user call org.koon.Notify /org/koon/Notify or
 Yeni sürüm yayınlamak için:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.4"
-git tag v0.1.4
-git push origin v0.1.4
+# Cargo.toml → [workspace.package] version = "0.1.5"
+git tag v0.1.5
+git push origin v0.1.5
 ```
 
 Kōon OS imajının `recipe.yml` dosyasında (BlueBuild) kullanım:
@@ -453,7 +459,7 @@ modules:
   - type: script
     snippets:
       # Tekrarlanabilir imajlar için "latest" yerine sabit bir etiket kullanın:
-      #   .../releases/download/v0.1.4/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.5/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz

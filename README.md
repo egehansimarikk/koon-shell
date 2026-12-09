@@ -33,6 +33,13 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## What's new in v0.1.5
+
+- **Idle power-off:** after 15 minutes idle `swayidle` switches the outputs off with `wlopm` (any input wakes them); the screen locks after 10.
+- **Low-battery alert:** a critical notification once when the battery drops below 15 % (re-armed when charging or above 20 %).
+- **Shortcuts page** in Kōon Settings: the `rc.xml` keybinds as a readable table, in-place rebinding with validity and conflict checks, then `labwc --reconfigure`.
+- **Output sample rate** (`48 kHz`, `192 kHz`…) in the Quick Settings **Output** row.
+
 ## What's new in v0.1.4
 
 - **[koon-apps](#koon-apps-integration) integration:** panel badges for performance, audio, updates and instant replay, and a wallpaper accent across the shell (new default `accent = "auto"`).
@@ -41,7 +48,6 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 
 ## What's new in v0.1.3
 
-- **Also:** the panel sends a critical notification once when the battery drops below 15 % (re-armed above 20 % or when charging); Quick Settings shows the sample rate of the default output (e.g. `48 kHz`, `192 kHz`) in the **Output** row.
 - **New `koon-settings` app (Kōon Settings).** A Kōon Dark glass window with a sidebar of seven pages, opened from the **gear** in the Quick Settings header, from the launcher or dock (`koon-settings.desktop`), or with `koon-settings --page <appearance|panel|dock|display|shortcuts|network|about>`. A second start brings the open window to the front.
   - **Appearance:** wallpaper thumbnails from `/usr/share/backgrounds`, `/usr/share/wallpapers` and `~/.local/share/wallpapers`, a file chooser (`zenity` / `kdialog`) or a typed path. The wallpaper changes at once (`swaybg`) and is saved as `KOON_WALLPAPER`. Also accent colour presets (Kōon Sky `#38bdf8`, Indigo, Emerald, Rose, Amber), glass opacity (50–95 %) and the animation mode (Smooth, Fast, Reduced motion).
   - **Panel & Notifications:** 24/12-hour clock, seconds, date, top-bar module switches (workspaces, tray, battery percentage, network, volume), Do Not Disturb, popup duration (3–10 s) and popup corner (top right / bottom right).
@@ -426,9 +432,9 @@ Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests
 To release:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.4"
-git tag v0.1.4
-git push origin v0.1.4
+# Cargo.toml → [workspace.package] version = "0.1.5"
+git tag v0.1.5
+git push origin v0.1.5
 ```
 
 In the Kōon OS image's `recipe.yml` (BlueBuild):
@@ -453,7 +459,7 @@ modules:
   - type: script
     snippets:
       # Pin a tag instead of "latest" for reproducible images:
-      #   .../releases/download/v0.1.4/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.5/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz

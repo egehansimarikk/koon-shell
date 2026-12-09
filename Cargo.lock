@@ -1716,7 +1716,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "koon-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "env_logger",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "koon-dock"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "iced",
  "iced_layershell",
@@ -1752,7 +1752,7 @@ dependencies = [
 
 [[package]]
 name = "koon-greeter"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "futures",
@@ -1766,7 +1766,7 @@ dependencies = [
 
 [[package]]
 name = "koon-launcher"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "iced",
  "iced_layershell",
@@ -1777,7 +1777,7 @@ dependencies = [
 
 [[package]]
 name = "koon-lock"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "iced",
@@ -1788,7 +1788,7 @@ dependencies = [
 
 [[package]]
 name = "koon-notify"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "futures",
@@ -1802,7 +1802,7 @@ dependencies = [
 
 [[package]]
 name = "koon-panel"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "futures",
@@ -1815,7 +1815,7 @@ dependencies = [
 
 [[package]]
 name = "koon-settings"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "futures",
  "iced",
@@ -1827,7 +1827,7 @@ dependencies = [
 
 [[package]]
 name = "koon-welcome"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "iced",
  "koon-core",

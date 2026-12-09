@@ -1,29 +1,23 @@
-## Kōon Shell v0.1.4
+## Kōon Shell v0.1.5
 
-**Works with the [koon-apps](https://github.com/egehansimarikk/koon-apps) suite, follows your wallpaper's accent colour and remembers your monitor layout.**
+**The screen powers off when idle, a low battery warns you, shortcuts are editable in Settings and Quick Settings shows the output sample rate.**
 
 ### Highlights
 
-- **koon-apps integration** (optional; nothing changes without the apps):
-  - Panel: power profile / GPU mode badge, pending update badge, instant replay recording dot and an `EQ` tag.
-  - Quick Settings: *Graphics* and *Advanced audio settings* rows.
-  - Session autostart runs `koon-clip --daemon` and `koon-wall --restore`.
-- **Wallpaper accent:** the new default `accent = "auto"` follows `koon-wall` live across the shell; the five presets still pin a colour.
-- **Persistent display layout:** *Apply* in Kōon Settings also saves it to `~/.config/kanshi/config` (your own profiles are kept) and reloads or starts `kanshi`.
-- **Fixed:** applying a mode to virtual or nested monitors without a refresh rate.
+- **Idle power-off (DPMS):** `swayidle` locks with `koon-lock` after 10 minutes and, after 15, switches the outputs off with `wlopm`; any input wakes them. Skipped when `wlopm` is not installed.
+- **Low-battery alert:** a critical desktop notification when the battery drops below 15 % while discharging. Sent once; it re-arms when charging or above 20 %.
+- **Shortcuts page in Kōon Settings:** the `<keybind>` entries of `rc.xml` as a readable table (`Super + Shift + 1` → action). *Edit* rebinds a key in place, rejects invalid or duplicate keys, leaves comments and the rest of the file untouched and runs `labwc --reconfigure`. Also `koon-settings --page shortcuts`.
+- **Output sample rate:** the Quick Settings *Output* row shows the default device's rate (`48 kHz`, `44.1 kHz`, `192 kHz`…).
 
 ### Notes
 
-- **Shortcuts changed:** `Print` is now a region screenshot and `Shift+Print` full screen; `Super+V` clipboard history; `Super+Shift+R` saves the replay; reloading labwc moved to `Super+Ctrl+R`.
-- **Upgrading:** `~/.config/koon/labwc/` is only seeded on first login. Merge the new `rc.xml` and `autostart` lines from `/usr/share/koon-shell/labwc/` into your copies.
-- An existing `accent = "sky"` stays sky until you set `"auto"`.
-- `koon-perf`, `koon-audio` and `koon-hub` publish state only while their window is open.
-- New optional runtime dependencies: `kanshi`, koon-apps.
+- **Upgrading:** `~/.config/koon/labwc/` is only seeded on first login. Merge the new idle block of `autostart` from `/usr/share/koon-shell/labwc/` into your copy to get the 15-minute screen-off.
+- New optional runtime dependency: `wlopm`.
 - No new build dependencies.
 
 ### Türkçe özet
 
-**koon-apps** entegrasyonu (panelde performans / güncelleme / tekrar kaydı rozetleri ve `EQ` etiketi, yeni kısayollar), duvar kâğıdını izleyen vurgu rengi (`accent = "auto"`) ve `kanshi` ile kalıcı monitör düzeni. Kısayollar değişti: `Print` seçili alan, `Shift+Print` tam ekran, labwc yeniden yükleme `Super+Ctrl+R`. Mevcut kurulumlarda yeni `rc.xml` ve `autostart` satırlarını `~/.config/koon/labwc/` altındaki kopyalarınıza ekleyin.
+10 dakikada kilit, **15 dakikada `wlopm` ile ekran kapatma** (herhangi bir giriş uyandırır), pil %15'in altına düşünce **kritik bildirim** (şarjda ya da %20 üstünde yeniden devreye girer), Kōon Ayarları'nda **Kısayollar sayfası** (`rc.xml` kısayollarını listeler, geçerlilik ve çakışma denetimiyle yerinde değiştirir, `labwc --reconfigure` çalıştırır) ve Hızlı Ayarlar'da **çıkış örnekleme hızı** (`48 kHz`, `192 kHz`…). Mevcut kurulumlarda yeni `autostart` boşta bloğunu `~/.config/koon/labwc/` altındaki kopyanıza ekleyin. Yeni isteğe bağlı bağımlılık: `wlopm`.
 
 ### Install
 
