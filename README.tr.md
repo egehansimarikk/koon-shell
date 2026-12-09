@@ -41,10 +41,12 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 
 ## v0.1.3'teki yenilikler
 
-- **Yeni `koon-settings` uygulaması (Kōon Ayarları).** Kōon Dark cam tasarımlı, sol kenar çubuğunda altı sayfası olan bir pencere. Hızlı Ayarlar başlığındaki **dişli** ikonundan, launcher'dan ya da dock'tan (`koon-settings.desktop`) veya `koon-settings --page <appearance|panel|dock|display|network|about>` komutuyla açılır. Zaten açıksa ikinci başlatma açık pencereyi öne getirir.
+- **Ayrıca:** pil %15'in altına düştüğünde panel bir kez kritik bildirim gönderir (%20 üstünde ya da şarjda yeniden devreye girer); Hızlı Ayarlar'daki **Çıkış** satırı varsayılan çıkışın örnekleme hızını (örn. `48 kHz`, `192 kHz`) gösterir.
+- **Yeni `koon-settings` uygulaması (Kōon Ayarları).** Kōon Dark cam tasarımlı, sol kenar çubuğunda yedi sayfası olan bir pencere. Hızlı Ayarlar başlığındaki **dişli** ikonundan, launcher'dan ya da dock'tan (`koon-settings.desktop`) veya `koon-settings --page <appearance|panel|dock|display|shortcuts|network|about>` komutuyla açılır. Zaten açıksa ikinci başlatma açık pencereyi öne getirir.
   - **Görünüm:** `/usr/share/backgrounds`, `/usr/share/wallpapers` ve `~/.local/share/wallpapers` klasörlerindeki duvar kağıtlarının küçük önizlemeleri, dosya seçici (`zenity` / `kdialog`) veya elle yazılan yol. Duvar kağıdı anında değişir (`swaybg`) ve `KOON_WALLPAPER` olarak kaydedilir. Ayrıca vurgu rengi paletleri (Kōon Sky `#38bdf8`, Indigo, Emerald, Rose, Amber), cam opaklığı (%50–95) ve animasyon modu (Akıcı, Hızlı, Azaltılmış hareket).
   - **Panel ve Bildirimler:** 24/12 saat, saniye ve tarih gösterimi; üst çubuk modül anahtarları (çalışma alanları, sistem tepsisi, pil yüzdesi, ağ, ses); Rahatsız Etme; bildirim ekranda kalma süresi (3–10 sn) ve bildirim köşesi (sağ üst / sağ alt).
   - **Dock:** simge boyutu (36–64 px), dalga büyütmesi, akıllı gizlenme ve sabitlenmiş uygulamalar (yukarı / aşağı taşı, kaldır).
+  - **Kısayollar:** labwc `rc.xml` içindeki `<keybind>` tanımları okunaklı bir tabloda (`Super + Shift + 1` → eylem); **Düzenle** bir tuşu yerinde değiştirir (yorumlar ve geri kalan her şey olduğu gibi kalır) ve `labwc --reconfigure` çalıştırır.
   - **Ekran ve Giriş:** `wlr-randr` ile monitör başına çözünürlük, yenileme hızı ve ölçek (çalışan oturum için); klavye düzeni (TR / US); doğal kaydırma ve fare hızı (labwc `rc.xml`).
   - **Ağ ve Bluetooth:** Wi-Fi aç/kapat, mevcut bağlantı, şifre sorulan ağ listesi; Bluetooth aç/kapat, eşleşmiş cihazlar (bağlan / bağlantıyı kes / unut) ve eşleştirmeli 30 sn'lik cihaz arama.
   - **Hakkında:** Kōon OS ve `koon-shell` sürümü, donanım özeti (sistem, çekirdek, işlemci, ekran kartı, bellek), Secure Boot MOK kartı (şifre `koonos`; tek tıkla terminalde `ujust enroll-secure-boot-key` çalışır) ve GitHub / Ko-fi / Kreosus bağlantıları.
@@ -182,6 +184,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | `bluez`, `power-profiles-daemon` | Bluetooth ve güç modu kutucukları (yoksa gizlenir ya da "Unavailable" görünür) | isteğe bağlı |
 | `greetd` | giriş ekranı (`koon-greeter`) | isteğe bağlı |
 | `swayidle` | 10 dakika boşta kalınca ve askıya almadan önce kilitleme (`koon-lock`'u çalıştırır) | isteğe bağlı |
+| `wlopm` | 15 dakika boşta kalınca ekranları kapatma (`wlopm --off "*"`, herhangi bir girişle geri açılır) | isteğe bağlı |
 | `swaybg` | duvar kâğıdı | isteğe bağlı |
 | `foot` (veya `TERMINAL` değişkeni) | terminal kısayolu ve `Terminal=true` uygulamalar | isteğe bağlı |
 | `grim`, `slurp` | ekran görüntüsü | isteğe bağlı |

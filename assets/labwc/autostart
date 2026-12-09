@@ -40,14 +40,21 @@ for agent in \
     if [ -x "$agent" ]; then "$agent" >/dev/null 2>&1 & break; fi
 done
 
-# Lock the screen with koon-lock after 10 minutes idle, before suspend and on
-# `loginctl lock-session`. swayidle only detects idleness; koon-lock stays in
-# the foreground until unlocked, so it is backgrounded here (the short sleep
-# lets the lock surface appear before the machine suspends). A second
-# koon-lock while locked exits immediately.
+# Idle handling with swayidle. Lock with koon-lock (Kōon colours: #0b0e17
+# background, #38bdf8 accent; it replaces swaylock) after 10 minutes, switch
+# the outputs off after 15 (`wlopm`, skipped when not installed; any input
+# switches them back on), lock before suspend and on `loginctl lock-session`.
+# swayidle only detects idleness; koon-lock stays in the foreground until
+# unlocked, so it is backgrounded here (the short sleep lets the lock surface
+# appear before the machine suspends). A second koon-lock while locked exits
+# immediately.
 if command -v swayidle >/dev/null 2>&1 && command -v koon-lock >/dev/null 2>&1; then
-    swayidle -w \
+    set -- -w \
         timeout 600 'koon-lock &' \
         before-sleep 'koon-lock & sleep 1' \
-        lock 'koon-lock &' >/dev/null 2>&1 &
+        lock 'koon-lock &'
+    if command -v wlopm >/dev/null 2>&1; then
+        set -- "$@" timeout 900 'wlopm --off "*"' resume 'wlopm --on "*"'
+    fi
+    swayidle "$@" >/dev/null 2>&1 &
 fi

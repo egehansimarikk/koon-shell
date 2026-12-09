@@ -46,6 +46,7 @@ use koon_core::dbus::notify_center::{self, CenterState};
 use koon_core::desktop::{self, DesktopEntry};
 use koon_core::display::{self, Output};
 use koon_core::icons::{IconHandle, symbolic};
+use koon_core::keybinds::{self, Keybind};
 use koon_core::setup::{self, Libinput};
 use koon_core::sysinfo::{self, SystemInfo};
 use koon_core::theme;
@@ -122,16 +123,18 @@ pub enum Page {
     Panel,
     Dock,
     Display,
+    Shortcuts,
     Network,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 7] = [
         Page::Appearance,
         Page::Panel,
         Page::Dock,
         Page::Display,
+        Page::Shortcuts,
         Page::Network,
         Page::About,
     ];
@@ -142,6 +145,7 @@ impl Page {
             Page::Panel => strings::PAGE_PANEL,
             Page::Dock => strings::PAGE_DOCK,
             Page::Display => strings::PAGE_DISPLAY,
+            Page::Shortcuts => strings::PAGE_SHORTCUTS,
             Page::Network => strings::PAGE_NETWORK,
             Page::About => strings::PAGE_ABOUT,
         }
@@ -154,6 +158,7 @@ impl Page {
             Page::Panel => "panel",
             Page::Dock => "dock",
             Page::Display => "display",
+            Page::Shortcuts => "shortcuts",
             Page::Network => "network",
             Page::About => "about",
         }
@@ -169,6 +174,7 @@ impl Page {
             Page::Panel => symbolic::BELL,
             Page::Dock => symbolic::APPS,
             Page::Display => symbolic::DISPLAY,
+            Page::Shortcuts => symbolic::KEYBOARD,
             Page::Network => symbolic::WIFI,
             Page::About => symbolic::INFO,
         }
@@ -387,6 +393,13 @@ pub enum Message {
     PointerSpeed(f32),
     PointerRelease,
 
+    // Shortcuts
+    KeybindsLoaded(Vec<Keybind>),
+    KeyEdit(usize),
+    KeyInput(String),
+    KeyCancel,
+    KeySave,
+
     // Network & Bluetooth
     NetRefresh,
     Net(Box<NetSnapshot>),
@@ -447,6 +460,10 @@ pub struct App {
     pub layout: Layout,
     pub libinput: Libinput,
 
+    pub keybinds: Vec<Keybind>,
+    /// Shortcut being rebound: index into `keybinds` and the typed key.
+    pub key_edit: Option<(usize, String)>,
+
     pub net: NetSnapshot,
     pub access_points: Vec<AccessPoint>,
     pub selected_ap: Option<String>,
@@ -492,6 +509,8 @@ impl App {
             has_kanshi: kanshi::installed(),
             layout: Layout::Us,
             libinput: Libinput::default(),
+            keybinds: Vec::new(),
+            key_edit: None,
             net: NetSnapshot::default(),
             access_points: Vec::new(),
             selected_ap: None,
@@ -515,6 +534,7 @@ impl App {
             Task::perform(load_entries(), Message::EntriesLoaded),
             Task::perform(display::outputs(), Message::Outputs),
             Task::perform(setup::read_libinput(), Message::LibinputLoaded),
+            Task::perform(keybinds::read(), Message::KeybindsLoaded),
             Task::perform(fetch_net(), |n| Message::Net(Box::new(n))),
             Task::perform(sysinfo::gather(), |s| Message::SysInfo(Box::new(s))),
         ]);
@@ -618,6 +638,7 @@ impl App {
                         Task::done(Message::WifiScan),
                     ]),
                     Page::Display => Task::perform(display::outputs(), Message::Outputs),
+                    Page::Shortcuts => Task::perform(keybinds::read(), Message::KeybindsLoaded),
                     _ => Task::none(),
                 };
                 Task::batch([leave, enter])
@@ -975,6 +996,40 @@ impl App {
             }
             Message::PointerRelease => {
                 Task::perform(setup::set_libinput(self.libinput), Message::Saved)
+            }
+
+            // -------------------------------------------------------------
+            // Shortcuts
+            // -------------------------------------------------------------
+            Message::KeybindsLoaded(list) => {
+                self.keybinds = list;
+                Task::none()
+            }
+            Message::KeyEdit(i) => {
+                self.key_edit = self.keybinds.get(i).map(|k| (i, k.key.clone()));
+                Task::none()
+            }
+            Message::KeyInput(text) => {
+                if let Some((_, typed)) = &mut self.key_edit {
+                    *typed = text;
+                }
+                Task::none()
+            }
+            Message::KeyCancel => {
+                self.key_edit = None;
+                Task::none()
+            }
+            Message::KeySave => {
+                let Some((i, key)) = self.key_edit.take() else {
+                    return Task::none();
+                };
+                let key = key.trim().to_string();
+                if self.keybinds.get(i).is_some_and(|k| k.key == key) {
+                    return Task::none();
+                }
+                let save = Task::perform(keybinds::set_key(i, key), Message::Saved);
+                let reload = Task::perform(keybinds::read(), Message::KeybindsLoaded);
+                save.chain(reload)
             }
 
             // -------------------------------------------------------------

@@ -241,6 +241,8 @@ pub struct Snapshot {
     bluetooth: BluetoothState,
     profiles: Option<PowerProfiles>,
     sinks: Vec<Sink>,
+    /// Sample rate of the default output, in Hz.
+    sample_rate: Option<u32>,
     volume: Option<Volume>,
     brightness: Option<u8>,
     media: Option<MediaInfo>,
@@ -251,12 +253,23 @@ pub struct Snapshot {
 }
 
 pub async fn fetch() -> Snapshot {
-    let (wifi_enabled, has_wifi, bluetooth, profiles, sinks, volume, brightness, media) = futures::join!(
+    let (
+        wifi_enabled,
+        has_wifi,
+        bluetooth,
+        profiles,
+        sinks,
+        sample_rate,
+        volume,
+        brightness,
+        media,
+    ) = futures::join!(
         network::wifi_enabled(),
         network::has_wifi_device(),
         bluetooth::state(),
         power_profiles::state(),
         audio::sinks(),
+        audio::default_sample_rate(),
         audio::get(),
         brightness::get(),
         mpris::current(),
@@ -267,6 +280,7 @@ pub async fn fetch() -> Snapshot {
         bluetooth,
         profiles,
         sinks,
+        sample_rate,
         volume,
         brightness,
         media,
@@ -1453,6 +1467,13 @@ impl Panel {
             .or(sinks.first())
             .map(|s| s.name.clone())
             .unwrap_or_default();
+        let rate_label: Element<'_, Message> = match self.qs.data.sample_rate {
+            Some(hz) => text(audio::format_rate(hz))
+                .size(11)
+                .style(theme::text_color(palette::accent()))
+                .into(),
+            None => Space::new().into(),
+        };
         let chevron = if self.qs.sinks_open {
             symbolic::CHEVRON_DOWN
         } else {
@@ -1464,10 +1485,11 @@ impl Panel {
                 text(strings::OUTPUT)
                     .size(12)
                     .style(theme::text_color(palette::TEXT_MUTED)),
-                text(truncate(&current, 30))
+                text(truncate(&current, 26))
                     .size(12)
                     .wrapping(text::Wrapping::None)
                     .width(Length::Fill),
+                rate_label,
                 icons::symbolic(chevron, 12.0, palette::TEXT_MUTED),
             ]
             .spacing(8)

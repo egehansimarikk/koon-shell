@@ -52,6 +52,7 @@ pub mod history;
 pub mod icons;
 pub mod ipc;
 pub mod kanshi;
+pub mod keybinds;
 pub mod keyboard;
 pub mod launch;
 pub mod locale;

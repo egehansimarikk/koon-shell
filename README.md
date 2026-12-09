@@ -41,10 +41,12 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 
 ## What's new in v0.1.3
 
-- **New `koon-settings` app (Kōon Settings).** A Kōon Dark glass window with a sidebar of six pages, opened from the **gear** in the Quick Settings header, from the launcher or dock (`koon-settings.desktop`), or with `koon-settings --page <appearance|panel|dock|display|network|about>`. A second start brings the open window to the front.
+- **Also:** the panel sends a critical notification once when the battery drops below 15 % (re-armed above 20 % or when charging); Quick Settings shows the sample rate of the default output (e.g. `48 kHz`, `192 kHz`) in the **Output** row.
+- **New `koon-settings` app (Kōon Settings).** A Kōon Dark glass window with a sidebar of seven pages, opened from the **gear** in the Quick Settings header, from the launcher or dock (`koon-settings.desktop`), or with `koon-settings --page <appearance|panel|dock|display|shortcuts|network|about>`. A second start brings the open window to the front.
   - **Appearance:** wallpaper thumbnails from `/usr/share/backgrounds`, `/usr/share/wallpapers` and `~/.local/share/wallpapers`, a file chooser (`zenity` / `kdialog`) or a typed path. The wallpaper changes at once (`swaybg`) and is saved as `KOON_WALLPAPER`. Also accent colour presets (Kōon Sky `#38bdf8`, Indigo, Emerald, Rose, Amber), glass opacity (50–95 %) and the animation mode (Smooth, Fast, Reduced motion).
   - **Panel & Notifications:** 24/12-hour clock, seconds, date, top-bar module switches (workspaces, tray, battery percentage, network, volume), Do Not Disturb, popup duration (3–10 s) and popup corner (top right / bottom right).
   - **Dock:** icon size (36–64 px), wave magnification, intelli-hide, and the pinned apps (move up / down, remove).
+  - **Shortcuts:** the `<keybind>` entries of labwc's `rc.xml` as a readable table (`Super + Shift + 1` → action); **Edit** rebinds a key in place (comments and everything else stay verbatim) and runs `labwc --reconfigure`.
   - **Display & Input:** resolution, refresh rate and scale per monitor through `wlr-randr` (for the running session), keyboard layout (TR / US), natural scrolling and pointer speed (labwc `rc.xml`).
   - **Network & Bluetooth:** Wi-Fi on/off, current connection, network list with password prompt; Bluetooth on/off, paired devices (connect / disconnect / forget) and a 30 s device search with pairing.
   - **About:** Kōon OS and `koon-shell` version, hardware summary (OS, kernel, CPU, GPU, memory), the Secure Boot MOK card (password `koonos`, one click runs `ujust enroll-secure-boot-key` in a terminal) and GitHub / Ko-fi / Kreosus links.
@@ -127,7 +129,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | `koon-lock` | binary | Session lock screen (`ext-session-lock-v1`) with PAM authentication, one surface per monitor: clock, glass login card, status capsules, media card and a power bar that asks for a second click |
 | `koon-greeter` | binary | greetd login screen with user picker, session picker, layout indicator and power menu |
 | `koon-welcome` | binary | First-login welcome window (a regular window, not a layer surface): language and keyboard layout, shortcut guide, Secure Boot key enrolment, software-centre shortcuts |
-| `koon-settings` | binary | Kōon Settings (a regular window): appearance, panel & notifications, dock, display & input, network & Bluetooth, about. Changes apply live |
+| `koon-settings` | binary | Kōon Settings (a regular window): appearance, panel & notifications, dock, display & input, shortcuts, network & Bluetooth, about. Changes apply live |
 
 ### System integration
 
@@ -182,6 +184,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | `bluez`, `power-profiles-daemon` | Bluetooth and power-mode tiles (hidden or shown as unavailable without them) | optional |
 | `greetd` | login screen (`koon-greeter`) | optional |
 | `swayidle` | lock after 10 minutes idle and before suspend (runs `koon-lock`) | optional |
+| `wlopm` | switch the outputs off after 15 minutes idle (`wlopm --off "*"`, back on with any input) | optional |
 | `swaybg` | wallpaper | optional |
 | `foot` (or set `TERMINAL`) | terminal shortcut and `Terminal=true` apps | optional |
 | `grim`, `slurp` | screenshots | optional |

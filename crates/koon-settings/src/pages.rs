@@ -37,6 +37,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Page::Panel => panel(app),
         Page::Dock => dock(app),
         Page::Display => display(app),
+        Page::Shortcuts => shortcuts(app),
         Page::Network => network(app),
         Page::About => about(app),
     };
@@ -731,6 +732,60 @@ struct OutputChoiceKey {
 // ---------------------------------------------------------------------------
 // 5. Network & Bluetooth
 // ---------------------------------------------------------------------------
+
+fn shortcuts(app: &App) -> Element<'_, Message> {
+    if app.keybinds.is_empty() {
+        return card(strings::PAGE_SHORTCUTS, hint(strings::SHORTCUTS_EMPTY));
+    }
+    let mut col = column![hint(strings::SHORTCUTS_HINT)].spacing(6);
+    for (i, k) in app.keybinds.iter().enumerate() {
+        let editing = app.key_edit.as_ref().filter(|(at, _)| *at == i);
+        let line: Element<'_, Message> = if let Some((_, typed)) = editing {
+            let valid = koon_core::keybinds::valid_key(typed.trim());
+            row![
+                column![
+                    text(k.action.as_str()).size(13),
+                    hint(strings::SHORTCUTS_KEY_HINT)
+                ]
+                .width(Length::Fill),
+                text_input(&k.key, typed)
+                    .on_input(Message::KeyInput)
+                    .on_submit(Message::KeySave)
+                    .padding([6, 10])
+                    .size(13)
+                    .width(Length::Fixed(160.0))
+                    .style(theme::password_input(!valid)),
+                small_button(strings::SAVE, valid.then_some(Message::KeySave)),
+                small_button(strings::CANCEL, Some(Message::KeyCancel)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            let mut keys = row![
+                text(k.pretty_key())
+                    .size(13)
+                    .font(SEMIBOLD)
+                    .style(theme::text_color(palette::accent()))
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            if k.on_release {
+                keys = keys.push(hint(strings::ON_RELEASE));
+            }
+            row![
+                text(k.action.as_str()).size(13).width(Length::Fill),
+                keys,
+                small_button(strings::EDIT, Some(Message::KeyEdit(i))),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .into()
+        };
+        col = col.push(container(line).padding([6, 4]));
+    }
+    card(strings::PAGE_SHORTCUTS, col)
+}
 
 fn network(app: &App) -> Element<'_, Message> {
     column![wifi(app), bluetooth(app)].spacing(16).into()

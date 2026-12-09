@@ -9,6 +9,7 @@ pub const PAGE_APPEARANCE: &str = "Appearance";
 pub const PAGE_PANEL: &str = "Panel & Notifications";
 pub const PAGE_DOCK: &str = "Dock";
 pub const PAGE_DISPLAY: &str = "Display & Input";
+pub const PAGE_SHORTCUTS: &str = "Shortcuts";
 pub const PAGE_NETWORK: &str = "Network & Bluetooth";
 pub const PAGE_ABOUT: &str = "About";
 
@@ -137,3 +138,13 @@ pub const PROJECT: &str = "Project & support";
 pub const GITHUB: &str = "GitHub";
 pub const KOFI: &str = "Ko-fi";
 pub const KREOSUS: &str = "Kreosus";
+
+// Shortcuts
+pub const SHORTCUTS_HINT: &str = "Read from ~/.config/labwc/rc.xml. Rebinding a key rewrites that file and reloads labwc (labwc --reconfigure).";
+pub const SHORTCUTS_EMPTY: &str = "No shortcuts found in rc.xml.";
+pub const SHORTCUTS_KEY_HINT: &str =
+    "labwc key, e.g. W-S-t  (W = Super, A = Alt, C = Ctrl, S = Shift)";
+pub const ON_RELEASE: &str = "on key release";
+pub const EDIT: &str = "Edit";
+pub const CANCEL: &str = "Cancel";
+pub const SAVE: &str = "Save";

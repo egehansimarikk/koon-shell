@@ -270,6 +270,8 @@ struct Panel {
     now: DateTime<Local>,
     windows: Arc<Vec<Toplevel>>,
     status: Option<Status>,
+    /// Latch for the low-battery notification.
+    battery_warned: bool,
     /// The notification centre, followed live over D-Bus.
     center: Option<CenterState>,
     /// Pending updates; kept when koon-hub quits, as it only serves while
@@ -320,6 +322,7 @@ impl Panel {
             now: Local::now(),
             windows: Arc::default(),
             status: None,
+            battery_warned: false,
             center: None,
             updates: 0,
             replay: false,
@@ -504,7 +507,12 @@ impl Panel {
                 if self.qs_surface.is_some() && self.qs.volume_drag_idle() {
                     self.qs.set_volume(status.volume);
                 }
+                let warn = battery::should_warn(status.battery, &mut self.battery_warned);
+                let percent = status.battery.map_or(0, |b| b.percent);
                 self.status = Some(status);
+                if warn {
+                    return Task::perform(battery::notify_low(percent), |()| Message::Tick);
+                }
                 Task::none()
             }
             Message::Toplevel(ToplevelEvent::Changed(windows)) => {

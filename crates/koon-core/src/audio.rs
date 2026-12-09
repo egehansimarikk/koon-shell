@@ -193,6 +193,40 @@ fn parse_pactl_sinks(list: &str, default: &str) -> Vec<Sink> {
     sinks
 }
 
+/// Sample rate (Hz) of the default output, from `pactl list sinks`
+/// (`Sample Specification: s32le 2ch 192000Hz`); works on pipewire-pulse too.
+pub async fn default_sample_rate() -> Option<u32> {
+    let default = output("pactl", &["get-default-sink"]).await?;
+    let list = output("pactl", &["list", "sinks"]).await?;
+    parse_sample_rate(&list, default.trim())
+}
+
+/// Rate of the sink named `default` in `pactl list sinks` output.
+pub fn parse_sample_rate(list: &str, default: &str) -> Option<u32> {
+    let mut current = false;
+    for line in list.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix("Name:") {
+            current = name.trim() == default;
+        } else if current && let Some(spec) = line.strip_prefix("Sample Specification:") {
+            return spec
+                .split_whitespace()
+                .find_map(|t| t.strip_suffix("Hz"))
+                .and_then(|n| n.parse().ok());
+        }
+    }
+    None
+}
+
+/// `48000` → `48 kHz`, `44100` → `44.1 kHz`, `192000` → `192 kHz`.
+pub fn format_rate(hz: u32) -> String {
+    // (`is_multiple_of` needs Rust 1.90; MSRV is 1.88.)
+    if hz.rem_euclid(1000) == 0 {
+        format!("{} kHz", hz / 1000)
+    } else {
+        format!("{:.1} kHz", f64::from(hz) / 1000.0)
+    }
+}
+
 /// Toggle mute on the default sink.
 pub async fn toggle_mute() {
     if output("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
@@ -206,6 +240,18 @@ pub async fn toggle_mute() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_sample_rate() {
+        let list = "Sink #1\n\tName: a\n\tSample Specification: s16le 2ch 44100Hz\n\
+                    Sink #2\n\tName: b\n\tSample Specification: s32le 2ch 192000Hz\n";
+        assert_eq!(parse_sample_rate(list, "b"), Some(192_000));
+        assert_eq!(parse_sample_rate(list, "a"), Some(44_100));
+        assert_eq!(parse_sample_rate(list, "zz"), None);
+        assert_eq!(format_rate(48_000), "48 kHz");
+        assert_eq!(format_rate(44_100), "44.1 kHz");
+        assert_eq!(format_rate(192_000), "192 kHz");
+    }
 
     #[test]
     fn parses_wpctl() {
