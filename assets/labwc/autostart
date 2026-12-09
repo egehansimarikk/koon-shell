@@ -20,6 +20,12 @@ if command -v swaybg >/dev/null 2>&1; then
     fi
 fi
 
+# Launcher daemon: stays resident and hidden with the application list cached,
+# so Super only has to show it (`koon-launcher` toggles it; SIGUSR1 works too).
+if command -v koon-launcher >/dev/null 2>&1; then
+    koon-launcher --daemon >/dev/null 2>&1 &
+fi
+
 # koon-apps (skipped when not installed). labwc does not run XDG autostart,
 # so the two entries koon-apps installs there are started here: the clipboard
 # history recorder behind Super+V, and the saved wallpaper and accent. The
@@ -29,6 +35,19 @@ if command -v koon-clip >/dev/null 2>&1; then
 fi
 if command -v koon-wall >/dev/null 2>&1; then
     (sleep 1; exec koon-wall --restore) >/dev/null 2>&1 &
+fi
+
+# Clipboard history for Super+V when koon-clip (koon-apps) is not installed:
+# cliphist stores everything that is copied.
+if ! command -v koon-clip >/dev/null 2>&1 \
+    && command -v wl-paste >/dev/null 2>&1 && command -v cliphist >/dev/null 2>&1; then
+    wl-paste --watch cliphist store >/dev/null 2>&1 &
+fi
+
+# Night light (sunset/sunrise at the given latitude/longitude). Override the
+# location with KOON_LATITUDE / KOON_LONGITUDE in ~/.config/koon/labwc/environment.
+if command -v wlsunset >/dev/null 2>&1; then
+    wlsunset -l "${KOON_LATITUDE:-37.7}" -L "${KOON_LONGITUDE:-29.1}" >/dev/null 2>&1 &
 fi
 
 # Polkit authentication agent (needed for privileged actions in apps)

@@ -49,6 +49,7 @@ manifest=(
     "assets/labwc/themerc|share/koon-shell/labwc/themerc|644"
     "assets/labwc/themerc|share/themes/Koon-Dark/labwc/themerc|644"
     "assets/config/shell.toml|share/koon-shell/shell.toml|644"
+    "assets/kitty/kitty.conf|share/koon-shell/kitty/kitty.conf|644"
     "assets/greeter/greetd.toml|share/koon-shell/greeter/greetd.toml|644"
     "assets/greeter/labwc-greeter.xml|share/koon/labwc-greeter.xml|644"
     "assets/session/koon-welcome.desktop|share/applications/koon-welcome.desktop|644"

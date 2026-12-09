@@ -18,7 +18,7 @@ _JAVA_AWT_WM_NONREPARENTING=1
 # Kōon shell
 # KOON_ICON_THEME=Papirus-Dark
 # KOON_WALLPAPER=/usr/share/backgrounds/koon/default.png
-# TERMINAL=foot
+# TERMINAL=kitty
 
 # Keyboard layout (uncomment and adjust)
 # XKB_DEFAULT_LAYOUT=tr

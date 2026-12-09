@@ -4,6 +4,10 @@
 # ~/.config/koon/labwc/themerc-override on first login, so it applies even
 # when another theme name is selected in rc.xml.
 #
+# Window corners are rounded by <theme><cornerRadius>10</cornerRadius> in
+# rc.xml (labwc has no themerc key for it). Title bar #0b0e17, active border
+# in the accent.
+#
 # Colours mirror crates/koon-core/src/theme.rs — keep them in sync.
 #   base #0b0e17  surface #141a2b  hover #1e2639  active #26314a
 #   text #e2e8f0  muted #94a3b8    dim #64748b
@@ -15,12 +19,12 @@ padding.width: 8
 padding.height: 6
 titlebar.height: 30
 
-window.active.border.color: #26314a
+window.active.border.color: #38bdf8
 window.inactive.border.color: #141a2b
 window.active.indicator.toggled-keybind.color: #f87171
 
-window.active.title.bg.color: #141a2b
-window.inactive.title.bg.color: #0f1422
+window.active.title.bg.color: #0b0e17
+window.inactive.title.bg.color: #0b0e17
 window.active.title.separator.color: #1e2639
 window.inactive.title.separator.color: #141a2b
 

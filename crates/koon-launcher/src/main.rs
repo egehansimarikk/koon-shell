@@ -16,17 +16,26 @@
 //! activates, Esc or a click on the dimmed backdrop closes (animated).
 //! Running `koon-launcher` while it is open closes it, so one keybinding
 //! toggles it.
+//!
+//! `koon-launcher --daemon` stays resident with no surface (started by the
+//! labwc autostart). Parsed `.desktop` entries and resolved icons stay in
+//! memory, so each toggle only opens the layer surface; the entries are
+//! re-read (off the UI thread) only when the application directories
+//! change. A toggle arrives as `koon-launcher` (IPC socket `launcher`) or
+//! as `SIGUSR1`. Without `--daemon` the process quits after the first close.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{
     Space, button, column, container, mouse_area, opaque, row, scrollable, stack, text, text_input,
 };
+use iced::window::Id;
 use iced::{Alignment, Element, Event, Length, Subscription, Task, event};
-use iced_layershell::application;
-use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer};
+use iced_layershell::build_pattern::daemon;
+use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
 use koon_core::anim::{self, Tween, fade, spring};
@@ -40,6 +49,8 @@ use koon_core::widgets::{SEMIBOLD, truncate};
 use koon_core::{calc, ipc};
 
 const IPC_NAME: &str = "launcher";
+/// Set by `--daemon`: stay resident after the launcher closes.
+static DAEMON: AtomicBool = AtomicBool::new(false);
 const ROW_HEIGHT: f32 = 56.0;
 const ROW_SPACING: f32 = 4.0;
 const ICON_SIZE: u16 = 32;
@@ -95,29 +106,31 @@ fn list_id() -> iced::widget::Id {
 fn main() -> Result<(), iced_layershell::Error> {
     koon_core::init_logging();
 
-    // Toggle: if an instance is running, ask it to close and exit.
-    if ipc::send(IPC_NAME, "toggle").is_ok() {
+    let daemon_mode = std::env::args().skip(1).any(|a| a == "--daemon");
+    DAEMON.store(daemon_mode, Ordering::Relaxed);
+
+    // Toggle: if an instance is running, ask it to open or close and exit.
+    // (`--daemon` with a running instance is a no-op.)
+    if ipc::send(IPC_NAME, if daemon_mode { "ping" } else { "toggle" }).is_ok() {
         return Ok(());
     }
+    if daemon_mode {
+        spawn_signal_thread();
+    }
 
-    let result = application(
+    let result = daemon(
         Launcher::new,
-        || "koon-launcher".to_string(),
+        "koon-launcher",
         Launcher::update,
         Launcher::view,
     )
-    .theme(|_: &Launcher| theme::theme())
+    .theme(|_: &Launcher, _| theme::theme())
     .style(theme::transparent_surface)
     .subscription(Launcher::subscription)
     .settings(Settings {
         layer_settings: LayerShellSettings {
-            // Full screen: the dimmed backdrop closes the launcher on click.
-            anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-            layer: Layer::Overlay,
-            exclusive_zone: -1,
-            size: Some((0, 0)),
-            keyboard_interactivity: KeyboardInteractivity::Exclusive,
-            start_mode: StartMode::Active,
+            // No surface until the first toggle.
+            start_mode: StartMode::Background,
             ..Default::default()
         },
         antialiasing: true,
@@ -126,6 +139,50 @@ fn main() -> Result<(), iced_layershell::Error> {
     .run();
     ipc::cleanup(IPC_NAME);
     result
+}
+
+/// `SIGUSR1` toggles the launcher: the signal is blocked in every thread
+/// (this runs before any other thread exists) and one thread waits for it
+/// and forwards it to the IPC socket, so no code runs in a signal handler.
+fn spawn_signal_thread() {
+    // SAFETY: plain libc calls on a locally owned, initialised sigset.
+    let set = unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGUSR1);
+        if libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) != 0 {
+            log::warn!("cannot block SIGUSR1; signal toggle disabled");
+            return;
+        }
+        set
+    };
+    let spawned = std::thread::Builder::new()
+        .name("koon-launcher-signal".into())
+        .spawn(move || {
+            loop {
+                let mut sig = 0;
+                // SAFETY: `set` is valid and `sig` outlives the call.
+                if unsafe { libc::sigwait(&set, &mut sig) } == 0 && sig == libc::SIGUSR1 {
+                    let _ = ipc::send(IPC_NAME, "toggle");
+                }
+            }
+        });
+    if let Err(err) = spawned {
+        log::warn!("cannot start signal thread: {err}");
+    }
+}
+
+fn surface_settings() -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        // Full screen: the dimmed backdrop closes the launcher on click.
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        layer: Layer::Overlay,
+        exclusive_zone: Some(-1),
+        size: Some((0, 0)),
+        keyboard_interactivity: KeyboardInteractivity::Exclusive,
+        namespace: Some("koon-launcher".into()),
+        ..Default::default()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -283,9 +340,15 @@ enum Item {
     App(usize),
 }
 
-#[to_layer_message]
+#[to_layer_message(multi)]
 #[derive(Debug, Clone)]
 enum Message {
+    /// Application directories changed: freshly parsed entries.
+    Entries(u64, Vec<DesktopEntry>),
+    /// The launcher's surface was destroyed by the compositor.
+    SurfaceClosed(Id),
+    /// `org.koon.Shell.ReloadConfig`.
+    ReloadConfig,
     /// The wallpaper accent changed ([`koon_core::accent`]).
     WallAccent(u32),
     Query(String),
@@ -326,6 +389,14 @@ struct Launcher {
     /// Scroll offset and visible height of the result list.
     scroll_y: f32,
     list_height: f32,
+    /// The visible layer surface, if any (daemon mode keeps none while
+    /// hidden).
+    surface: Option<Id>,
+    /// [`desktop::apps_stamp`] of the loaded `entries`.
+    stamp: u64,
+    /// Frames left in which to re-focus the search box after opening (the
+    /// surface does not exist yet when the open task runs).
+    focus_frames: u8,
 }
 
 impl Launcher {
@@ -354,9 +425,63 @@ impl Launcher {
             saving: false,
             scroll_y: 0.0,
             list_height,
+            surface: None,
+            stamp: desktop::apps_stamp(),
+            focus_frames: 0,
         };
         launcher.rebuild();
-        (launcher, iced::widget::operation::focus(search_id()))
+        // A daemon waits hidden; a one-shot launcher opens straight away.
+        let open = if DAEMON.load(Ordering::Relaxed) {
+            Task::none()
+        } else {
+            launcher.show()
+        };
+        (launcher, open)
+    }
+
+    /// Open the surface and reset the transient state. The parsed entries
+    /// and icon handles are kept; a background check reloads the entries
+    /// only if the application directories changed.
+    fn show(&mut self) -> Task<Message> {
+        let id = Id::unique();
+        self.surface = Some(id);
+        self.closing = false;
+        self.query.clear();
+        self.tab = Tab::All;
+        for (i, t) in self.tabs.iter_mut().enumerate() {
+            t.snap(if i == 0 { 1.0 } else { 0.0 });
+        }
+        self.open = Tween::spring(0.0, spring::SMOOTH);
+        self.open.set(1.0);
+        self.scroll_y = 0.0;
+        self.focus_frames = 3;
+        self.rebuild();
+        self.highlight.snap(0.0);
+
+        let known = self.stamp;
+        let refresh = Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let stamp = desktop::apps_stamp();
+                    (stamp != known).then(|| (stamp, desktop::load_all()))
+                })
+                .await
+                .ok()
+                .flatten()
+            },
+            |loaded| match loaded {
+                Some((stamp, entries)) => Message::Entries(stamp, entries),
+                None => Message::Done(Ok(())),
+            },
+        );
+        Task::batch([
+            Task::done(Message::NewLayerShell {
+                settings: surface_settings(),
+                id,
+            }),
+            iced::widget::operation::focus(search_id()),
+            refresh,
+        ])
     }
 
     fn animating(&self) -> bool {
@@ -390,6 +515,9 @@ impl Launcher {
             keys,
             Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
             Subscription::run_with(IPC_NAME, ipc::listen).map(Message::Ipc),
+            Subscription::run(koon_core::dbus::shell::reload_stream)
+                .map(|()| Message::ReloadConfig),
+            iced::window::close_events().map(Message::SurfaceClosed),
             anim::frames(self.animating(), Message::Frame),
         ])
     }
@@ -505,10 +633,43 @@ impl Launcher {
     // -----------------------------------------------------------------------
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        if self.closing && !matches!(message, Message::Frame(_) | Message::Saved) {
+        if self.closing
+            && !matches!(
+                message,
+                Message::Frame(_)
+                    | Message::Saved
+                    | Message::Ipc(_)
+                    | Message::Entries(..)
+                    | Message::ReloadConfig
+                    | Message::SurfaceClosed(_)
+            )
+        {
             return Task::none();
         }
         match message {
+            Message::Entries(stamp, entries) => {
+                self.stamp = stamp;
+                self.entries = entries;
+                // Indices changed: resolved icons are keyed by them.
+                self.icons.clear();
+                self.rebuild();
+                Task::none()
+            }
+            Message::ReloadConfig => {
+                self.config = Config::load();
+                theme::apply(&self.config.appearance);
+                Task::none()
+            }
+            Message::SurfaceClosed(id) => {
+                if self.surface == Some(id) {
+                    self.surface = None;
+                    self.closing = false;
+                    if !DAEMON.load(Ordering::Relaxed) {
+                        return iced::exit();
+                    }
+                }
+                Task::none()
+            }
             Message::WallAccent(rgb) => {
                 theme::set_wall_accent(rgb);
                 Task::none()
@@ -560,15 +721,27 @@ impl Launcher {
                 for t in &mut self.tabs {
                     t.tick(now);
                 }
-                self.maybe_exit()
-            }
-            Message::Ipc(line) => {
-                if line == "toggle" || line == "close" {
-                    self.begin_close()
+                let focus = if self.focus_frames > 0 {
+                    self.focus_frames -= 1;
+                    iced::widget::operation::focus(search_id())
                 } else {
                     Task::none()
-                }
+                };
+                Task::batch([focus, self.maybe_exit()])
             }
+            Message::Ipc(line) => match line.as_str() {
+                "toggle" if self.surface.is_none() => self.show(),
+                "toggle" if self.closing => {
+                    // Toggled again mid-close: bring the card back.
+                    self.closing = false;
+                    self.open.respring(spring::SMOOTH);
+                    self.open.set(1.0);
+                    Task::none()
+                }
+                "toggle" | "close" if self.surface.is_some() => self.begin_close(),
+                "show" if self.surface.is_none() => self.show(),
+                _ => Task::none(),
+            },
             Message::Saved => {
                 self.saving = false;
                 self.maybe_exit()
@@ -658,15 +831,22 @@ impl Launcher {
         self.maybe_exit()
     }
 
-    fn maybe_exit(&self) -> Task<Message> {
-        // Quit as soon as the card is invisible, not when the spring's tail
-        // has settled to the last thousandth.
+    fn maybe_exit(&mut self) -> Task<Message> {
+        // Finish as soon as the card is invisible, not when the spring's
+        // tail has settled to the last thousandth.
         let gone = !self.open.is_animating() || self.open.value() <= 0.01;
-        if self.closing && gone && !self.saving {
+        if !(self.closing && gone && !self.saving) {
+            return Task::none();
+        }
+        if !DAEMON.load(Ordering::Relaxed) {
             ipc::cleanup(IPC_NAME);
-            iced::exit()
-        } else {
-            Task::none()
+            return iced::exit();
+        }
+        // Daemon: drop the surface, keep entries and icons for next time.
+        self.closing = false;
+        match self.surface.take() {
+            Some(id) => Task::done(Message::RemoveWindow(id)),
+            None => Task::none(),
         }
     }
 
@@ -674,7 +854,10 @@ impl Launcher {
     // View
     // -----------------------------------------------------------------------
 
-    fn view(&self) -> Element<'_, Message> {
+    fn view(&self, id: Id) -> Element<'_, Message> {
+        if self.surface != Some(id) {
+            return Space::new().into();
+        }
         let o = self.open.value();
         let width = self.config.launcher.width as f32;
         let height = self.config.launcher.height as f32;

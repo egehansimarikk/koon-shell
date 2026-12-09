@@ -130,7 +130,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | `koon-core` | library | Kōon Dark palette (runtime accent, glass opacity, motion mode), widget styles and reusable widgets; symbolic icons and icon-theme lookup; `.desktop` and Wayland-session parsing; process launching; `shell.toml` (loading and comment-preserving edits); Unix-socket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, notification centre, StatusNotifierItem tray, live config reload); volume and output devices; backlight; monitors (`wlr-randr`); system information; runtime-loaded PAM; user accounts and avatars; `wlr-foreign-toplevel` window tracking; session setup (language, keyboard, wallpaper, pointer, welcome flag) |
 | `koon-panel` | binary | Top status bar with an exclusive zone. **Left:** logo (opens the launcher), animated workspace pills and active window title. **Centre:** date and clock. **Right:** one rounded group of hover-animated capsules: system tray icons (StatusNotifierItem; right click opens the app's menu), the notification bell (count, DND), volume (scroll to change it), network, battery (percentage, charging icon) and power. The system capsules open **Quick Settings**. It also draws the volume and brightness **OSD** |
 | `koon-dock` | binary | Centred, rounded glass dock on the bottom edge. Shows pinned apps, a divider, then running apps that aren't pinned, with animated running indicators. Icons magnify in a wave that follows the pointer, show a floating name bubble and hop on launch; right click offers New Window, Pin / Unpin and Close. Optional intelli-hide. Clicking an app launches it, focuses it, minimises it, or cycles through its windows |
-| `koon-launcher` | binary | Full-screen overlay launcher with category tabs, fuzzy + frecency search, a calculator (`Enter` copies), a `>` command runner and system actions (lock, log out, suspend, restart, shut down). Running it again closes it |
+| `koon-launcher` | binary | Full-screen overlay launcher with category tabs, fuzzy + frecency search, a calculator (`Enter` copies), a `>` command runner and system actions (lock, log out, suspend, restart, shut down). Running it again closes it. `koon-launcher --daemon` (started by the autostart) keeps it resident and hidden with the `.desktop` entries and icons cached, so `Super` only shows the card; it re-reads the application directories only when they change. `SIGUSR1` toggles it too |
 | `koon-notify` | binary | Notification daemon (`org.freedesktop.Notifications`) with sliding toast popups (top-right or bottom-right), a history drawer and Do Not Disturb, controlled over `org.koon.Notify` |
 | `koon-lock` | binary | Session lock screen (`ext-session-lock-v1`) with PAM authentication, one surface per monitor: clock, glass login card, status capsules, media card and a power bar that asks for a second click |
 | `koon-greeter` | binary | greetd login screen with user picker, session picker, layout indicator and power menu |
@@ -192,8 +192,11 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | `swayidle` | lock after 10 minutes idle and before suspend (runs `koon-lock`) | optional |
 | `wlopm` | switch the outputs off after 15 minutes idle (`wlopm --off "*"`, back on with any input) | optional |
 | `swaybg` | wallpaper | optional |
-| `foot` (or set `TERMINAL`) | terminal shortcut and `Terminal=true` apps | optional |
-| `grim`, `slurp` | screenshots | optional |
+| `kitty` (or set `TERMINAL`) | terminal shortcut (`Super+Enter`), `Terminal=true` apps and the bundled Kōon colour config (`assets/kitty/kitty.conf`, copied to `~/.config/kitty/` on first login when missing; JetBrains Mono Nerd Font) | optional |
+| `nautilus` | file manager shortcut (`Super+E`; falls back to `xdg-open ~`) | optional |
+| `grim`, `slurp`, `satty` | `Print`: select a region, then annotate it in satty (without satty the region is saved to `~/Pictures/Screenshots`) | optional |
+| `cliphist`, `wl-clipboard`, and `fuzzel`, `wofi` or `bemenu` | clipboard history on `Super+V` when koon-clip is not installed (autostart runs `wl-paste --watch cliphist store`) | optional |
+| `wlsunset` | night light, started by the autostart (location via `KOON_LATITUDE` / `KOON_LONGITUDE`, default 37.7 / 29.1) | optional |
 | [koon-apps](https://github.com/egehansimarikk/koon-apps) | screenshots, clipboard history, replay, panel badges, wallpaper accent ([details](#koon-apps-integration)) | optional |
 | `wl-clipboard` (`wl-copy`) | copying calculator results in the launcher | optional |
 | `brightnessctl` | brightness fallback if logind refuses | optional |
@@ -332,7 +335,7 @@ On an existing install, add `command -v kanshi >/dev/null 2>&1 && kanshi >/dev/n
 Every key is optional. The annotated example is [`assets/config/shell.toml`](assets/config/shell.toml). **Kōon Settings** edits this file for you and the shell applies changes live; after a hand edit run `busctl --user emit /org/koon/Shell org.koon.Shell ReloadConfig`.
 
 ```toml
-terminal = "foot"
+terminal = "kitty"
 lock_command = "koon-lock"
 
 [appearance]
@@ -352,7 +355,7 @@ show_volume = true
 status_interval_secs = 3
 
 [dock]
-pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop", "foot.desktop"]
+pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop", "kitty.desktop"]
 icon_size = 44
 exclusive = true
 intelli_hide = false            # hide while a maximised/fullscreen window is focused
@@ -395,8 +398,8 @@ Environment variables: `KOON_ICON_THEME`, `KOON_WALLPAPER`, `TERMINAL`, `RUST_LO
 | `Super+A` | Toggle Quick Settings |
 | `Super+N` | Toggle the notification drawer |
 | `Super+L` | Lock the screen (`koon-lock`) |
-| `Super+Enter` | Terminal |
-| `Super+E` | Home folder |
+| `Super+Enter` | Terminal (`kitty`, or `$TERMINAL`) |
+| `Super+E` | File manager (`nautilus`; home folder via `xdg-open` without it) |
 | `Super+Q` | Close window |
 | `Super+↑` / `Super+↓` | Maximise / minimise |
 | `Super+←` / `Super+→` | Snap left / right |
@@ -406,8 +409,8 @@ Environment variables: `KOON_ICON_THEME`, `KOON_WALLPAPER`, `TERMINAL`, `RUST_LO
 | `Alt+Shift+Space` | Window menu |
 | Volume and brightness keys | `koon-panel --ctl …`: changes the level and shows the OSD |
 | Mic mute key | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` |
-| `Print` / `Shift+Print` | Region / full-screen screenshot (`koon-capture`; `grim` + `slurp` without it) |
-| `Super+V` | Clipboard history (`koon-clip --toggle`) |
+| `Print` / `Shift+Print` | Region / full-screen screenshot (`koon-capture`; without it `Print` is `grim -g "$(slurp)" - \| satty -f -`) |
+| `Super+V` | Clipboard history (`koon-clip --toggle`; without it a `cliphist` picker in fuzzel / wofi / bemenu) |
 | `Super+Shift+R` | Save the instant replay (`koon-capture --save-replay`; the replay buffer must be running) |
 | `Super+Ctrl+R` | Reload the labwc config |
 
@@ -448,7 +451,8 @@ modules:
         - greetd
         - swaybg
         - swayidle
-        - foot
+        - kitty
+        - nautilus
         - wireplumber
         - NetworkManager
         - upower

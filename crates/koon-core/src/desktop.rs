@@ -108,6 +108,36 @@ pub(crate) fn locale_candidates() -> Vec<String> {
     out
 }
 
+/// Cheap fingerprint of the application directories (modification times of
+/// every directory below them). It changes when a `.desktop` file is added
+/// or removed, so a long-running launcher can keep its parsed entries and
+/// reload only then.
+pub fn apps_stamp() -> u64 {
+    fn walk(dir: &Path, acc: &mut u64) {
+        let Ok(meta) = std::fs::metadata(dir) else {
+            return;
+        };
+        let nanos = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64);
+        *acc = acc.rotate_left(7) ^ nanos ^ 0x9e37_79b9;
+        if let Ok(read) = std::fs::read_dir(dir) {
+            for item in read.flatten() {
+                if item.file_type().is_ok_and(|t| t.is_dir()) {
+                    walk(&item.path(), acc);
+                }
+            }
+        }
+    }
+    let mut acc = 0u64;
+    for dir in application_dirs() {
+        walk(&dir, &mut acc);
+    }
+    acc
+}
+
 /// Load all visible applications, de-duplicated by desktop ID and sorted by
 /// name.
 pub fn load_all() -> Vec<DesktopEntry> {

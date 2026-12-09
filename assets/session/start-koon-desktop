@@ -146,6 +146,38 @@ else
     fi
 fi
 
+# kitty: give new users the Kōon look (never overwrite an existing config;
+# a source checkout leaves $HOME alone).
+if (( ! from_source )) && [[ -f "$KOON_SHARE/kitty/kitty.conf" ]]; then
+    kitty_conf="${XDG_CONFIG_HOME:-$HOME/.config}/kitty/kitty.conf"
+    if [[ ! -e "$kitty_conf" ]]; then
+        mkdir -p "$(dirname "$kitty_conf")" && cp "$KOON_SHARE/kitty/kitty.conf" "$kitty_conf"
+    fi
+fi
+
+# Hybrid graphics: render on the boot GPU (the integrated i915/amdgpu one)
+# and keep the other cards for outputs. Skipped when the user set
+# WLR_DRM_DEVICES themselves or there is only one card.
+if [[ -z "${WLR_DRM_DEVICES:-}" ]]; then
+    boot_card="" others=()
+    for dev in /sys/class/drm/card[0-9]; do
+        [[ -e "$dev/device" ]] || continue
+        node="/dev/dri/${dev##*/}"
+        driver="$(basename "$(readlink -f "$dev/device/driver" 2>/dev/null)")"
+        if [[ -z "$boot_card" && "$(cat "$dev/device/boot_vga" 2>/dev/null)" == 1 \
+              && "$driver" =~ ^(i915|xe|amdgpu)$ ]]; then
+            boot_card="$node"
+        else
+            others+=("$node")
+        fi
+    done
+    if [[ -n "$boot_card" ]] && (( ${#others[@]} > 0 )); then
+        WLR_DRM_DEVICES="$(IFS=:; echo "$boot_card:${others[*]}")"
+        export WLR_DRM_DEVICES
+        log "hybrid GPU: WLR_DRM_DEVICES=$WLR_DRM_DEVICES"
+    fi
+fi
+
 log "config: $config_dir  share: $KOON_SHARE  log: $KOON_LOG"
 export KOON_LABWC_CONFIG_DIR="$config_dir"
 

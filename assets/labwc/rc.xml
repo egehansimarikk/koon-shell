@@ -61,7 +61,9 @@
     <repeatRate>30</repeatRate>
     <repeatDelay>400</repeatDelay>
 
-    <!-- Kōon launcher: tap Super, or Alt+Space / Super+Space.
+    <!-- Kōon launcher: tap Super, or Alt+Space / Super+Space. The autostart
+         keeps the koon-launcher daemon resident, so these only toggle it
+         (no cold start); without the daemon a one-shot launcher opens.
          Running koon-launcher while it is open closes it. -->
     <keybind key="Super_L" onRelease="yes">
       <action name="Execute" command="koon-launcher" />
@@ -75,10 +77,10 @@
 
     <!-- Apps -->
     <keybind key="W-Return">
-      <action name="Execute" command="sh -c '${TERMINAL:-foot}'" />
+      <action name="Execute" command="sh -c '${TERMINAL:-kitty}'" />
     </keybind>
     <keybind key="W-e">
-      <action name="Execute" command="sh -c 'xdg-open &quot;$HOME&quot;'" />
+      <action name="Execute" command="sh -c 'command -v nautilus >/dev/null 2>&amp;1 &amp;&amp; exec nautilus; exec xdg-open &quot;$HOME&quot;'" />
     </keybind>
     <keybind key="W-l">
       <action name="Execute" command="koon-lock" />
@@ -146,17 +148,21 @@
       <action name="Execute" command="koon-panel --ctl brightness-down" />
     </keybind>
 
-    <!-- koon-apps. Execute starts commands detached, so none of these
-         blocks the compositor. Without koon-capture the screenshot keys fall
-         back to grim + slurp. -->
+    <!-- Screenshots and clipboard history. Execute starts commands detached,
+         so none of these blocks the compositor. Print uses koon-capture when
+         koon-apps is installed; otherwise it selects a region with slurp and
+         opens it in satty (grim + slurp + satty), or just saves it when satty
+         is missing. -->
     <keybind key="Print">
-      <action name="Execute" command="sh -c 'command -v koon-capture >/dev/null 2>&amp;1 &amp;&amp; exec koon-capture --region; mkdir -p ~/Pictures/Screenshots &amp;&amp; grim -g &quot;$(slurp)&quot; ~/Pictures/Screenshots/$(date +%Y%m%d-%H%M%S).png'" />
+      <action name="Execute" command="sh -c 'command -v koon-capture >/dev/null 2>&amp;1 &amp;&amp; exec koon-capture --region; if command -v satty >/dev/null 2>&amp;1; then grim -g &quot;$(slurp)&quot; - | exec satty -f -; fi; mkdir -p ~/Pictures/Screenshots &amp;&amp; grim -g &quot;$(slurp)&quot; ~/Pictures/Screenshots/$(date +%Y%m%d-%H%M%S).png'" />
     </keybind>
     <keybind key="S-Print">
       <action name="Execute" command="sh -c 'command -v koon-capture >/dev/null 2>&amp;1 &amp;&amp; exec koon-capture --fullscreen; mkdir -p ~/Pictures/Screenshots &amp;&amp; grim ~/Pictures/Screenshots/$(date +%Y%m%d-%H%M%S).png'" />
     </keybind>
+    <!-- Super+V: koon-clip when installed, else pick from the cliphist
+         history with fuzzel / wofi / bemenu (whichever exists) and copy it. -->
     <keybind key="W-v">
-      <action name="Execute" command="koon-clip --toggle" />
+      <action name="Execute" command="sh -c 'command -v koon-clip >/dev/null 2>&amp;1 &amp;&amp; exec koon-clip --toggle; command -v cliphist >/dev/null 2>&amp;1 || exit 0; if command -v fuzzel >/dev/null 2>&amp;1; then menu=&quot;fuzzel --dmenu&quot;; elif command -v wofi >/dev/null 2>&amp;1; then menu=&quot;wofi --dmenu&quot;; elif command -v bemenu >/dev/null 2>&amp;1; then menu=bemenu; else exit 0; fi; cliphist list | $menu | cliphist decode | wl-copy'" />
     </keybind>
     <keybind key="W-S-r">
       <action name="Execute" command="koon-capture --save-replay" />

@@ -247,7 +247,7 @@ pub struct GreeterConfig {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            terminal: "foot".into(),
+            terminal: "kitty".into(),
             lock_command: "koon-lock".into(),
             appearance: AppearanceConfig::default(),
             panel: PanelConfig::default(),
@@ -287,6 +287,7 @@ impl Default for DockConfig {
                 "pcmanfm-qt.desktop",
                 "firefox.desktop",
                 "org.mozilla.firefox.desktop",
+                "kitty.desktop",
                 "foot.desktop",
                 "org.gnome.Console.desktop",
                 "org.kde.konsole.desktop",
@@ -554,7 +555,7 @@ mod tests {
         let cfg: Config = toml::from_str("[dock]\nicon_size = 32\n").unwrap();
         assert_eq!(cfg.dock.icon_size, 32);
         assert_eq!(cfg.panel.clock_format, "%H:%M");
-        assert_eq!(cfg.terminal, "foot");
+        assert_eq!(cfg.terminal, "kitty");
         assert_eq!(cfg.lock_command, "koon-lock");
         assert_eq!(cfg.notify.max_visible, 3);
         assert_eq!(cfg.osd.timeout_ms, 1500);

@@ -130,7 +130,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | `koon-core` | kütüphane | Kōon Dark paleti, widget stilleri ve yeniden kullanılabilir widget'lar; sembolik ikonlar ve ikon teması çözümleme; `.desktop` ve Wayland oturumu ayrıştırma; süreç başlatma; `shell.toml` yapılandırması (okuma ve yorumları koruyan düzenleme); Unix soket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, bildirim merkezi, StatusNotifierItem sistem tepsisi, canlı yapılandırma yenileme); ses seviyesi ve çıkış cihazları; ekran parlaklığı; monitörler (`wlr-randr`); sistem bilgisi; çalışma zamanında yüklenen PAM; kullanıcı hesapları ve avatarlar; `wlr-foreign-toplevel` pencere takibi; oturum ayarları (dil, klavye, duvar kağıdı, fare, karşılama bayrağı). Vurgu rengi, cam opaklığı ve animasyon modu çalışırken değiştirilebilir |
 | `koon-panel` | program | Üst kenara sabit, alan ayıran (exclusive zone) ince durum çubuğu. **Solda** Kōon logosu (başlatıcıyı açar), animasyonlu çalışma alanı hapları ve aktif pencere başlığı, **ortada** tarih ve saat, **sağda** fare üzerine gelince canlanan kapsüllerden oluşan yuvarlak bir grup bulunur: sistem tepsisi ikonları (StatusNotifierItem; sağ tık uygulamanın menüsünü açar), bildirim zili (sayı, Rahatsız Etme), ses (tekerlekle değişir), ağ, pil (yüzde, şarj ikonu) ve güç. Sistem kapsülleri **Hızlı Ayarlar**'ı açar. Ses ve parlaklık **OSD**'sini de panel çizer |
 | `koon-dock` | program | Alt kenarda ortalanmış, yuvarlak köşeli cam dock. Sabitlenmiş uygulamaları, bir ayırıcıyı ve ardından sabitlenmemiş çalışan uygulamaları animasyonlu çalışma göstergeleriyle gösterir. Simgeler fareyi izleyen bir dalgayla büyür, üstlerinde yüzen bir isim baloncuğu gösterir, başlatılınca zıplar; sağ tık Yeni Pencere, Sabitle / Kaldır ve Kapat seçeneklerini sunar. İsteğe bağlı akıllı gizlenme. Tıklama davranışı: çalışmıyorsa başlatır, çalışıyorsa öne getirir, odaktaysa simge durumuna küçültür, birden fazla penceresi varsa aralarında geçiş yapar |
-| `koon-launcher` | program | Tam ekran katmanda açılan başlatıcı: kategori sekmeleri, bulanık + frecency arama, hesap makinesi (`Enter` kopyalar), `>` komut çalıştırıcı ve sistem eylemleri (kilitle, oturumu kapat, uyku, yeniden başlat, kapat). Açıkken tekrar çağrılırsa kapanır |
+| `koon-launcher` | program | Tam ekran katmanda açılan başlatıcı: kategori sekmeleri, bulanık + frecency arama, hesap makinesi (`Enter` kopyalar), `>` komut çalıştırıcı ve sistem eylemleri (kilitle, oturumu kapat, uyku, yeniden başlat, kapat). Açıkken tekrar çağrılırsa kapanır. `koon-launcher --daemon` (autostart başlatır) onu `.desktop` kayıtları ve simgeler önbellekte, gizli olarak bellekte tutar; `Super` yalnızca kartı gösterir, uygulama dizinleri değiştiğinde yeniden okunur. `SIGUSR1` de aç/kapat yapar |
 | `koon-notify` | program | Bildirim sunucusu (`org.freedesktop.Notifications`): kayarak gelen baloncuklar (sağ üst veya sağ alt), geçmiş çekmecesi, Rahatsız Etme; `org.koon.Notify` üzerinden yönetilir |
 | `koon-lock` | program | Oturum kilidi (`ext-session-lock-v1`), PAM ile doğrulama, her monitörde ayrı yüzey: saat, cam giriş kartı, durum kapsülleri, medya kartı ve ikinci tıklamayla onaylanan güç çubuğu |
 | `koon-greeter` | program | greetd giriş ekranı: kullanıcı seçici, oturum seçici, klavye düzeni göstergesi, güç menüsü |
@@ -192,8 +192,11 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | `swayidle` | 10 dakika boşta kalınca ve askıya almadan önce kilitleme (`koon-lock`'u çalıştırır) | isteğe bağlı |
 | `wlopm` | 15 dakika boşta kalınca ekranları kapatma (`wlopm --off "*"`, herhangi bir girişle geri açılır) | isteğe bağlı |
 | `swaybg` | duvar kâğıdı | isteğe bağlı |
-| `foot` (veya `TERMINAL` değişkeni) | terminal kısayolu ve `Terminal=true` uygulamalar | isteğe bağlı |
-| `grim`, `slurp` | ekran görüntüsü | isteğe bağlı |
+| `kitty` (veya `TERMINAL` değişkeni) | terminal kısayolu (`Super+Enter`), `Terminal=true` uygulamalar ve Kōon renklerindeki hazır yapılandırma (`assets/kitty/kitty.conf`; yoksa ilk girişte `~/.config/kitty/` altına kopyalanır; JetBrains Mono Nerd Font) | isteğe bağlı |
+| `nautilus` | dosya yöneticisi kısayolu (`Super+E`; yoksa `xdg-open ~`) | isteğe bağlı |
+| `grim`, `slurp`, `satty` | `Print`: alan seçilir, satty'de düzenlenir (satty yoksa alan `~/Pictures/Screenshots` içine kaydedilir) | isteğe bağlı |
+| `cliphist`, `wl-clipboard` ve `fuzzel`, `wofi` ya da `bemenu` | koon-clip kurulu değilken `Super+V` pano geçmişi (autostart `wl-paste --watch cliphist store` çalıştırır) | isteğe bağlı |
+| `wlsunset` | gece ışığı, autostart ile başlar (konum `KOON_LATITUDE` / `KOON_LONGITUDE`, varsayılan 37.7 / 29.1) | isteğe bağlı |
 | [koon-apps](https://github.com/egehansimarikk/koon-apps) | ekran görüntüsü, pano geçmişi, tekrar kaydı, panel rozetleri, duvar kâğıdı vurgu rengi ([ayrıntılar](#koon-apps-entegrasyonu)) | isteğe bağlı |
 | `wl-clipboard` (`wl-copy`) | başlatıcıda hesap sonucunu kopyalama | isteğe bağlı |
 | `brightnessctl` | logind izin vermezse parlaklık için yedek | isteğe bağlı |
@@ -332,7 +335,7 @@ Mevcut kurulumda `command -v kanshi >/dev/null 2>&1 && kanshi >/dev/null 2>&1 &`
 Tüm anahtarlar isteğe bağlıdır. Açıklamalı örnek dosya: [`assets/config/shell.toml`](assets/config/shell.toml). **Kōon Ayarları** bu dosyayı sizin yerinize düzenler ve kabuk değişiklikleri canlı uygular; elle düzenledikten sonra `busctl --user emit /org/koon/Shell org.koon.Shell ReloadConfig` çalıştırın.
 
 ```toml
-terminal = "foot"
+terminal = "kitty"
 lock_command = "koon-lock"
 
 [appearance]
@@ -352,7 +355,7 @@ show_volume = true
 status_interval_secs = 3
 
 [dock]
-pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop", "foot.desktop"]
+pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop", "kitty.desktop"]
 icon_size = 44
 exclusive = true                # büyütülmüş pencereler dock'un üstüne taşmaz
 intelli_hide = false            # büyütülmüş/tam ekran pencere odaktayken gizlen
@@ -395,8 +398,8 @@ Ortam değişkenleri: `KOON_ICON_THEME` (ikon teması), `KOON_WALLPAPER` (duvar 
 | `Super+A` | Hızlı Ayarlar'ı aç/kapat |
 | `Super+N` | Bildirim çekmecesini aç/kapat |
 | `Super+L` | Ekranı kilitle (`koon-lock`) |
-| `Super+Enter` | Terminal |
-| `Super+E` | Ev klasörü |
+| `Super+Enter` | Terminal (`kitty` veya `$TERMINAL`) |
+| `Super+E` | Dosya yöneticisi (`nautilus`; yoksa `xdg-open` ile ev klasörü) |
 | `Super+Q` | Pencereyi kapat |
 | `Super+↑` / `Super+↓` | Büyüt / simge durumuna küçült |
 | `Super+←` / `Super+→` | Pencereyi sola / sağa yasla |
@@ -406,8 +409,8 @@ Ortam değişkenleri: `KOON_ICON_THEME` (ikon teması), `KOON_WALLPAPER` (duvar 
 | `Alt+Shift+Space` | Pencere menüsü |
 | Ses ve parlaklık tuşları | `koon-panel --ctl …`: seviyeyi değiştirir, OSD gösterir |
 | Mikrofon tuşu | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` |
-| `Print` / `Shift+Print` | Seçili alan / tam ekran görüntüsü (`koon-capture`; yoksa `grim` + `slurp`) |
-| `Super+V` | Pano geçmişi (`koon-clip --toggle`) |
+| `Print` / `Shift+Print` | Seçili alan / tam ekran görüntüsü (`koon-capture`; yoksa `Print` = `grim -g "$(slurp)" - \| satty -f -`) |
+| `Super+V` | Pano geçmişi (`koon-clip --toggle`; yoksa fuzzel / wofi / bemenu ile `cliphist` seçici) |
 | `Super+Shift+R` | Anlık tekrarı kaydet (`koon-capture --save-replay`; tekrar arabelleği çalışıyor olmalı) |
 | `Super+Ctrl+R` | labwc yapılandırmasını yeniden yükle |
 
@@ -448,7 +451,8 @@ modules:
         - greetd
         - swaybg
         - swayidle
-        - foot
+        - kitty
+        - nautilus
         - wireplumber
         - NetworkManager
         - upower

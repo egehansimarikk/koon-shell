@@ -10,7 +10,7 @@
 #   busctl --user emit /org/koon/Shell org.koon.Shell ReloadConfig
 
 # Terminal for apps with Terminal=true (run as: <terminal> -e <command>)
-terminal = "foot"
+terminal = "kitty"
 
 # Used by the "Lock" items of Quick Settings and the power menu
 lock_command = "koon-lock"
@@ -48,6 +48,7 @@ pinned = [
     "org.kde.dolphin.desktop",
     "firefox.desktop",
     "org.mozilla.firefox.desktop",
+    "kitty.desktop",
     "foot.desktop",
     "org.gnome.Console.desktop",
     "org.gnome.TextEditor.desktop",
