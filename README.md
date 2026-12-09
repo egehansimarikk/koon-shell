@@ -33,6 +33,15 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## What's new in v0.1.6
+
+- **Launcher daemon:** `koon-launcher --daemon` (started by the autostart) stays resident and hidden with the `.desktop` entries and icons cached, so `Super` only shows the card. It re-reads the application directories only when they change; `SIGUSR1` toggles it too.
+- **Kitty and Nautilus defaults:** `Super+Enter` opens `kitty` and `Super+E` opens `nautilus`. A Kōon-coloured `kitty.conf` (JetBrains Mono Nerd Font, 92 % opacity, accent cursor and selection) is copied to `~/.config/kitty/` on first login when you have none.
+- **Koon-Dark window theme:** `#0b0e17` title bar and a `#38bdf8` active window border.
+- **Screenshots, clipboard and night light:** `Print` selects a region and opens it in `satty` (`grim` + `slurp`) when koon-apps is not installed; `Super+V` falls back to a `cliphist` picker (fuzzel / wofi / bemenu); the autostart runs `cliphist store` and `wlsunset`.
+- **Hybrid graphics:** the session renders on the boot GPU (integrated `i915` / `amdgpu`) unless `WLR_DRM_DEVICES` is set.
+- **Panel:** unchanged status readings no longer trigger a redraw.
+
 ## What's new in v0.1.5
 
 - **Idle power-off:** after 15 minutes idle `swayidle` switches the outputs off with `wlopm` (any input wakes them); the screen locks after 10.

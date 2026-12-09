@@ -33,6 +33,15 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## v0.1.6'daki yenilikler
+
+- **Başlatıcı daemon'u:** `koon-launcher --daemon` (autostart başlatır) `.desktop` kayıtları ve simgeler önbellekte, gizli olarak bellekte kalır; `Super` yalnızca kartı gösterir. Uygulama dizinleri yalnızca değişince yeniden okunur; `SIGUSR1` de aç/kapat yapar.
+- **Kitty ve Nautilus varsayılanları:** `Super+Enter` `kitty`, `Super+E` `nautilus` açar. Kōon renklerinde bir `kitty.conf` (JetBrains Mono Nerd Font, %92 opaklık, vurgu renginde imleç ve seçim) yoksa ilk girişte `~/.config/kitty/` altına kopyalanır.
+- **Koon-Dark pencere teması:** `#0b0e17` başlık çubuğu ve `#38bdf8` aktif pencere kenarlığı.
+- **Ekran görüntüsü, pano ve gece ışığı:** koon-apps kurulu değilse `Print` alanı seçip `satty`'de açar (`grim` + `slurp`); `Super+V` `cliphist` seçicisine (fuzzel / wofi / bemenu) döner; autostart `cliphist store` ve `wlsunset` çalıştırır.
+- **Hibrit grafik:** `WLR_DRM_DEVICES` tanımlı değilse oturum açılış GPU'sunda (tümleşik `i915` / `amdgpu`) çizim yapar.
+- **Panel:** değişmeyen durum okumaları artık yeniden çizim tetiklemez.
+
 ## v0.1.5'teki yenilikler
 
 - **Boşta ekran kapatma:** 15 dakika boşta kalınca `swayidle`, `wlopm` ile ekranları kapatır (herhangi bir giriş uyandırır); ekran 10 dakikada kilitlenir.
