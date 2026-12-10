@@ -1,9 +1,10 @@
 //! Kōon Dark: the shared colour palette and widget styles.
 //!
 //! The palette is intentionally small: a deep navy base, translucent
-//! slate "glass" surfaces and two accents (sky and indigo). Keep `assets/labwc/themerc` in sync
-//! when changing colours here so window decorations match the shell
-//! (themerc uses the default Kōon Sky accent).
+//! slate "glass" surfaces and two accents (sky and indigo). Keep the
+//! decoration colours of `assets/wayfire/wayfire.ini` (`[decoration]`,
+//! `[pixdecor]`, backgrounds; its header lists the mapping) in sync when
+//! changing colours here so window decorations match the shell.
 //!
 //! The accent and the glass opacity are user settings (`[appearance]`), so
 //! they are functions ([`palette::accent`], [`palette::glass`], …) read at

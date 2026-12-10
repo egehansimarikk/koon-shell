@@ -273,13 +273,13 @@ impl Panel {
         };
         let mut tasks = Vec::new();
         if let Some(old) = self.tray_closing.replace(id) {
-            tasks.push(Task::done(Message::RemoveWindow(old)));
+            tasks.push(self.remove_surface(old));
         }
         self.tray_pop.close();
         if self.qs_surface.is_none()
             && let Some(catcher) = self.catcher.take()
         {
-            tasks.push(Task::done(Message::RemoveWindow(catcher)));
+            tasks.push(self.remove_surface(catcher));
         }
         Task::batch(tasks)
     }
@@ -291,7 +291,7 @@ impl Panel {
             && let Some(id) = self.tray_closing.take()
         {
             self.tray_menu = None;
-            return Task::done(Message::RemoveWindow(id));
+            return self.remove_surface(id);
         }
         Task::none()
     }

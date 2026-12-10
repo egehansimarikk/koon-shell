@@ -140,10 +140,10 @@ pub const KOFI: &str = "Ko-fi";
 pub const KREOSUS: &str = "Kreosus";
 
 // Shortcuts
-pub const SHORTCUTS_HINT: &str = "Read from ~/.config/labwc/rc.xml. Rebinding a key rewrites that file and reloads labwc (labwc --reconfigure).";
-pub const SHORTCUTS_EMPTY: &str = "No shortcuts found in rc.xml.";
+pub const SHORTCUTS_HINT: &str = "Read from ~/.config/koon/wayfire/wayfire.ini. Rebinding a key rewrites that line; Wayfire applies it at once.";
+pub const SHORTCUTS_EMPTY: &str = "No shortcuts found in wayfire.ini.";
 pub const SHORTCUTS_KEY_HINT: &str =
-    "labwc key, e.g. W-S-t  (W = Super, A = Alt, C = Ctrl, S = Shift)";
+    "Wayfire key, e.g. <super> <shift> KEY_T  (also <alt>, <ctrl>; alternatives with |)";
 pub const ON_RELEASE: &str = "on key release";
 pub const EDIT: &str = "Edit";
 pub const CANCEL: &str = "Cancel";

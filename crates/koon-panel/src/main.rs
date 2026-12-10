@@ -10,9 +10,9 @@
 //! (scroll to change it), network, battery (percentage and charging icon)
 //! and power. Capsules fade in a fill and a brighter edge on hover, dip
 //! slightly when pressed and glow in the accent while their popover is open;
-//! the system capsules open **Quick Settings**. Popovers spring open out of
-//! the top-right corner and play the reverse before their surface goes
-//! ([`anim::Popover`]).
+//! the system capsules open **Quick Settings**, which slides in over 130 ms
+//! at full opacity and disappears instantly with its surface. Tray menus spring open out of the top-right
+//! corner and play the reverse before their surface goes ([`anim::Popover`]).
 //!
 //! The koon-apps services ([`koon_core::dbus::apps`]) add a recording dot
 //! (replay buffer), a sky badge with the pending update count, a power
@@ -25,7 +25,7 @@
 //! volume/brightness OSD.
 //!
 //! `koon-panel --ctl <command>` forwards a command to the running panel
-//! (media keys in labwc's `rc.xml` use it); see [`ctl`].
+//! (media keys in `wayfire.ini` use it); see [`ctl`].
 
 mod ctl;
 mod osd;
@@ -181,6 +181,8 @@ enum Message {
     Bell,
     /// `org.koon.Shell.ReloadConfig` or `--ctl reload-config`.
     ReloadConfig,
+    /// Light mode turned on or off ([`koon_core::perf`]).
+    Light(bool),
     /// koon-notify appeared, left or changed (`None`: not running).
     Center(Option<CenterState>),
     /// The wallpaper accent changed ([`koon_core::accent`]).
@@ -280,11 +282,8 @@ struct Panel {
     /// The instant replay buffer is recording.
     replay: bool,
     qs: QuickSettings,
-    /// The open Quick Settings surface (`None` while closing).
+    /// The open Quick Settings surface.
     qs_surface: Option<Id>,
-    /// A Quick Settings surface playing its closing animation.
-    qs_closing: Option<Id>,
-    qs_pop: Popover,
     /// Accent glow of the system capsules while Quick Settings is open.
     qs_glow: Tween,
     /// Current height of the Quick Settings surface.
@@ -298,6 +297,9 @@ struct Panel {
     tray_pop: Popover,
     tray_glow: Tween,
     osd_surface: Option<Id>,
+    /// Surfaces asked to go ([`Panel::remove_surface`]) that the
+    /// compositor hasn't closed yet; they draw nothing meanwhile.
+    removing: Vec<Id>,
     osd: Option<(OsdKind, u8, bool)>,
     osd_generation: u64,
     last_live_apply: Instant,
@@ -328,8 +330,6 @@ impl Panel {
             replay: false,
             qs: QuickSettings::default(),
             qs_surface: None,
-            qs_closing: None,
-            qs_pop: Popover::new(),
             qs_glow: Tween::new(0.0, anim::QUICK, Easing::Smooth),
             qs_height: 0,
             catcher: None,
@@ -340,6 +340,7 @@ impl Panel {
             tray_pop: Popover::new(),
             tray_glow: Tween::new(0.0, anim::QUICK, Easing::Smooth),
             osd_surface: None,
+            removing: Vec::new(),
             osd: None,
             osd_generation: 0,
             last_live_apply: Instant::now(),
@@ -370,6 +371,7 @@ impl Panel {
             Subscription::run(apps::replay_stream).map(Message::Replay),
             Subscription::run(koon_core::dbus::shell::reload_stream)
                 .map(|()| Message::ReloadConfig),
+            Subscription::run(koon_core::perf::stream).map(Message::Light),
             Subscription::run_with(IPC_NAME, ipc::listen).map(Message::Ipc),
             iced::window::close_events().map(Message::WindowClosed),
             event::listen_with(|event, _status, id| match event {
@@ -393,7 +395,6 @@ impl Panel {
             || self.hover.values().any(Tween::is_animating)
             || self.qs_glow.is_animating()
             || self.tray_glow.is_animating()
-            || self.qs_pop.is_animating()
             || self.tray_pop.is_animating()
             || self.qs.is_animating()
     }
@@ -552,6 +553,22 @@ impl Panel {
                 theme::apply(&self.config.appearance);
                 Task::done(Message::Refresh)
             }
+            Message::Light(on) => {
+                log::info!("light mode {}", if on { "on" } else { "off" });
+                anim::set_light(on);
+                // The panel is the one long-running component that owns the
+                // compositor side: blur and window animations off / back.
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            koon_core::wayfire::set_light_effects(on).map_err(|e| e.to_string())
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?
+                    },
+                    Message::Done,
+                )
+            }
             Message::Center(center) => {
                 self.center = center;
                 self.qs.set_center(center);
@@ -605,7 +622,7 @@ impl Panel {
                 }
                 self.osd = None;
                 match self.osd_surface.take() {
-                    Some(id) => Task::done(Message::RemoveWindow(id)),
+                    Some(id) => self.remove_surface(id),
                     None => Task::none(),
                 }
             }
@@ -613,11 +630,9 @@ impl Panel {
             Message::Escape(id) if Some(id) == self.tray_surface => self.close_tray_menu(),
             Message::Escape(_) => Task::none(),
             Message::WindowClosed(id) => {
+                self.removing.retain(|r| *r != id);
                 if Some(id) == self.qs_surface {
                     self.qs_surface = None;
-                }
-                if Some(id) == self.qs_closing {
-                    self.qs_closing = None;
                 }
                 if Some(id) == self.catcher {
                     self.catcher = None;
@@ -698,9 +713,23 @@ impl Panel {
     // Bar
     // -----------------------------------------------------------------------
 
+    /// Ask the compositor to close surface `id`. Until it is gone the
+    /// surface may still be redrawn, and an id that matches no popover
+    /// would fall through to the bar view in [`Panel::view`] (one frame of
+    /// the bar squeezed into the popover's size), so it draws nothing.
+    pub(crate) fn remove_surface(&mut self, id: Id) -> Task<Message> {
+        if !self.removing.contains(&id) {
+            self.removing.push(id);
+        }
+        Task::done(Message::RemoveWindow(id))
+    }
+
     fn view(&self, id: Id) -> Element<'_, Message> {
+        if self.removing.contains(&id) {
+            return Space::new().into();
+        }
         let id = Some(id);
-        if id == self.qs_surface || id == self.qs_closing {
+        if id == self.qs_surface {
             self.quick_settings_view()
         } else if id == self.tray_surface || id == self.tray_closing {
             self.tray_menu_view()

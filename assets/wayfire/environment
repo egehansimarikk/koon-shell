@@ -1,5 +1,8 @@
-# Kōon Desktop — environment for every process started by labwc.
-# Format: KEY=value (no quotes, no `export`). See man 5 labwc-config.
+# Kōon Desktop — environment for the Wayfire session and everything it starts.
+# Format: KEY=value (no quotes, no `export`). start-koon-desktop reads it
+# before starting Wayfire, so changes apply at the next login. The keyboard
+# layout lives in wayfire.ini ([input] xkb_layout) and applies at once;
+# Kōon Settings and koon-welcome write it to both files.
 
 XDG_CURRENT_DESKTOP=Koon
 XDG_SESSION_DESKTOP=koon

@@ -1,5 +1,6 @@
-//! Workspace tracking via `ext-workspace-v1` (labwc ≥ 0.9, also sway's and
-//! niri's newer releases).
+//! Workspace tracking via `ext-workspace-v1` (sway's and niri's newer
+//! releases). Wayfire 0.11 does not offer it yet: the stream then reports
+//! no workspaces and the indicators stay hidden.
 //!
 //! Works like [`crate::toplevel`]: [`stream`] runs a dedicated Wayland
 //! connection on a background thread. The first event is

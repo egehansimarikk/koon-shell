@@ -2,7 +2,8 @@
 //!
 //! Suspend / reboot / power-off go through `org.freedesktop.login1` on the
 //! system bus (polkit decides whether the user may do it). Locking runs the
-//! configured locker; logging out asks labwc to exit, which ends the session.
+//! configured locker; logging out ends Wayfire
+//! ([`crate::wayfire::exit_session`]), which ends the session.
 
 use super::system_bus;
 
@@ -46,8 +47,8 @@ pub async fn perform(action: SessionAction, lock_command: &str) -> Result<(), St
             crate::launch::spawn_shell(lock_command, None).map_err(|e| e.to_string())
         }
         SessionAction::Logout => {
-            // labwc exits cleanly on SIGTERM; `labwc --exit` uses $LABWC_PID.
-            crate::launch::spawn_shell("labwc --exit", None).map_err(|e| e.to_string())
+            // Wayfire shuts down cleanly on SIGTERM.
+            crate::wayfire::exit_session()
         }
         SessionAction::Suspend => login1("Suspend").await,
         SessionAction::Reboot => login1("Reboot").await,

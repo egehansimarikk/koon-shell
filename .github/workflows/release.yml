@@ -4,7 +4,7 @@ name: Release
 # koon-shell-linux-x86_64.tar.gz to a GitHub Release. The tarball contains a
 # usr/ tree (eight binaries: koon-panel, koon-dock, koon-launcher, koon-notify,
 # koon-lock, koon-greeter, koon-welcome, koon-settings, plus data files such as
-# usr/share/koon/labwc-greeter.xml) and etc/pam.d/koon-lock, so Kōon
+# usr/share/koon/wayfire-greeter.ini) and etc/pam.d/koon-lock, so Kōon
 # OS's recipe.yml can install it with:
 #   curl -fsSL <release-url>/koon-shell-linux-x86_64.tar.gz | tar -xz -C /
 
@@ -85,7 +85,8 @@ jobs:
           for b in $BINARIES; do
             test -x "dist/root/usr/bin/$b" || { echo "missing $b"; exit 1; }
           done
-          test -f dist/root/usr/share/koon/labwc-greeter.xml
+          test -f dist/root/usr/share/koon/wayfire-greeter.ini
+          test -f dist/root/usr/share/koon-shell/wayfire/wayfire.ini
 
       - name: Create archive
         # --owner/--group only set ownership inside the tarball; the files on

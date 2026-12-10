@@ -96,6 +96,8 @@ enum Message {
     Saved(Result<(), String>),
     /// `org.koon.Shell.ReloadConfig` (koon-settings saved something).
     ReloadConfig,
+    /// Light mode turned on or off ([`koon_core::perf`]).
+    Light(bool),
 }
 
 /// A popup on screen: a snapshot of the notification plus its animation.
@@ -176,6 +178,7 @@ impl App {
             Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
             Subscription::run(koon_core::dbus::shell::reload_stream)
                 .map(|()| Message::ReloadConfig),
+            Subscription::run(koon_core::perf::stream).map(Message::Light),
             iced::window::close_events().map(Message::WindowClosed),
             event::listen_with(|event, _status, id| match event {
                 Event::Keyboard(keyboard::Event::KeyPressed {
@@ -361,6 +364,10 @@ impl App {
                 let emit = self
                     .emit(|conn| Task::perform(server::emit_dnd(conn, enabled), Message::Emitted));
                 Task::batch([save, emit, self.sync_toast_surface()])
+            }
+            Message::Light(on) => {
+                anim::set_light(on);
+                Task::none()
             }
             Message::ReloadConfig => {
                 log::info!("reloading config");

@@ -156,7 +156,8 @@ pub struct PanelConfig {
 #[serde(default)]
 pub struct DockConfig {
     /// Desktop file IDs pinned to the dock, in order. Entries that are not
-    /// installed are skipped silently.
+    /// installed are skipped silently; `a.desktop|b.desktop` pins the first
+    /// installed alternative ([`crate::dock_pins::resolve`]).
     pub pinned: Vec<String>,
     /// Icon size in logical pixels.
     pub icon_size: u16,
@@ -282,17 +283,22 @@ impl Default for DockConfig {
         Self {
             pinned: [
                 "koon-settings.desktop",
-                "org.gnome.Nautilus.desktop",
-                "org.kde.dolphin.desktop",
-                "pcmanfm-qt.desktop",
-                "firefox.desktop",
-                "org.mozilla.firefox.desktop",
-                "kitty.desktop",
-                "foot.desktop",
-                "org.gnome.Console.desktop",
-                "org.kde.konsole.desktop",
-                "org.gnome.TextEditor.desktop",
-                "org.kde.kate.desktop",
+                // File manager.
+                "org.gnome.Nautilus.desktop|org.kde.dolphin.desktop|pcmanfm-qt.desktop\
+                 |thunar.desktop|nemo.desktop",
+                // Browser: distribution packages first, then Flatpaks.
+                "firefox.desktop|firefox-esr.desktop|org.mozilla.firefox.desktop\
+                 |chromium.desktop|chromium-browser.desktop|org.chromium.Chromium.desktop\
+                 |google-chrome.desktop|com.google.Chrome.desktop\
+                 |brave-browser.desktop|com.brave.Browser.desktop\
+                 |librewolf.desktop|io.gitlab.librewolf-community.desktop\
+                 |zen.desktop|app.zen_browser.zen.desktop\
+                 |vivaldi-stable.desktop|org.gnome.Epiphany.desktop",
+                // Terminal.
+                "kitty.desktop|foot.desktop|org.gnome.Ptyxis.desktop|org.gnome.Console.desktop\
+                 |org.kde.konsole.desktop|Alacritty.desktop",
+                // Text editor.
+                "org.gnome.TextEditor.desktop|org.kde.kate.desktop",
                 "code.desktop",
             ]
             .into_iter()

@@ -8,7 +8,7 @@
 
 A modular, lightweight Wayland desktop shell for Kōon OS, written in pure Rust.
 
-[labwc](https://labwc.github.io/), a floating Wayland compositor, manages the windows. Everything you see around them is a separate Rust program built on the `wlr-layer-shell` and `ext-session-lock-v1` protocols with [iced](https://iced.rs), [iced_layershell](https://github.com/waycrate/exwlshelleventloop) and iced_sessionlock: the panel, dock, launcher, notification centre, lock screen and login screen. They all share the **Kōon Dark** theme.
+[Wayfire](https://wayfire.org/), a fully animated floating Wayland compositor, manages the windows (zoom open/close, squeezimize, Kawase blur, expo, cube and a 3D window switcher). Everything you see around them is a separate Rust program built on the `wlr-layer-shell` and `ext-session-lock-v1` protocols with [iced](https://iced.rs), [iced_layershell](https://github.com/waycrate/exwlshelleventloop) and iced_sessionlock: the panel, dock, launcher, notification centre, lock screen and login screen. They all share the **Kōon Dark** theme.
 
 Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces mako, `koon-lock` replaces swaylock, and `koon-greeter` (for greetd) replaces SDDM/GDM.
 
@@ -32,6 +32,15 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 │                  ╰──────────•──────────────────────╯                  │
 └──────────────────────────────────────────────────────────────────────┘
 ```
+
+## Unreleased: Wayfire
+
+- **Wayfire replaces labwc.** The session starts `wayfire -c ~/.config/koon/wayfire/wayfire.ini`, and every labwc file is gone (`rc.xml`, `menu.xml`, `themerc`, the labwc greeter config). The new `assets/wayfire/wayfire.ini` loads only plugins that ship with the `wayfire` package. It sets zoom open/close and squeezimize minimize animations (200 ms, 300 ms at startup), Kawase blur behind windows and the Kōon panel, dock, popovers and launcher (2 iterations, offset 4), 250 ms workspace (`vswitch`) and `expo` transitions, and title bars in the Kōon palette. When the optional `pixdecor` and `winshadows` plugins are installed, the first login switches to them for rounded corners and window shadows.
+- **Shortcuts are Wayfire bindings:** tap `Super` for the launcher, `Super+Tab` shows every workspace (`expo`), `Super+W` shows every window (`scale`), `Alt+Tab` opens the 3D switcher, and `Super+Ctrl+←/→` switches workspaces. The **Shortcuts** page of Kōon Settings lists and rebinds the `[command]` bindings and the plugin activators of `wayfire.ini`. Wayfire watches the file, so changes apply at once without a reload command. Pointer settings and the keyboard layout go to `[input]` the same way.
+- **Session:** the desktop entry is now `koon-shell.desktop` (session id `koon-shell`). Log Out sends SIGTERM to Wayfire (`$KOON_WAYFIRE_PID`). The greeter runs in a kiosk Wayfire (`wayfire-greeter.ini`: only `autostart`, no bindings). Your old `~/.config/koon/labwc/environment` (language, wallpaper) is carried over on the first Wayfire login.
+- **Animations:** the launcher card and Quick Settings slide in over 130 ms (ease-out) at full opacity, so there is no ghosting. They close instantly and release keyboard and pointer focus at once. The launcher's selection highlight glides between rows. The dock keeps its hover magnification and launch bounce.
+- **Light mode:** under software rendering (llvmpipe/softpipe, `LIBGL_ALWAYS_SOFTWARE`, no GPU render node) or with the `power-saver` profile, the shell runs its animations on the fast reduced-motion clock and skips the dock's wave and bounce. The panel also switches Wayfire's blur and window animations off, and restores your values afterwards.
+- **Known gap:** Wayfire 0.11 has no `ext-workspace-v1`, so the workspace pills stay hidden.
 
 ## What's new in v0.1.6
 
@@ -136,7 +145,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 
 | Crate | Kind | Purpose |
 |---|---|---|
-| `koon-core` | library | Kōon Dark palette (runtime accent, glass opacity, motion mode), widget styles and reusable widgets; symbolic icons and icon-theme lookup; `.desktop` and Wayland-session parsing; process launching; `shell.toml` (loading and comment-preserving edits); Unix-socket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, notification centre, StatusNotifierItem tray, live config reload); volume and output devices; backlight; monitors (`wlr-randr`); system information; runtime-loaded PAM; user accounts and avatars; `wlr-foreign-toplevel` window tracking; session setup (language, keyboard, wallpaper, pointer, welcome flag) |
+| `koon-core` | library | Kōon Dark palette (runtime accent, glass opacity, motion mode), widget styles and reusable widgets; symbolic icons and icon-theme lookup; `.desktop` and Wayland-session parsing; process launching; `shell.toml` (loading and comment-preserving edits); Unix-socket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, notification centre, StatusNotifierItem tray, live config reload); volume and output devices; backlight; monitors (`wlr-randr`); system information; runtime-loaded PAM; user accounts and avatars; `wlr-foreign-toplevel` window tracking; session setup (language, keyboard, wallpaper, pointer, welcome flag); Wayfire (`wayfire.ini` editing, shortcuts, log out) and light mode |
 | `koon-panel` | binary | Top status bar with an exclusive zone. **Left:** logo (opens the launcher), animated workspace pills and active window title. **Centre:** date and clock. **Right:** one rounded group of hover-animated capsules: system tray icons (StatusNotifierItem; right click opens the app's menu), the notification bell (count, DND), volume (scroll to change it), network, battery (percentage, charging icon) and power. The system capsules open **Quick Settings**. It also draws the volume and brightness **OSD** |
 | `koon-dock` | binary | Centred, rounded glass dock on the bottom edge. Shows pinned apps, a divider, then running apps that aren't pinned, with animated running indicators. Icons magnify in a wave that follows the pointer, show a floating name bubble and hop on launch; right click offers New Window, Pin / Unpin and Close. Optional intelli-hide. Clicking an app launches it, focuses it, minimises it, or cycles through its windows |
 | `koon-launcher` | binary | Full-screen overlay launcher with category tabs, fuzzy + frecency search, a calculator (`Enter` copies), a `>` command runner and system actions (lock, log out, suspend, restart, shut down). Running it again closes it. `koon-launcher --daemon` (started by the autostart) keeps it resident and hidden with the `.desktop` entries and icons cached, so `Super` only shows the card; it re-reads the application directories only when they change. `SIGUSR1` toggles it too |
@@ -160,17 +169,18 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | Media | MPRIS2 (`org.mpris.MediaPlayer2.*`) over the session bus |
 | Notifications | `koon-notify` owns `org.koon.Notify` (always) and `org.freedesktop.Notifications` (or waits in the queue for it). The panel and koon-settings use `org.koon.Notify` for Do Not Disturb, the count and the drawer |
 | Live config reload | `org.koon.Shell.ReloadConfig` signal on the session bus (sent by `koon-settings`), followed by the panel, dock and notification centre |
-| Wallpaper | `koon-settings` writes `KOON_WALLPAPER` to labwc's `environment` file and restarts `swaybg` |
+| Wallpaper | `koon-settings` writes `KOON_WALLPAPER` to the session's `environment` file and restarts `swaybg` |
 | Monitors | `wlr-randr` (wlr-output-management) applies changes; `~/.config/kanshi/config` and `kanshi` keep them |
-| Natural scrolling, pointer speed | `koon-settings` edits the `<libinput>` block of labwc's `rc.xml` and runs `labwc --reconfigure` |
+| Natural scrolling, pointer speed | `koon-settings` edits `[input]` of `wayfire.ini` (Wayfire applies it at once) |
 | System tray | StatusNotifierItem: `koon-panel` owns `org.kde.StatusNotifierWatcher` on the session bus; menus come from `com.canonical.dbusmenu` |
-| Language, keyboard layout | `koon-welcome` (language and layout) and `koon-settings` (layout) write `LANG` / `XKB_DEFAULT_LAYOUT` to labwc's `environment` file and run `labwc --reconfigure` |
+| Language, keyboard layout | `koon-welcome` (language and layout) and `koon-settings` (layout) write `LANG` / `XKB_DEFAULT_LAYOUT` to the session's `environment` file and the layout to `[input] xkb_layout` of `wayfire.ini` (live) |
 | Screen lock | `koon-lock`: `ext-session-lock-v1` + PAM service `koon-lock` |
 | Login | `koon-greeter` ↔ greetd over `$GREETD_SOCK` |
-| Active window, running apps | `zwlr_foreign_toplevel_manager_v1` (supported by labwc) |
-| Workspace pills | `ext_workspace_manager_v1` (labwc ≥ 0.9); hidden when the compositor lacks it |
+| Active window, running apps | `zwlr_foreign_toplevel_manager_v1` (Wayfire's `foreign-toplevel` plugin) |
+| Workspace pills | `ext_workspace_manager_v1`; hidden when the compositor lacks it (Wayfire 0.11 does) |
 | Launcher history | `~/.local/state/koon-shell/launcher-history.json` (`$XDG_STATE_HOME`) |
-| Log out | `labwc --exit` |
+| Log out | SIGTERM to Wayfire (`$KOON_WAYFIRE_PID`) |
+| Light mode | software rendering or the `power-saver` profile: faster shell animations, no dock wave, Wayfire blur and window animations off |
 
 ## Requirements
 
@@ -191,7 +201,8 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 
 | Package | Used for | Needed? |
 |---|---|---|
-| `labwc` (≥ 0.8) | compositor; it also hosts the greeter | yes |
+| `wayfire` (≥ 0.9) | compositor; it also hosts the greeter | yes |
+| `pixdecor`, `wayfire-plugin-winshadows` | rounded window corners and shadows (used when installed) | optional |
 | PAM (`libpam0g` / `pam`) | `koon-lock` password check (present on every distribution) | yes |
 | Mesa (Vulkan or GL) | GPU rendering. Without it, the software renderer (tiny-skia) is used | recommended |
 | `wireplumber` (`wpctl`) or `pulseaudio-utils` (`pactl`) | volume and output devices | recommended |
@@ -215,7 +226,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | `zenity` or `kdialog` | **Choose file…** for the wallpaper in `koon-settings` (a path can always be typed) | optional |
 | `pciutils` (`lspci`) | graphics card names on the About page (falls back to the vendor) | optional |
 | `bazaar`, `gnome-software` or `plasma-discover` | **Open software centre** in `koon-welcome` (otherwise only the Flathub link is shown) | optional |
-| Papirus / Adwaita / Breeze icon theme | app icons (`hicolor` and `pixmaps` are used as fallbacks) | recommended |
+| Papirus / Adwaita / Breeze icon theme | app icons: the GTK icon theme (`gtk-icon-theme-name`) and the themes it inherits are searched first, `hicolor` and `pixmaps` are fallbacks | recommended |
 
 `mako`, `swaylock` and SDDM are no longer needed.
 
@@ -230,9 +241,9 @@ cargo test --workspace
 
 ## Trying it out
 
-### 1. Nested labwc window (recommended)
+### 1. Nested Wayfire window (recommended)
 
-Inside an existing Wayland session (GNOME, KDE, Sway…), labwc opens as a **nested** window. The session script notices it is running from a source checkout:
+Inside an existing Wayland session (GNOME, KDE, Sway…), Wayfire opens as a **nested** window. The session script notices it is running from a source checkout:
 
 ```sh
 cargo build            # or --release
@@ -242,8 +253,8 @@ cargo build            # or --release
 From a checkout, the script:
 
 - puts `target/release` and `target/debug` first on `PATH`;
-- generates a throwaway labwc config from `assets/labwc/` in `$XDG_RUNTIME_DIR/koon-dev/labwc`, so your `~/.config` is never touched;
-- starts labwc, then runs and supervises `koon-panel`, `koon-dock` and `koon-notify` inside it (restarting them if they crash);
+- generates a throwaway Wayfire config from `assets/wayfire/` in `$XDG_RUNTIME_DIR/koon-dev/wayfire`, so your `~/.config` is never touched;
+- starts Wayfire, whose `[autostart]` runs and supervises `koon-panel`, `koon-dock` and `koon-notify` inside it (restarting them if they crash);
 - opens `koon-welcome` unless `~/.config/koon/welcome-shown` exists. Its language and keyboard settings go to the throwaway config;
 - logs to `$XDG_RUNTIME_DIR/koon-desktop.log`.
 
@@ -251,7 +262,7 @@ The host compositor may capture `Super` in a nested window. Use `Alt+Space` for 
 
 ### 2. Single components
 
-Each component runs on any compositor with `wlr-layer-shell` (labwc, Sway, Hyprland, Wayfire, KDE Plasma):
+Each component runs on any compositor with `wlr-layer-shell` (Wayfire, Sway, Hyprland, labwc, KDE Plasma):
 
 ```sh
 RUST_LOG=debug cargo run -p koon-launcher
@@ -264,7 +275,7 @@ cargo run -p koon-welcome                  # welcome window (a normal window, an
 cargo run -p koon-settings -- --page dock  # settings (a normal window, any compositor)
 ```
 
-> **Careful with `koon-lock`:** it really locks your session, and you unlock it with your real password. Try it inside a nested labwc first (`Super+L`).
+> **Careful with `koon-lock`:** it really locks your session, and you unlock it with your real password. Try it inside a nested Wayfire first (`Super+L`).
 
 > GNOME (Mutter) supports neither `wlr-layer-shell` nor `ext-session-lock-v1`. Use method 1 there.
 
@@ -282,12 +293,12 @@ Log out and pick **Kōon Desktop** on your login screen. To uninstall: `sudo scr
 ```sh
 sudo apt install greetd            # Fedora: sudo dnf install greetd
 sudo cp /usr/share/koon-shell/greeter/greetd.toml /etc/greetd/config.toml
-sudo cp /usr/share/koon/labwc-greeter.xml /etc/greetd/labwc-greeter.xml
+sudo cp /usr/share/koon/wayfire-greeter.ini /etc/greetd/wayfire-greeter.ini
 # set `user` in that file to your distribution's greeter account, then:
 sudo systemctl disable sddm gdm 2>/dev/null; sudo systemctl enable greetd
 ```
 
-greetd runs `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter`. That labwc config is locked down: none of labwc's default shortcuts (terminal, root menu, window switcher…) work on the login screen. After a successful login the greeter ends labwc and greetd starts the chosen session. The greeter has no user config of its own, so it reads `[greeter]` from `/etc/xdg/koon/shell.toml`.
+greetd runs `wayfire -c /etc/greetd/wayfire-greeter.ini` (with `KOON_WAYFIRE_PID` set), whose `[autostart]` starts `koon-greeter`. That config loads only the `autostart` plugin, so no shortcut (terminal, window switcher, expo…) works on the login screen. After a successful login the greeter ends Wayfire and greetd starts the chosen session. The greeter has no user config of its own, so it reads `[greeter]` from `/etc/xdg/koon/shell.toml`.
 
 ## Install layout
 
@@ -296,20 +307,19 @@ With `--prefix /usr`, `scripts/install.sh` installs:
 ```
 /usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome,koon-settings}
 /usr/bin/start-koon-desktop
-/usr/share/wayland-sessions/koon-desktop.desktop
-/usr/share/koon-shell/labwc/{rc.xml,autostart,environment,menu.xml,themerc}
+/usr/share/wayland-sessions/koon-shell.desktop
+/usr/share/koon-shell/wayfire/{wayfire.ini,autostart,environment}
 /usr/share/koon-shell/shell.toml
 /usr/share/koon-shell/greeter/greetd.toml
-/usr/share/koon/labwc-greeter.xml          # greeter kiosk config; copy to /etc/greetd/
+/usr/share/koon/wayfire-greeter.ini        # greeter kiosk config; copy to /etc/greetd/
 /usr/share/applications/{koon-welcome,koon-settings}.desktop
-/usr/share/themes/Koon-Dark/labwc/themerc
 /usr/share/icons/hicolor/scalable/apps/koon-logo.svg
 /usr/share/licenses/koon-shell/LICENSE
 /usr/share/doc/koon-shell/{README.md,README.tr.md}
 /etc/pam.d/koon-lock                       # --sysconfdir, default /etc
 ```
 
-On first login, `start-koon-desktop` copies `/usr/share/koon-shell/labwc/` to `~/.config/koon/labwc/`, renaming `themerc` to `themerc-override`. Later logins use your copy. Delete that folder to return to the defaults.
+On first login, `start-koon-desktop` copies `/usr/share/koon-shell/wayfire/` to `~/.config/koon/wayfire/` (switching to `pixdecor` / `winshadows` when they are installed, and keeping the old labwc `environment`). Later logins use your copy. Delete that folder to return to the defaults.
 
 ## koon-apps integration
 
@@ -325,9 +335,9 @@ The shell works with the [koon-apps](https://github.com/egehansimarikk/koon-apps
 
 `koon-perf`, `koon-audio` and `koon-hub` serve D-Bus only while their window is open, so their badges appear then (the last update count stays after `koon-hub` closes). The GPU mode is switched in `koon-perf`; the shell only displays it.
 
-labwc does not run XDG autostart, so the session's `autostart` starts `koon-clip --daemon` and `koon-wall --restore` when they are installed. A wallpaper saved by `koon-wall` replaces the one chosen in Kōon Settings at login; window decorations keep the sky accent and the lock screen keeps `KOON_WALLPAPER`.
+Wayfire does not run XDG autostart, so the session's `autostart` starts `koon-clip --daemon` and `koon-wall --restore` when they are installed. A wallpaper saved by `koon-wall` replaces the one chosen in Kōon Settings at login; window decorations keep the sky accent and the lock screen keeps `KOON_WALLPAPER`.
 
-**Upgrading:** `~/.config/koon/labwc/rc.xml` and `autostart` are copied only on first login. Merge the new lines from `/usr/share/koon-shell/labwc/` into your copies. An existing `accent = "sky"` stays sky; set `accent = "auto"` to follow the wallpaper.
+**Upgrading:** `~/.config/koon/wayfire/wayfire.ini` and `autostart` are copied only on first login. Merge the new lines from `/usr/share/koon-shell/wayfire/` into your copies. An existing `accent = "sky"` stays sky; set `accent = "auto"` to follow the wallpaper.
 
 ## Monitor layout
 
@@ -335,7 +345,7 @@ labwc does not run XDG autostart, so the session's `autostart` starts `koon-clip
 
 Only the section between the `koon-settings` marker lines is rewritten, with one profile per set of connected monitors; your own profiles stay. That section sits at the top, so it wins over a hand-written profile for the same monitors.
 
-On an existing install, add `command -v kanshi >/dev/null 2>&1 && kanshi >/dev/null 2>&1 &` to `~/.config/koon/labwc/autostart`.
+The default `~/.config/koon/wayfire/autostart` already starts it.
 
 ## Configuration
 
@@ -364,7 +374,8 @@ show_volume = true
 status_interval_secs = 3
 
 [dock]
-pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop", "kitty.desktop"]
+# "a|b": pin the first installed alternative (one browser, whichever exists)
+pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop|org.mozilla.firefox.desktop|chromium.desktop", "kitty.desktop"]
 icon_size = 44
 exclusive = true
 intelli_hide = false            # hide while a maximised/fullscreen window is focused
@@ -393,13 +404,13 @@ clock_format = "%H:%M"
 date_format = "%A, %e %B"
 
 [greeter]                       # read from /etc/xdg/koon/shell.toml
-default_session = "koon-desktop"
+default_session = "koon-shell"
 wallpaper = ""
 ```
 
-Environment variables: `KOON_ICON_THEME`, `KOON_WALLPAPER`, `TERMINAL`, `RUST_LOG`. You can put them in `~/.config/koon/labwc/environment`.
+Environment variables: `KOON_ICON_THEME` (icon theme; overrides the GTK one), `KOON_WALLPAPER`, `TERMINAL`, `RUST_LOG`. You can put them in `~/.config/koon/wayfire/environment` (read at login).
 
-### Keyboard shortcuts (`rc.xml`)
+### Keyboard shortcuts (`wayfire.ini`)
 
 | Shortcut | Action |
 |---|---|
@@ -410,18 +421,21 @@ Environment variables: `KOON_ICON_THEME`, `KOON_WALLPAPER`, `TERMINAL`, `RUST_LO
 | `Super+Enter` | Terminal (`kitty`, or `$TERMINAL`) |
 | `Super+E` | File manager (`nautilus`; home folder via `xdg-open` without it) |
 | `Super+Q` | Close window |
-| `Super+↑` / `Super+↓` | Maximise / minimise |
+| `Super+↑` / `Super+↓` | Maximise / restore |
 | `Super+←` / `Super+→` | Snap left / right |
-| `Super+F` | Fullscreen |
+| `Super+F` / `Super+H` / `Super+D` | Fullscreen / minimise / show the desktop |
 | `Super+1…4`, `Super+Shift+1…4` | Go to workspace / move window there |
-| `Alt+Tab` | Window switcher (labwc default) |
-| `Alt+Shift+Space` | Window menu |
+| `Super+Ctrl+←/→` (`+Shift`: with the window) | Previous / next workspace |
+| `Alt+Tab` | 3D window switcher (`switcher`); `Alt+Esc` quick switch |
+| `Super+Tab` | All workspaces (`expo`) |
+| `Super+W` / `Super+Shift+W` | Windows of this workspace / of all workspaces (`scale`) |
+| `Super`+drag / `Super`+right-drag | Move / resize a window |
+| `Ctrl+Alt`+drag | Rotate the workspace cube |
 | Volume and brightness keys | `koon-panel --ctl …`: changes the level and shows the OSD |
 | Mic mute key | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` |
 | `Print` / `Shift+Print` | Region / full-screen screenshot (`koon-capture`; without it `Print` is `grim -g "$(slurp)" - \| satty -f -`) |
 | `Super+V` | Clipboard history (`koon-clip --toggle`; without it a `cliphist` picker in fuzzel / wofi / bemenu) |
 | `Super+Shift+R` | Save the instant replay (`koon-capture --save-replay`; the replay buffer must be running) |
-| `Super+Ctrl+R` | Reload the labwc config |
 
 ### Panel remote control
 
@@ -456,7 +470,7 @@ modules:
   - type: dnf            # or your image's package module (rpm-ostree, …)
     install:
       packages:
-        - labwc
+        - wayfire
         - greetd
         - swaybg
         - swayidle
@@ -480,7 +494,7 @@ modules:
         && rm /tmp/koon-shell.tar.gz
       # Kōon login screen (adjust `user` to the image's greeter account)
       - cp /usr/share/koon-shell/greeter/greetd.toml /etc/greetd/config.toml
-      - cp /usr/share/koon/labwc-greeter.xml /etc/greetd/labwc-greeter.xml
+      - cp /usr/share/koon/wayfire-greeter.ini /etc/greetd/wayfire-greeter.ini
 
   - type: systemd
     system:
@@ -488,7 +502,7 @@ modules:
         - greetd.service
 ```
 
-After this, **Kōon Desktop** appears as a session (`/usr/share/wayland-sessions/koon-desktop.desktop`) and greetd shows the Kōon login screen. To set system-wide defaults (including `[greeter]`), add `/etc/xdg/koon/shell.toml` to the image. It is read before `/usr/share/koon-shell/shell.toml`.
+After this, **Kōon Desktop** appears as a session (`/usr/share/wayland-sessions/koon-shell.desktop`) and greetd shows the Kōon login screen. To set system-wide defaults (including `[greeter]`), add `/etc/xdg/koon/shell.toml` to the image. It is read before `/usr/share/koon-shell/shell.toml`.
 
 > Release binaries are built on `ubuntu-24.04` (glibc 2.39). The target image needs at least that glibc version, which current Fedora-based images meet.
 
@@ -522,7 +536,10 @@ koon-shell/
 │   │   ├── locale.rs             # localised dates
 │   │   ├── toplevel.rs           # wlr-foreign-toplevel tracking
 │   │   ├── workspace.rs          # ext-workspace-v1 tracking
-│   │   ├── setup.rs              # session environment, wallpaper, libinput, welcome flag
+│   │   ├── setup.rs              # session environment, wallpaper, pointer, welcome flag
+│   │   ├── wayfire.rs            # wayfire.ini editing, log out, light effects
+│   │   ├── keybinds.rs           # wayfire.ini shortcuts (list, rebind)
+│   │   ├── perf.rs               # light mode (software rendering, power-saver)
 │   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,shell,tray}.rs
 │   ├── koon-panel/src/{main,quick_settings,tray,osd,ctl}.rs
 │   ├── koon-dock/src/main.rs
@@ -533,10 +550,10 @@ koon-shell/
 │   ├── koon-welcome/src/{main,strings}.rs
 │   └── koon-settings/src/{main,pages,strings}.rs
 ├── assets/
-│   ├── session/{start-koon-desktop,koon-desktop.desktop,koon-welcome.desktop}
+│   ├── session/{start-koon-desktop,koon-shell.desktop,koon-welcome.desktop}
 │   ├── applications/koon-settings.desktop
-│   ├── labwc/{rc.xml,autostart,environment,menu.xml,themerc}
-│   ├── greeter/{greetd.toml,labwc-greeter.xml}
+│   ├── wayfire/{wayfire.ini,autostart,environment}
+│   ├── greeter/{greetd.toml,wayfire-greeter.ini}
 │   ├── pam/koon-lock
 │   ├── config/shell.toml
 │   └── icons/koon-logo.svg
@@ -547,7 +564,8 @@ koon-shell/
 ## Known limitations and roadmap
 
 - The panel and dock open only on the **active monitor** (pin with `koon-panel --output <name>`). Multi-monitor support is planned.
-- The lock screen and greeter draw the wallpaper under a dark scrim. There's no real blur yet.
+- The lock screen and greeter draw the wallpaper under a dark scrim (session-lock and greeter surfaces get no compositor blur).
+- Wayfire 0.11 lacks `ext-workspace-v1`, so the panel's workspace pills are hidden in the Kōon session. The core `decoration` plugin has no rounded corners; install `pixdecor` for them.
 - Notification and album art only load from local files. Images from `http(s)` URLs show a placeholder.
 - The greeter shows the keyboard layout but can't switch it yet. Set the layout with `XKB_DEFAULT_LAYOUT` or `localectl`.
 - The tray menu opens in the top-right corner, not under its icon, and submenus are shown inline (indented). XEmbed tray icons (old X11 apps) aren't supported.

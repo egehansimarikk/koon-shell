@@ -1,9 +1,13 @@
 //! Icons: a handful of built-in symbolic SVGs for shell chrome, plus a small
 //! freedesktop icon-theme resolver for application icons.
 //!
-//! The resolver is deliberately simple (no `index.theme` parsing): it probes
-//! the common directory layouts of popular themes and falls back to
-//! `hicolor` and `/usr/share/pixmaps`. Results are cached per process.
+//! Themes are searched in order: `$KOON_ICON_THEME`, the GTK icon theme
+//! (`gtk-icon-theme-name` in `~/.config/gtk-{4,3}.0/settings.ini`), the
+//! themes they inherit from (`Inherits=` in `index.theme`), a few popular
+//! themes and `hicolor`, then `/usr/share/pixmaps`. Inside a theme the
+//! directories come from its `index.theme` (so layouts like WhiteSur's
+//! `apps/scalable` are found); themes without one are probed with the common
+//! layouts. Results are cached per process.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -292,15 +296,160 @@ fn icon_base_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn themes() -> Vec<String> {
-    let mut themes = Vec::new();
-    if let Ok(t) = std::env::var("KOON_ICON_THEME")
-        && !t.is_empty()
-    {
-        themes.push(t);
+/// Theme names in search order (computed once per process).
+fn themes() -> &'static [String] {
+    static THEMES: OnceLock<Vec<String>> = OnceLock::new();
+    THEMES.get_or_init(|| {
+        let mut wanted = Vec::new();
+        if let Ok(t) = std::env::var("KOON_ICON_THEME")
+            && !t.is_empty()
+        {
+            wanted.push(t);
+        }
+        wanted.extend(gtk_icon_theme());
+        wanted.extend(FALLBACK_THEMES.iter().map(|s| s.to_string()));
+        let bases = icon_base_dirs();
+        theme_chain(wanted, |name| {
+            bases
+                .iter()
+                .find_map(|b| std::fs::read_to_string(b.join(name).join("index.theme")).ok())
+                .map(|data| parse_index(&data).inherits)
+                .unwrap_or_default()
+        })
+    })
+}
+
+/// `wanted` with each theme followed by what it inherits (breadth-first,
+/// no duplicates); `hicolor` always comes last, as the spec requires.
+fn theme_chain(wanted: Vec<String>, inherits: impl Fn(&str) -> Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut queue: std::collections::VecDeque<String> = wanted.into();
+    while let Some(name) = queue.pop_front() {
+        if name == "hicolor" || out.contains(&name) {
+            continue;
+        }
+        queue.extend(inherits(&name));
+        out.push(name);
     }
-    themes.extend(FALLBACK_THEMES.iter().map(|s| s.to_string()));
-    themes
+    out.push("hicolor".into());
+    out
+}
+
+/// The icon theme chosen in the GTK settings, if any.
+fn gtk_icon_theme() -> Option<String> {
+    let config = crate::config::config_home();
+    ["gtk-4.0", "gtk-3.0"].iter().find_map(|dir| {
+        let data = std::fs::read_to_string(config.join(dir).join("settings.ini")).ok()?;
+        data.lines().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            let value = value.trim().trim_matches('"');
+            (key.trim() == "gtk-icon-theme-name" && !value.is_empty()).then(|| value.to_string())
+        })
+    })
+}
+
+/// The parts of an `index.theme` the resolver uses.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct ThemeIndex {
+    inherits: Vec<String>,
+    /// `Directories=` (and `ScaledDirectories=`) with their nominal size;
+    /// `None` for scalable ones.
+    dirs: Vec<(String, Option<u16>)>,
+}
+
+fn parse_index(data: &str) -> ThemeIndex {
+    let mut index = ThemeIndex::default();
+    let mut listed: Vec<String> = Vec::new();
+    let mut sizes: HashMap<String, (Option<u16>, bool)> = HashMap::new();
+    let mut section = String::new();
+    for line in data.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.to_string();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        let list = || {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(String::from)
+        };
+        if section == "Icon Theme" {
+            match key {
+                "Inherits" => index.inherits = list().collect(),
+                "Directories" | "ScaledDirectories" => listed.extend(list()),
+                _ => {}
+            }
+        } else {
+            let entry = sizes.entry(section.clone()).or_insert((None, false));
+            match key {
+                "Size" => entry.0 = value.parse().ok(),
+                "Type" => entry.1 = value.eq_ignore_ascii_case("Scalable"),
+                _ => {}
+            }
+        }
+    }
+    for dir in listed {
+        let (size, scalable) = sizes.get(&dir).copied().unwrap_or_default();
+        let scalable = scalable || dir.split('/').any(|c| c == "scalable");
+        if !index.dirs.iter().any(|(d, _)| *d == dir) {
+            index.dirs.push((dir, if scalable { None } else { size }));
+        }
+    }
+    index
+}
+
+/// Sub-directories of a theme with this `index` to probe for `contexts`,
+/// best first: per context scalable, then the closest size that is not
+/// smaller, then smaller ones, symbolic last.
+fn index_subdirs(index: &ThemeIndex, size: u16, contexts: &[&str]) -> Vec<String> {
+    let rank = |dir: &str, s: Option<u16>| match s {
+        _ if dir.split('/').any(|c| c == "symbolic") => (3, 0),
+        None => (0, 0),
+        Some(s) if s >= size => (1, s - size),
+        Some(s) => (2, size - s),
+    };
+    let mut out = Vec::new();
+    for ctx in contexts {
+        let mut dirs: Vec<(&str, (u8, u16))> = index
+            .dirs
+            .iter()
+            .filter(|(d, _)| {
+                d.split('/')
+                    .any(|c| c == *ctx || c.strip_suffix("@2x") == Some(ctx))
+            })
+            .map(|(d, s)| (d.as_str(), rank(d, *s)))
+            .collect();
+        dirs.sort_by_key(|(_, r)| *r);
+        out.extend(dirs.into_iter().map(|(d, _)| d.to_string()));
+    }
+    out
+}
+
+/// The directories to probe inside `theme_dir`, from its `index.theme`
+/// (cached) or, without one, the common layouts.
+fn subdirs_for(theme_dir: &Path, size: u16, contexts: &[&str]) -> Vec<String> {
+    type Cache = Mutex<HashMap<PathBuf, Option<ThemeIndex>>>;
+    static INDEXES: OnceLock<Cache> = OnceLock::new();
+    let cache = INDEXES.get_or_init(Default::default);
+    let index = cache.lock().ok().and_then(|mut c| {
+        c.entry(theme_dir.to_path_buf())
+            .or_insert_with(|| {
+                std::fs::read_to_string(theme_dir.join("index.theme"))
+                    .ok()
+                    .map(|d| parse_index(&d))
+                    .filter(|i| !i.dirs.is_empty())
+            })
+            .clone()
+    });
+    match index {
+        Some(index) => index_subdirs(&index, size, contexts),
+        None => theme_subdirs(size, contexts),
+    }
 }
 
 /// Icon-theme contexts probed by [`lookup`] (application icons).
@@ -348,16 +497,14 @@ fn lookup_uncached(name: &str, size: u16, contexts: &[&str]) -> Option<PathBuf> 
         .or_else(|| name.strip_suffix(".xpm"))
         .unwrap_or(name);
 
-    let subdirs = theme_subdirs(size, contexts);
-
     let bases = icon_base_dirs();
     for theme in themes() {
         for base in &bases {
-            let theme_dir = base.join(&theme);
+            let theme_dir = base.join(theme);
             if !theme_dir.is_dir() {
                 continue;
             }
-            for sub in &subdirs {
+            for sub in &subdirs_for(&theme_dir, size, contexts) {
                 for ext in ["svg", "png"] {
                     let candidate = theme_dir.join(sub).join(format!("{stem}.{ext}"));
                     if candidate.is_file() {
@@ -405,6 +552,7 @@ fn theme_subdirs(size: u16, contexts: &[&str]) -> Vec<String> {
             subdirs.push(format!("{s}x{s}/{ctx}")); // hicolor, Papirus, Adwaita
             subdirs.push(format!("{ctx}/{s}")); // breeze
         }
+        subdirs.push(format!("{ctx}/scalable")); // WhiteSur, Tela
         subdirs.push(format!("symbolic/{ctx}"));
     }
     subdirs
@@ -423,6 +571,37 @@ fn preferred_sizes(size: u16) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const INDEX: &str = "[Icon Theme]\nName=WhiteSur-dark\nInherits=WhiteSur,hicolor\n\
+        Directories=apps/22,apps/scalable,apps/symbolic,status/16,48x48/apps\n\n\
+        [apps/22]\nSize=22\nContext=Applications\n\n\
+        [apps/scalable]\nSize=48\nType=Scalable\nMinSize=16\nMaxSize=512\n\n\
+        [apps/symbolic]\nSize=16\nType=Scalable\n\n\
+        [48x48/apps]\nSize=48\n\n[status/16]\nSize=16\n";
+
+    #[test]
+    fn index_theme_directories_and_inherits() {
+        let index = parse_index(INDEX);
+        assert_eq!(index.inherits, ["WhiteSur", "hicolor"]);
+        assert_eq!(
+            index_subdirs(&index, 44, &["apps"]),
+            ["apps/scalable", "48x48/apps", "apps/22", "apps/symbolic"]
+        );
+        assert_eq!(index_subdirs(&index, 16, &["status"]), ["status/16"]);
+    }
+
+    #[test]
+    fn theme_chain_follows_inherits_with_hicolor_last() {
+        let chain = theme_chain(
+            vec!["WhiteSur-dark".into(), "Papirus".into()],
+            |name| match name {
+                "WhiteSur-dark" => vec!["hicolor".into(), "breeze".into()],
+                "breeze" => vec!["hicolor".into()],
+                _ => Vec::new(),
+            },
+        );
+        assert_eq!(chain, ["WhiteSur-dark", "Papirus", "breeze", "hicolor"]);
+    }
 
     #[test]
     fn size_preference_prefers_exact_then_larger() {

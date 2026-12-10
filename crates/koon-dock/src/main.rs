@@ -202,6 +202,8 @@ impl CellAnim {
     /// Point the wave at `strength` (0 = rest); `leaving` springs back
     /// with a soft bounce instead of tracking.
     fn aim_wave(&mut self, strength: f32, leaving: bool) {
+        // Light mode: no magnification (the hover tint still shows).
+        let strength = if anim::light() { 0.0 } else { strength };
         self.wave.respring(if leaving {
             spring::SETTLE
         } else {
@@ -217,6 +219,13 @@ impl CellAnim {
 
     fn lift(&self) -> f32 {
         -WAVE_LIFT * self.wave.value() + self.hop()
+    }
+
+    /// Launch feedback: hop + accent flash (skipped in light mode).
+    fn launch(&mut self) {
+        if !anim::light() {
+            self.bounce.restart(0.0, 1.0);
+        }
     }
 
     /// Vertical hop of the launch bounce (negative = up).
@@ -292,6 +301,13 @@ impl Geometry {
     }
 }
 
+/// The pins file, or `[dock].pinned` with its alternatives resolved
+/// against the installed entries.
+fn load_pins(config: &Config, entries: &[DesktopEntry]) -> Vec<String> {
+    let pins = dock_pins::load().unwrap_or_else(|| config.dock.pinned.clone());
+    dock_pins::resolve(&pins, |id| entries.iter().any(|e| e.id == id))
+}
+
 fn menu_height(rows: usize) -> f32 {
     2.0 * MENU_PADDING + rows as f32 * MENU_ROW
 }
@@ -322,6 +338,8 @@ enum Message {
     OpenLauncher,
     /// `org.koon.Shell.ReloadConfig` (koon-settings saved something).
     ReloadConfig,
+    /// Light mode turned on or off ([`koon_core::perf`]).
+    Light(bool),
 }
 
 struct Dock {
@@ -357,7 +375,7 @@ struct Dock {
 
 impl Dock {
     fn create(config: Config, entries: Arc<Vec<DesktopEntry>>) -> Self {
-        let pin_ids = dock_pins::load().unwrap_or_else(|| config.dock.pinned.clone());
+        let pin_ids = load_pins(&config, &entries);
         let mut dock = Dock {
             config,
             entries,
@@ -395,6 +413,7 @@ impl Dock {
             Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
             Subscription::run(koon_core::dbus::shell::reload_stream)
                 .map(|()| Message::ReloadConfig),
+            Subscription::run(koon_core::perf::stream).map(Message::Light),
             anim::frames(self.animating(), Message::Frame),
             event::listen_with(|event, _status, _id| match event {
                 Event::Mouse(mouse::Event::CursorLeft) => Some(Message::PointerLeft),
@@ -816,7 +835,7 @@ impl Dock {
             (MenuAction::NewWindow, AppKey::Entry(idx)) => {
                 let entry = &self.entries[*idx];
                 match koon_core::launch::launch_entry(entry, &self.config.terminal) {
-                    Ok(()) => self.anims.entry(key).or_default().bounce.restart(0.0, 1.0),
+                    Ok(()) => self.anims.entry(key).or_default().launch(),
                     Err(err) => log::error!("failed to launch {}: {err}", entry.id),
                 }
             }
@@ -854,7 +873,7 @@ impl Dock {
             // Icons are rasterised at the configured size.
             self.icons.clear();
         }
-        self.pin_ids = dock_pins::load().unwrap_or_else(|| config.dock.pinned.clone());
+        self.pin_ids = load_pins(&config, &self.entries);
         self.config = config;
         self.resolve_pins();
         self.refresh_icons();
@@ -918,8 +937,7 @@ impl Dock {
             Message::Pressed(key) => {
                 let close = self.close_menu();
                 if self.activate_or_launch(&key) {
-                    // Launch feedback: hop + accent flash.
-                    self.anims.entry(key).or_default().bounce.restart(0.0, 1.0);
+                    self.anims.entry(key).or_default().launch();
                 }
                 close
             }
@@ -1010,6 +1028,17 @@ impl Dock {
                 Task::none()
             }
             Message::ReloadConfig => self.reload_config(),
+            Message::Light(on) => {
+                anim::set_light(on);
+                if on {
+                    // Settle any wave or bounce in flight.
+                    for a in self.anims.values_mut() {
+                        a.wave.snap(0.0);
+                        a.bounce.snap(1.0);
+                    }
+                }
+                Task::none()
+            }
             Message::OpenLauncher => {
                 if let Err(err) = koon_core::launch::spawn_shell("koon-launcher", None) {
                     log::error!("cannot start koon-launcher: {err}");

@@ -41,17 +41,14 @@ binaries=(koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter 
 # source → destination (relative to $root), and mode
 manifest=(
     "assets/session/start-koon-desktop|bin/start-koon-desktop|755"
-    "assets/session/koon-desktop.desktop|share/wayland-sessions/koon-desktop.desktop|644"
-    "assets/labwc/rc.xml|share/koon-shell/labwc/rc.xml|644"
-    "assets/labwc/autostart|share/koon-shell/labwc/autostart|644"
-    "assets/labwc/environment|share/koon-shell/labwc/environment|644"
-    "assets/labwc/menu.xml|share/koon-shell/labwc/menu.xml|644"
-    "assets/labwc/themerc|share/koon-shell/labwc/themerc|644"
-    "assets/labwc/themerc|share/themes/Koon-Dark/labwc/themerc|644"
+    "assets/session/koon-shell.desktop|share/wayland-sessions/koon-shell.desktop|644"
+    "assets/wayfire/wayfire.ini|share/koon-shell/wayfire/wayfire.ini|644"
+    "assets/wayfire/autostart|share/koon-shell/wayfire/autostart|644"
+    "assets/wayfire/environment|share/koon-shell/wayfire/environment|644"
     "assets/config/shell.toml|share/koon-shell/shell.toml|644"
     "assets/kitty/kitty.conf|share/koon-shell/kitty/kitty.conf|644"
     "assets/greeter/greetd.toml|share/koon-shell/greeter/greetd.toml|644"
-    "assets/greeter/labwc-greeter.xml|share/koon/labwc-greeter.xml|644"
+    "assets/greeter/wayfire-greeter.ini|share/koon/wayfire-greeter.ini|644"
     "assets/session/koon-welcome.desktop|share/applications/koon-welcome.desktop|644"
     "assets/applications/koon-settings.desktop|share/applications/koon-settings.desktop|644"
     "assets/icons/koon-logo.svg|share/icons/hicolor/scalable/apps/koon-logo.svg|644"
@@ -77,9 +74,8 @@ if (( uninstall )); then
         rm -fv "$etc_root/$dst"
     done
     rmdir --ignore-fail-on-non-empty \
-        "$root/share/koon-shell/labwc" "$root/share/koon-shell/greeter" "$root/share/koon-shell" \
+        "$root/share/koon-shell/wayfire" "$root/share/koon-shell/greeter" "$root/share/koon-shell" \
         "$root/share/koon" \
-        "$root/share/themes/Koon-Dark/labwc" "$root/share/themes/Koon-Dark" \
         "$root/share/licenses/koon-shell" "$root/share/doc/koon-shell" 2>/dev/null || true
     exit 0
 fi

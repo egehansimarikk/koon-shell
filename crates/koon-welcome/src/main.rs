@@ -3,9 +3,10 @@
 //! Three pages, reachable through the tab bar or Back / Next:
 //!
 //! 1. **Language & Keyboard**: writes `LANG` and `XKB_DEFAULT_LAYOUT` to the
-//!    labwc session environment file and asks labwc to reconfigure, which
-//!    switches the keyboard layout at once (the language needs a new login).
-//! 2. **Shortcuts**: the desktop's key bindings (from `assets/labwc/rc.xml`).
+//!    session environment file and the layout to `wayfire.ini`, which
+//!    Wayfire applies at once (the language needs a new login).
+//! 2. **Shortcuts**: the desktop's key bindings (from
+//!    `assets/wayfire/wayfire.ini`).
 //! 3. **System & Drivers**: enrolls the Secure Boot (MOK) key used by the
 //!    NVIDIA modules (`ujust enroll-secure-boot-key` in a terminal; the
 //!    Kōon OS MOK password is `koonos`) and opens the software centre or
@@ -281,9 +282,6 @@ impl Welcome {
                 return Task::perform(setup::write_environment(vars), Message::Applied);
             }
             Message::Applied(Ok(path)) => {
-                if let Err(err) = setup::reconfigure_labwc() {
-                    log::warn!("labwc --reconfigure failed: {err}");
-                }
                 self.save = SaveState::Saved(path);
             }
             Message::Applied(Err(err)) => {

@@ -43,7 +43,7 @@
 
 use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::config::Motion as MotionMode;
@@ -78,8 +78,26 @@ pub fn motion() -> MotionMode {
     }
 }
 
+static LIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Switch light mode for this process (see [`crate::perf`]): animations run
+/// on the reduced-motion clock whatever `[appearance].motion` says, and
+/// [`light`] tells widgets to skip decorative motion.
+pub fn set_light(on: bool) {
+    LIGHT.store(on, Ordering::Relaxed);
+}
+
+/// Light mode is on: skip purely decorative motion (magnification waves,
+/// bounces), keep functional transitions.
+pub fn light() -> bool {
+    LIGHT.load(Ordering::Relaxed)
+}
+
 /// How fast animation time runs relative to the wall clock.
 pub fn time_scale() -> f32 {
+    if light() {
+        return 6.0;
+    }
     match motion() {
         MotionMode::Smooth => 1.0,
         MotionMode::Fast => 1.6,
@@ -1664,6 +1682,100 @@ impl Default for Popover {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Entrance transition
+// ---------------------------------------------------------------------------
+
+/// Length of an [`Entrance`].
+pub const ENTER: Duration = Duration::from_millis(130);
+
+/// Opening transition for surfaces that must never be drawn half
+/// transparent (the full-screen launcher, Quick Settings): the card slides
+/// a few pixels and scales `0.97 → 1.0` over [`ENTER`] with an ease-out
+/// curve, at full opacity from its first frame. A fading full-screen
+/// overlay reads as ghosting, so there is no fade, and no closing
+/// animation either: the surface goes in the update that closes it, which
+/// releases keyboard and pointer focus at once.
+#[derive(Debug, Clone)]
+pub struct Entrance {
+    t: Tween,
+    /// Started, waiting for the surface's first frame tick.
+    pending: bool,
+    /// [`Entrance::view`] has built the card since [`Entrance::start`]. In
+    /// a multi-surface daemon frame ticks come from every surface, so the
+    /// clock waits until this one is being drawn.
+    drawn: std::cell::Cell<bool>,
+}
+
+impl Entrance {
+    pub const SCALE: f32 = 0.97;
+
+    /// Settled (fully in place).
+    pub fn new() -> Self {
+        let mut t = Tween::new(1.0, ENTER, Easing::EaseOutCubic);
+        t.snap(1.0);
+        Self {
+            t,
+            pending: false,
+            drawn: std::cell::Cell::new(true),
+        }
+    }
+
+    /// Play it from the start for a newly opened surface. The clock starts
+    /// at the first frame tick, not now: a new layer surface takes a while
+    /// (configure, GPU surface) before it draws, and a clock started here
+    /// would already have run out, turning the slide into a jump.
+    pub fn start(&mut self) {
+        self.t.snap(0.0);
+        self.pending = true;
+        self.drawn.set(false);
+    }
+
+    pub fn tick(&mut self, now: Instant) -> bool {
+        if self.pending {
+            if !self.drawn.get() {
+                return true;
+            }
+            self.pending = false;
+            self.t.set_at(1.0, now);
+            return true;
+        }
+        self.t.tick(now)
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.pending || self.t.is_animating()
+    }
+
+    /// `0` = just opened, `1` = in place.
+    pub fn progress(&self) -> f32 {
+        self.t.value().clamp(0.0, 1.0)
+    }
+
+    /// Wrap the card: scaled around `origin` (fractions of its size) and
+    /// shifted by `shift_y` px at the start, both easing to nothing.
+    pub fn view<'a, Message: 'a>(
+        &self,
+        card: impl Into<Element<'a, Message>>,
+        origin: (f32, f32),
+        shift_y: f32,
+    ) -> Element<'a, Message> {
+        self.drawn.set(true);
+        let p = self.progress();
+        transform(card)
+            .origin(origin.0, origin.1)
+            .scale(lerp(Self::SCALE, 1.0, p))
+            .translate(0.0, lerp(shift_y, 0.0, p))
+            .into()
+    }
+}
+
+impl Default for Entrance {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1681,6 +1793,32 @@ mod tests {
             }
         }
         now.duration_since(start).as_secs_f32()
+    }
+
+    #[test]
+    fn entrance_is_quick_and_opaque() {
+        let mut e = Entrance::new();
+        assert!(!e.is_animating());
+        e.start();
+        assert!(e.is_animating());
+        // Ticks from other surfaces before this card is drawn don't count.
+        assert!(e.tick(Instant::now()));
+        assert!(e.progress() < 0.01);
+        let _ = e.view::<()>(iced::widget::Space::new(), (0.5, 0.5), 10.0);
+        // However late the first frame comes, the slide starts there.
+        let first = Instant::now() + Duration::from_millis(400);
+        assert!(e.tick(first));
+        assert!(e.progress() < 0.01, "already at {}", e.progress());
+        let mut now = first;
+        let step = Duration::from_millis(8);
+        while e.tick(now + step) {
+            now += step;
+            assert!(now.duration_since(first) < Duration::from_millis(200));
+        }
+        // 130 ms ease-out (± a frame; other tests may switch the process
+        // to the faster reduced-motion clock, which only shortens it).
+        assert!(now.duration_since(first) <= Duration::from_millis(140));
+        assert!((e.progress() - 1.0).abs() < 1e-3);
     }
 
     #[test]

@@ -18,8 +18,11 @@
 //! and [`QuickSettings::height`] adds them up the same way the view lays
 //! them out.
 //!
-//! Motion (all [`koon_core::anim`]): the card opens and closes with an
-//! [`anim::Popover`] spring; its height springs to every new content height
+//! Motion (all [`koon_core::anim`]): the card slides in over 130 ms
+//! ([`anim::Entrance`], ease-out, never translucent: a fading popover over
+//! moving content reads as ghosting) and closes instantly, its surface and
+//! catcher going in the same update as the close; its height springs to
+//! every new content height
 //! (the surface grows at once and shrinks only after the card has settled,
 //! so it is never resized per frame); the output list and the power menu
 //! unfold with [`anim::reveal`]; switching to the Wi-Fi / Bluetooth views
@@ -35,7 +38,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Padding, Task, mouse};
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings};
-use koon_core::anim::{self, Easing, Tween, spring};
+use koon_core::anim::{self, Easing, Entrance, Tween, spring};
 use koon_core::audio::{self, Sink, Volume};
 use koon_core::brightness;
 use koon_core::dbus::apps::Perf;
@@ -171,10 +174,12 @@ pub enum Hot {
     Slider(SliderKind),
 }
 
-/// Every tween of the Quick Settings card (the open/close transition lives
-/// in [`Panel::qs_pop`]).
+/// Every tween of the Quick Settings card (it opens with a short opaque
+/// slide and closes instantly).
 #[derive(Debug)]
 struct QsAnim {
+    /// Opening slide out of the panel (130 ms ease-out, no fade).
+    enter: Entrance,
     /// Card height in pixels, springing to [`QuickSettings::height`].
     card: Tween,
     /// Unfolding of the output-device list and of the power menu (0..1).
@@ -196,6 +201,7 @@ impl Default for QsAnim {
     fn default() -> Self {
         let state = || Tween::new(0.0, anim::QUICK, Easing::Smooth);
         Self {
+            enter: Entrance::new(),
             card: Tween::spring(0.0, spring::SMOOTH),
             sinks: Tween::spring(0.0, spring::SMOOTH),
             power: Tween::spring(0.0, spring::SMOOTH),
@@ -323,6 +329,28 @@ pub struct QuickSettings {
 }
 
 impl QuickSettings {
+    /// Take a periodic snapshot. A volume, brightness or output-device
+    /// query that fails once (`wpctl` busy, a sysfs read racing a change)
+    /// keeps the last known value: otherwise its section would vanish and
+    /// come back on the next refresh, and the card would collapse and
+    /// re-grow under the pointer.
+    fn apply_snapshot(&mut self, mut snapshot: Snapshot) {
+        let old = &self.data;
+        if snapshot.volume.is_none() {
+            snapshot.volume = old.volume;
+        }
+        if snapshot.brightness.is_none() {
+            snapshot.brightness = old.brightness;
+        }
+        if snapshot.sinks.is_empty() && snapshot.volume.is_some() {
+            snapshot.sinks = old.sinks.clone();
+        }
+        if snapshot.sample_rate.is_none() {
+            snapshot.sample_rate = old.sample_rate;
+        }
+        self.data = snapshot;
+    }
+
     fn needs_password(&self) -> bool {
         self.selected.is_some()
     }
@@ -430,7 +458,8 @@ impl QuickSettings {
 
     pub fn is_animating(&self) -> bool {
         let a = &self.anim;
-        a.card.is_animating()
+        a.enter.is_animating()
+            || a.card.is_animating()
             || a.sinks.is_animating()
             || a.power.is_animating()
             || a.view.is_animating()
@@ -442,6 +471,7 @@ impl QuickSettings {
     }
 
     pub fn tick(&mut self, now: Instant) {
+        self.anim.enter.tick(now);
         for t in self.anim.all_mut() {
             t.tick(now);
         }
@@ -652,26 +682,8 @@ impl Panel {
             settings: crate::catcher_settings(),
             id: catcher,
         });
-        self.qs_pop.open();
-
-        // Still fading out: bring that surface back instead of a new one.
-        if let Some(id) = self.qs_closing.take() {
-            self.qs_surface = Some(id);
-            let resize = (height != self.qs_height).then(|| {
-                self.qs_height = height;
-                Task::done(Message::SizeChange {
-                    id,
-                    size: (metrics::POPOVER_WIDTH, height),
-                })
-            });
-            return Task::batch(
-                [close_tray, catcher_task, Task::done(Message::QsRefresh)]
-                    .into_iter()
-                    .chain(resize),
-            );
-        }
-
         self.qs_height = height;
+        self.qs.anim.enter.start();
         let qs = iced::window::Id::unique();
         self.qs_surface = Some(qs);
         Task::batch([
@@ -694,44 +706,34 @@ impl Panel {
         ])
     }
 
-    /// Start the closing animation; the surface is removed when it ends
-    /// ([`Panel::quick_settings_frame`]). The catcher goes at once so the
-    /// desktop is usable immediately.
+    /// Close at once: the surface and the catcher are removed in this
+    /// update, not at the end of an animation driven by frame callbacks, so
+    /// no invisible surface outlives the popover and keeps eating input.
     pub(crate) fn close_quick_settings(&mut self) -> Task<Message> {
         let Some(id) = self.qs_surface.take() else {
             return Task::none();
         };
-        let mut tasks = vec![self.stop_bluetooth_scan()];
-        if let Some(old) = self.qs_closing.replace(id) {
-            tasks.push(Task::done(Message::RemoveWindow(old)));
-        }
-        self.qs_pop.close();
+        self.qs.reset_transient();
+        let mut tasks = vec![self.stop_bluetooth_scan(), self.remove_surface(id)];
         // A tray menu can't be open with Quick Settings, but keep the
         // shared catcher if it is.
         if self.tray_surface.is_none()
             && let Some(catcher) = self.catcher.take()
         {
-            tasks.push(Task::done(Message::RemoveWindow(catcher)));
+            tasks.push(self.remove_surface(catcher));
         }
         Task::batch(tasks)
     }
 
-    /// Advance the card's tweens; remove the surface once it has closed.
+    /// Advance the card's tweens.
     pub(crate) fn quick_settings_frame(&mut self, now: Instant) -> Task<Message> {
         self.qs.tick(now);
-        self.qs_pop.tick(now);
         if self
             .qs
             .scan_started
             .is_some_and(|start| now.saturating_duration_since(start) >= SCAN_WINDOW)
         {
             return self.stop_bluetooth_scan();
-        }
-        if self.qs_pop.is_closed()
-            && let Some(id) = self.qs_closing.take()
-        {
-            self.qs.reset_transient();
-            return Task::done(Message::RemoveWindow(id));
         }
         Task::none()
     }
@@ -757,10 +759,10 @@ impl Panel {
         })
     }
 
-    /// Opacity of the card's content (open/close fade × view cross-fade),
-    /// for images that can't follow their group.
+    /// Opacity of the card's content (the view cross-fade), for images
+    /// that can't follow their group.
     fn qs_opacity(&self) -> f32 {
-        self.qs_pop.opacity() * self.qs.anim.view.value().clamp(0.0, 1.0)
+        self.qs.anim.view.value().clamp(0.0, 1.0)
     }
 
     /// Start (or restart) a [`SCAN_WINDOW`] of Bluetooth discovery.
@@ -817,7 +819,7 @@ impl Panel {
                 Task::batch(tasks)
             }
             Message::QsSnapshot(snapshot) => {
-                self.qs.data = *snapshot;
+                self.qs.apply_snapshot(*snapshot);
                 self.qs.data.center = self.center;
                 if let Some(status) = &mut self.status {
                     status.volume = self.qs.data.volume;
@@ -1212,7 +1214,9 @@ impl Panel {
             .width(Length::Fill)
             .height(Length::Fixed(card_h))
             .clip(true);
-        self.qs_pop.view(card)
+        // Slides down out of the panel, scaling from its top-right corner;
+        // drawn at full opacity throughout (no ghosting).
+        a.enter.view(card, (1.0, 0.0), -8.0)
     }
 
     fn slider_look(&self, kind: SliderKind, percent: u8, dimmed: bool) -> SliderLook {
@@ -2056,6 +2060,32 @@ mod tests {
             qs.height(),
             (PAD * 2.0 + DETAIL_HEADER_H + GAP + BT_LIST_MAX + GAP + ERROR_ROW_H).ceil() as u32
         );
+    }
+
+    #[test]
+    fn failed_queries_keep_the_last_known_sections() {
+        let mut qs = QuickSettings::default();
+        let mut first = Snapshot {
+            volume: Some(Volume {
+                percent: 40,
+                muted: false,
+            }),
+            brightness: Some(70),
+            ..Snapshot::default()
+        };
+        first.sinks.push(Sink {
+            key: "42".into(),
+            name: "Speakers".into(),
+            default: true,
+        });
+        qs.apply_snapshot(first);
+        let height = qs.height();
+        // One refresh where wpctl and the backlight read fail.
+        qs.apply_snapshot(Snapshot::default());
+        assert_eq!(qs.data.volume.map(|v| v.percent), Some(40));
+        assert_eq!(qs.data.brightness, Some(70));
+        assert_eq!(qs.data.sinks.len(), 1);
+        assert_eq!(qs.height(), height);
     }
 
     #[test]

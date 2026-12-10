@@ -1,29 +1,33 @@
 //! First-run setup shared by `koon-welcome` and the session script.
 //!
-//! * The labwc session environment file (`<labwc config>/environment`,
-//!   `KEY=value` lines) holds the system language (`LANG`) and keyboard
-//!   layout (`XKB_DEFAULT_LAYOUT`). [`read_environment`] / [`write_environment`]
-//!   edit it in place, keeping comments and unrelated lines.
+//! * The session environment file (`<wayfire config>/environment`,
+//!   `KEY=value` lines read by `start-koon-desktop` at login) holds the
+//!   system language (`LANG`) and keyboard layout (`XKB_DEFAULT_LAYOUT`).
+//!   [`read_environment`] / [`write_environment`] edit it in place, keeping
+//!   comments and unrelated lines; the keyboard layout and options are
+//!   mirrored into `wayfire.ini` (`[input] xkb_layout` / `xkb_options`),
+//!   which Wayfire applies at once.
 //! * `~/.config/koon/welcome-shown` ([`welcome_flag`]) stops
 //!   `start-koon-desktop` from opening the welcome window at login.
 //! * `koon-settings` also sets the wallpaper (`KOON_WALLPAPER` in the
 //!   environment file + a fresh `swaybg`, [`set_wallpaper`]) and the
-//!   pointer options in labwc's `rc.xml` ([`set_libinput`]).
+//!   pointer options in `wayfire.ini`'s `[input]` ([`set_libinput`]).
 //!
-//! The labwc config directory is `$KOON_LABWC_CONFIG_DIR` (exported by
-//! `start-koon-desktop`, so a source-checkout test session edits its own
-//! throwaway copy), else `~/.config/koon/labwc`.
+//! The files live in [`crate::wayfire::config_dir`].
 
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::config_home;
+use crate::wayfire;
 
 pub const LANG: &str = "LANG";
 pub const XKB_LAYOUT: &str = "XKB_DEFAULT_LAYOUT";
-/// Desktop wallpaper read by labwc's `autostart` (swaybg) and the lock
-/// screen.
+/// Keyboard options (`caps:escape`, …), mirrored like [`XKB_LAYOUT`].
+pub const XKB_OPTIONS: &str = "XKB_DEFAULT_OPTIONS";
+/// Desktop wallpaper read by the session's `autostart` (swaybg) and the
+/// lock screen.
 pub const WALLPAPER: &str = "KOON_WALLPAPER";
 
 /// Folders searched for wallpapers (plus `~/.local/share/wallpapers`).
@@ -31,17 +35,9 @@ const WALLPAPER_DIRS: [&str; 2] = ["/usr/share/backgrounds", "/usr/share/wallpap
 /// Most wallpapers listed (thumbnails are decoded for each).
 const WALLPAPER_LIMIT: usize = 60;
 
-/// labwc configuration directory of the running Kōon session.
-pub fn labwc_config_dir() -> PathBuf {
-    std::env::var_os("KOON_LABWC_CONFIG_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| config_home().join("koon/labwc"))
-}
-
-/// The session environment file labwc reads at start-up and on reconfigure.
+/// The session environment file `start-koon-desktop` reads at login.
 pub fn environment_path() -> PathBuf {
-    labwc_config_dir().join("environment")
+    wayfire::config_dir().join("environment")
 }
 
 /// Flag file: present = don't show `koon-welcome` at login.
@@ -85,7 +81,8 @@ pub async fn read_environment() -> HashMap<String, String> {
 }
 
 /// Set `vars` in the environment file (creating it if needed) and return
-/// its path.
+/// its path. A keyboard layout or options among them also go to
+/// `wayfire.ini`, so the running session switches at once.
 pub async fn write_environment(vars: Vec<(String, String)>) -> Result<PathBuf, String> {
     blocking(move || {
         let path = environment_path();
@@ -99,20 +96,20 @@ pub async fn write_environment(vars: Vec<(String, String)>) -> Result<PathBuf, S
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(&path, set_vars(&content, &vars))?;
+        let input: Vec<(&str, &str, &str)> = vars
+            .iter()
+            .filter_map(|(k, v)| match *k {
+                XKB_LAYOUT => Some(("input", "xkb_layout", *v)),
+                XKB_OPTIONS => Some(("input", "xkb_options", *v)),
+                _ => None,
+            })
+            .collect();
+        if !input.is_empty() {
+            wayfire::update(&input)?;
+        }
         Ok(path)
     })
     .await
-}
-
-/// Ask the running labwc to reload its configuration, which re-applies
-/// `XKB_DEFAULT_*` from the environment file.
-pub fn reconfigure_labwc() -> io::Result<()> {
-    crate::launch::spawn_shell("labwc --reconfigure", None)
-}
-
-/// The labwc `rc.xml` of the running Kōon session.
-pub fn rc_xml_path() -> PathBuf {
-    labwc_config_dir().join("rc.xml")
 }
 
 /// Images (PNG/JPEG) under `/usr/share/backgrounds`, `/usr/share/wallpapers`
@@ -161,7 +158,7 @@ pub fn is_image(path: &Path) -> bool {
 }
 
 /// Make `path` the desktop wallpaper: save it as `KOON_WALLPAPER` (read by
-/// labwc's `autostart` at the next login and by the lock screen) and
+/// the session's `autostart` at the next login and by the lock screen) and
 /// restart `swaybg` with it now.
 pub async fn set_wallpaper(path: PathBuf) -> Result<(), String> {
     if !path.is_file() {
@@ -180,7 +177,8 @@ pub async fn set_wallpaper(path: PathBuf) -> Result<(), String> {
     crate::launch::spawn_shell(&cmd, None).map_err(|e| e.to_string())
 }
 
-/// Pointer settings of `rc.xml`: natural scrolling and pointer speed.
+/// Pointer settings of `wayfire.ini`'s `[input]`: natural scrolling and
+/// pointer speed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Libinput {
     pub natural_scroll: bool,
@@ -197,10 +195,10 @@ impl Default for Libinput {
     }
 }
 
-/// The pointer settings in the active `rc.xml` (defaults without one).
+/// The pointer settings in the active `wayfire.ini` (defaults without one).
 pub async fn read_libinput() -> Libinput {
-    blocking(|| match std::fs::read_to_string(rc_xml_path()) {
-        Ok(xml) => Ok(parse_libinput(&xml)),
+    blocking(|| match std::fs::read_to_string(wayfire::ini_path()) {
+        Ok(ini) => Ok(parse_libinput(&ini)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Libinput::default()),
         Err(e) => Err(e),
     })
@@ -208,30 +206,24 @@ pub async fn read_libinput() -> Libinput {
     .unwrap_or_default()
 }
 
-/// Write the pointer settings into `rc.xml` and reconfigure labwc.
+/// Write the pointer settings into `wayfire.ini` (Wayfire applies them at
+/// once).
 pub async fn set_libinput(settings: Libinput) -> Result<(), String> {
     blocking(move || {
-        let path = rc_xml_path();
-        let xml = std::fs::read_to_string(&path)?;
-        std::fs::write(&path, patch_libinput(&xml, settings))
+        let edits = libinput_edits(settings);
+        let edits: Vec<(&str, &str, &str)> =
+            edits.iter().map(|(s, k, v)| (*s, *k, v.as_str())).collect();
+        wayfire::update(&edits)
     })
-    .await?;
-    reconfigure_labwc().map_err(|e| e.to_string())
+    .await
 }
 
-/// Read the settings: speed from the `default` device block, natural
-/// scrolling from it (else from any device block).
-pub fn parse_libinput(xml: &str) -> Libinput {
-    let Some(section) = element(xml, "libinput") else {
-        return Libinput::default();
-    };
-    let default = default_device(section).map(|(start, end)| &section[start..end]);
-    let natural_scroll = default
-        .and_then(|d| element(d, "naturalScroll"))
-        .or_else(|| element(section, "naturalScroll"))
-        .is_some_and(|v| v.trim() == "yes");
-    let pointer_speed = default
-        .and_then(|d| element(d, "pointerSpeed"))
+/// Read the settings: the mouse values (`mouse_natural_scroll`,
+/// `mouse_cursor_speed`).
+pub fn parse_libinput(ini: &str) -> Libinput {
+    let natural_scroll =
+        wayfire::get(ini, "input", "mouse_natural_scroll").is_some_and(|v| is_true(&v));
+    let pointer_speed = wayfire::get(ini, "input", "mouse_cursor_speed")
         .and_then(|v| v.trim().parse::<f32>().ok())
         .unwrap_or(0.0)
         .clamp(-1.0, 1.0);
@@ -241,80 +233,24 @@ pub fn parse_libinput(xml: &str) -> Libinput {
     }
 }
 
-/// Return `xml` with a `<device category="default">` block holding the
-/// settings (replacing an existing one), and every other device block's
-/// `<naturalScroll>` set the same way so the switch affects touchpads too.
-/// Creates `<libinput>` if missing. Everything else stays verbatim.
-pub fn patch_libinput(xml: &str, settings: Libinput) -> String {
-    let natural = if settings.natural_scroll { "yes" } else { "no" };
-    let block = format!(
-        "<device category=\"default\">\n      <naturalScroll>{natural}</naturalScroll>\n      \
-         <pointerSpeed>{:.2}</pointerSpeed>\n    </device>",
-        settings.pointer_speed.clamp(-1.0, 1.0)
-    );
-    let Some((open, close)) = element_span(xml, "libinput") else {
-        let section = format!("  <libinput>\n    {block}\n  </libinput>\n\n");
-        return match xml.rfind("</labwc_config>") {
-            Some(i) => format!("{}{section}{}", &xml[..i], &xml[i..]),
-            None => format!("{xml}{section}"),
-        };
-    };
-    let inner = &xml[open..close];
-    let mut new_inner = match default_device(inner) {
-        Some((start, end)) => format!("{}{block}{}", &inner[..start], &inner[end..]),
-        None => format!("\n    {block}{inner}"),
-    };
-    new_inner = replace_all_elements(&new_inner, "naturalScroll", natural);
-    format!("{}{new_inner}{}", &xml[..open], &xml[close..])
+/// The `[input]` options for `settings`: mice and touchpads alike, so the
+/// switch and the slider affect both.
+pub fn libinput_edits(settings: Libinput) -> Vec<(&'static str, &'static str, String)> {
+    let natural = settings.natural_scroll.to_string();
+    let speed = format!("{:.2}", settings.pointer_speed.clamp(-1.0, 1.0));
+    vec![
+        ("input", "mouse_natural_scroll", natural.clone()),
+        ("input", "natural_scroll", natural),
+        ("input", "mouse_cursor_speed", speed.clone()),
+        ("input", "touchpad_cursor_speed", speed),
+    ]
 }
 
-/// Text between `<tag…>` and `</tag>` (first occurrence).
-fn element<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
-    element_span(xml, tag).map(|(a, b)| &xml[a..b])
-}
-
-/// Byte range of the content of the first `<tag…>…</tag>`.
-fn element_span(xml: &str, tag: &str) -> Option<(usize, usize)> {
-    let open = format!("<{tag}");
-    let mut from = 0;
-    while let Some(i) = xml[from..].find(&open) {
-        let start = from + i;
-        let after = xml[start + open.len()..].chars().next()?;
-        if after == '>' || after.is_whitespace() {
-            let content = start + xml[start..].find('>')? + 1;
-            let end = content + xml[content..].find(&format!("</{tag}>"))?;
-            return Some((content, end));
-        }
-        from = start + open.len();
-    }
-    None
-}
-
-/// Byte range of the whole `<device category="default">…</device>` block.
-fn default_device(xml: &str) -> Option<(usize, usize)> {
-    let start = xml
-        .find("<device category=\"default\">")
-        .or_else(|| xml.find("<device category='default'>"))?;
-    let end = start + xml[start..].find("</device>")? + "</device>".len();
-    Some((start, end))
-}
-
-/// Set the text of every `<tag>…</tag>` to `value`.
-fn replace_all_elements(xml: &str, tag: &str, value: &str) -> String {
-    let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
-    let mut out = String::with_capacity(xml.len());
-    let mut rest = xml;
-    while let Some(i) = rest.find(&open) {
-        let content = i + open.len();
-        let Some(j) = rest[content..].find(&close) else {
-            break;
-        };
-        out.push_str(&rest[..content]);
-        out.push_str(value);
-        rest = &rest[content + j..];
-    }
-    out.push_str(rest);
-    out
+fn is_true(v: &str) -> bool {
+    matches!(
+        v.trim().to_ascii_lowercase().as_str(),
+        "true" | "1" | "yes" | "on"
+    )
 }
 
 async fn blocking<T, F>(f: F) -> Result<T, String>
@@ -328,7 +264,7 @@ where
         .map_err(|e| e.to_string())
 }
 
-/// Active (uncommented) assignments; later lines win, as in labwc.
+/// Active (uncommented) assignments; later lines win, as in the session script.
 pub fn parse_environment(content: &str) -> HashMap<String, String> {
     content
         .lines()
@@ -423,56 +359,30 @@ mod tests {
         assert_eq!(out, "LANG=tr_TR.UTF-8\nA=1\n");
     }
 
-    const RC: &str = "<labwc_config>\n  <libinput>\n    <device category=\"touchpad\">\n      \
-                      <naturalScroll>yes</naturalScroll>\n      <tap>yes</tap>\n    </device>\n  \
-                      </libinput>\n\n</labwc_config>\n";
-
     #[test]
-    fn libinput_patch_adds_default_block() {
-        let out = patch_libinput(
-            RC,
-            Libinput {
-                natural_scroll: false,
-                pointer_speed: 0.4,
-            },
-        );
-        assert!(out.contains("<device category=\"default\">"));
-        assert!(out.contains("<pointerSpeed>0.40</pointerSpeed>"));
-        // The touchpad block follows the switch and keeps its other options.
-        assert!(!out.contains("<naturalScroll>yes</naturalScroll>"));
-        assert!(out.contains("<tap>yes</tap>"));
+    fn libinput_round_trip() {
+        let ini = "[input]\nxkb_layout = us\nmouse_cursor_speed = 0.000000\n";
+        assert_eq!(parse_libinput(ini), Libinput::default());
+        let settings = Libinput {
+            natural_scroll: true,
+            pointer_speed: 0.4,
+        };
+        let out = libinput_edits(settings)
+            .iter()
+            .fold(ini.to_string(), |ini, (s, k, v)| {
+                wayfire::set(&ini, s, k, v)
+            });
+        assert!(out.contains("mouse_cursor_speed = 0.40\n"));
+        assert!(out.contains("touchpad_cursor_speed = 0.40\n"));
+        assert!(out.contains("natural_scroll = true\n"));
+        assert!(out.starts_with("[input]\nxkb_layout = us\n"));
         assert_eq!(
             parse_libinput(&out),
             Libinput {
-                natural_scroll: false,
+                natural_scroll: true,
                 pointer_speed: 0.4
             }
         );
-        // Patching again replaces the block instead of adding another.
-        let again = patch_libinput(
-            &out,
-            Libinput {
-                natural_scroll: true,
-                pointer_speed: -1.5,
-            },
-        );
-        assert_eq!(again.matches("category=\"default\"").count(), 1);
-        assert_eq!(
-            parse_libinput(&again),
-            Libinput {
-                natural_scroll: true,
-                pointer_speed: -1.0
-            }
-        );
-    }
-
-    #[test]
-    fn libinput_patch_creates_section() {
-        let out = patch_libinput("<labwc_config>\n</labwc_config>\n", Libinput::default());
-        assert!(out.contains("<libinput>"));
-        assert!(out.trim_end().ends_with("</labwc_config>"));
-        assert_eq!(parse_libinput(&out), Libinput::default());
-        assert!(parse_libinput(RC).natural_scroll);
     }
 
     #[test]

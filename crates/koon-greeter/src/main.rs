@@ -1,7 +1,8 @@
 //! koon-greeter: the Kōon login screen for greetd.
 //!
-//! greetd runs it inside a minimal labwc (`command = "labwc -s koon-greeter"`
-//! in `/etc/greetd/config.toml`). It draws one full-screen `Overlay` layer
+//! greetd runs it inside a minimal Wayfire (`wayfire -c
+//! /etc/greetd/wayfire-greeter.ini`, whose `[autostart]` starts it; see
+//! `assets/greeter/greetd.toml`). It draws one full-screen `Overlay` layer
 //! surface with the same visual language as `koon-lock`: big clock and
 //! date, user picker with avatars, password field with Caps Lock warning,
 //! keyboard-layout indicator, session picker (`/usr/share/wayland-sessions`,
@@ -10,8 +11,8 @@
 //! The login card scales/rises in on start, the password field's focus ring
 //! fades in, and a failed login shakes the card briefly.
 //!
-//! On success it asks greetd to start the session and exits labwc so greetd
-//! can launch it. Without `$GREETD_SOCK` (e.g. `cargo run -p koon-greeter`
+//! On success it asks greetd to start the session and ends Wayfire
+//! (`$KOON_WAYFIRE_PID`) so greetd can launch it. Without `$GREETD_SOCK` (e.g. `cargo run -p koon-greeter`
 //! in a desktop session) it runs in demo mode: the UI works, logging in
 //! reports an error, and Escape quits.
 
@@ -356,10 +357,11 @@ impl Greeter {
                         );
                     }
                     log::info!("session starting; exiting greeter");
-                    // We run as labwc's startup command: end labwc so greetd
-                    // can start the session on this VT.
-                    if std::env::var_os("LABWC_PID").is_some() {
-                        let _ = koon_core::launch::spawn_shell("labwc --exit", None);
+                    // We run inside the greeter's Wayfire: end it so greetd
+                    // can start the session on this VT (a no-op in demo
+                    // mode, where KOON_WAYFIRE_PID is not set).
+                    if let Err(err) = koon_core::wayfire::terminate_compositor() {
+                        log::warn!("cannot end the greeter compositor: {err}");
                     }
                     iced::exit()
                 }
@@ -811,9 +813,9 @@ mod tests {
 
     #[test]
     fn parses_remembered_state() {
-        let r = state::parse("user=egehan\nsession=koon-desktop\n");
+        let r = state::parse("user=egehan\nsession=koon-shell\n");
         assert_eq!(r.user.as_deref(), Some("egehan"));
-        assert_eq!(r.session.as_deref(), Some("koon-desktop"));
+        assert_eq!(r.session.as_deref(), Some("koon-shell"));
         assert!(state::parse("user=\n").user.is_none());
     }
 }

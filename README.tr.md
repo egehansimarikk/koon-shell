@@ -8,7 +8,7 @@
 
 Kōon OS için saf Rust ile yazılmış, modüler ve hafif bir Wayland masaüstü kabuğu.
 
-Pencereleri [labwc](https://labwc.github.io/) (yüzen/floating Wayland compositor) yönetir. Panel, dock, uygulama başlatıcı, bildirim merkezi, kilit ekranı ve giriş ekranı ise `wlr-layer-shell` ve `ext-session-lock-v1` protokolleriyle çalışan bağımsız Rust programlarıdır ([iced](https://iced.rs) + [iced_layershell](https://github.com/waycrate/exwlshelleventloop) / iced_sessionlock). Hepsi ortak **Kōon Dark** temasını kullanır.
+Pencereleri tam animasyonlu, yüzen (floating) bir Wayland compositor olan [Wayfire](https://wayfire.org/) yönetir (zoom açılış/kapanış, squeezimize, Kawase blur, expo, küp ve 3B pencere değiştirici). Panel, dock, uygulama başlatıcı, bildirim merkezi, kilit ekranı ve giriş ekranı ise `wlr-layer-shell` ve `ext-session-lock-v1` protokolleriyle çalışan bağımsız Rust programlarıdır ([iced](https://iced.rs) + [iced_layershell](https://github.com/waycrate/exwlshelleventloop) / iced_sessionlock). Hepsi ortak **Kōon Dark** temasını kullanır.
 
 v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: mako yerine `koon-notify`, swaylock yerine `koon-lock`, SDDM/GDM yerine `koon-greeter` (greetd için) gelir.
 
@@ -32,6 +32,15 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 │                  ╰──────────•──────────────────────╯                  │
 └──────────────────────────────────────────────────────────────────────┘
 ```
+
+## Yayınlanmamış: Wayfire
+
+- **labwc'nin yerini Wayfire aldı.** Oturum `wayfire -c ~/.config/koon/wayfire/wayfire.ini` ile başlar ve labwc'ye ait tüm dosyalar kaldırıldı (`rc.xml`, `menu.xml`, `themerc`, labwc giriş ekranı yapılandırması). Yeni `assets/wayfire/wayfire.ini` yalnızca `wayfire` paketiyle gelen eklentileri yükler. Zoom açılış/kapanış ve squeezimize küçültme animasyonlarını (200 ms, açılışta 300 ms), pencerelerin ve Kōon panel, dock, açılır pencereler ve başlatıcının arkasında Kawase blur'u (2 tur, ofset 4), 250 ms'lik çalışma alanı (`vswitch`) ve `expo` geçişlerini ve Kōon paletindeki başlık çubuklarını ayarlar. İsteğe bağlı `pixdecor` ve `winshadows` eklentileri kuruluysa ilk girişte yuvarlak köşeler ve pencere gölgeleri için bunlara geçilir.
+- **Kısayollar artık Wayfire bağlamaları:** başlatıcı için `Super`'e dokunun. `Super+Tab` tüm çalışma alanlarını (`expo`), `Super+W` tüm pencereleri (`scale`) gösterir, `Alt+Tab` 3B değiştiriciyi açar, `Super+Ctrl+←/→` çalışma alanını değiştirir. Kōon Ayarları'nın **Kısayollar** sayfası `wayfire.ini` içindeki `[command]` bağlamalarını ve eklenti tetikleyicilerini listeler ve yeniden atar. Wayfire dosyayı izlediği için değişiklikler yeniden yükleme komutu olmadan hemen uygulanır. Fare ayarları ve klavye düzeni de aynı yolla `[input]` bölümüne yazılır.
+- **Oturum:** masaüstü girdisi artık `koon-shell.desktop` (oturum kimliği `koon-shell`). Oturumu Kapat, Wayfire'a SIGTERM gönderir (`$KOON_WAYFIRE_PID`). Giriş ekranı kiosk modunda bir Wayfire içinde çalışır (`wayfire-greeter.ini`: yalnızca `autostart`, kısayol yok). Eski `~/.config/koon/labwc/environment` dosyanız (dil, duvar kâğıdı) ilk Wayfire girişinde taşınır.
+- **Animasyonlar:** başlatıcı kartı ve Hızlı Ayarlar 130 ms'de (ease-out) tam opaklıkta kayarak açılır, bu yüzden hayalet görüntü (ghosting) oluşmaz. Anında kapanırlar ve klavye ile fare odağını hemen bırakırlar. Başlatıcıdaki seçim vurgusu satırlar arasında kayar. Dock'un üzerine gelince büyüme ve açılışta zıplama animasyonları korunur.
+- **Hafif mod:** yazılımsal çizimde (llvmpipe/softpipe, `LIBGL_ALWAYS_SOFTWARE`, GPU render düğümü yok) veya `power-saver` profilinde kabuk animasyonlarını hızlı (azaltılmış hareket) saatle oynatır ve dock'un dalga ile zıplama efektlerini atlar. Panel ayrıca Wayfire'ın blur'unu ve pencere animasyonlarını kapatır, sonra sizin değerlerinizi geri yükler.
+- **Bilinen eksik:** Wayfire 0.11'de `ext-workspace-v1` yok; bu yüzden çalışma alanı hapları gizli kalır.
 
 ## v0.1.6'daki yenilikler
 
@@ -136,7 +145,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 
 | Crate | Tür | Görev |
 |---|---|---|
-| `koon-core` | kütüphane | Kōon Dark paleti, widget stilleri ve yeniden kullanılabilir widget'lar; sembolik ikonlar ve ikon teması çözümleme; `.desktop` ve Wayland oturumu ayrıştırma; süreç başlatma; `shell.toml` yapılandırması (okuma ve yorumları koruyan düzenleme); Unix soket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, bildirim merkezi, StatusNotifierItem sistem tepsisi, canlı yapılandırma yenileme); ses seviyesi ve çıkış cihazları; ekran parlaklığı; monitörler (`wlr-randr`); sistem bilgisi; çalışma zamanında yüklenen PAM; kullanıcı hesapları ve avatarlar; `wlr-foreign-toplevel` pencere takibi; oturum ayarları (dil, klavye, duvar kağıdı, fare, karşılama bayrağı). Vurgu rengi, cam opaklığı ve animasyon modu çalışırken değiştirilebilir |
+| `koon-core` | kütüphane | Kōon Dark paleti, widget stilleri ve yeniden kullanılabilir widget'lar; sembolik ikonlar ve ikon teması çözümleme; `.desktop` ve Wayland oturumu ayrıştırma; süreç başlatma; `shell.toml` yapılandırması (okuma ve yorumları koruyan düzenleme); Unix soket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, bildirim merkezi, StatusNotifierItem sistem tepsisi, canlı yapılandırma yenileme); ses seviyesi ve çıkış cihazları; ekran parlaklığı; monitörler (`wlr-randr`); sistem bilgisi; çalışma zamanında yüklenen PAM; kullanıcı hesapları ve avatarlar; `wlr-foreign-toplevel` pencere takibi; oturum ayarları (dil, klavye, duvar kağıdı, fare, karşılama bayrağı); Wayfire (`wayfire.ini` düzenleme, kısayollar, oturumu kapatma) ve hafif mod. Vurgu rengi, cam opaklığı ve animasyon modu çalışırken değiştirilebilir |
 | `koon-panel` | program | Üst kenara sabit, alan ayıran (exclusive zone) ince durum çubuğu. **Solda** Kōon logosu (başlatıcıyı açar), animasyonlu çalışma alanı hapları ve aktif pencere başlığı, **ortada** tarih ve saat, **sağda** fare üzerine gelince canlanan kapsüllerden oluşan yuvarlak bir grup bulunur: sistem tepsisi ikonları (StatusNotifierItem; sağ tık uygulamanın menüsünü açar), bildirim zili (sayı, Rahatsız Etme), ses (tekerlekle değişir), ağ, pil (yüzde, şarj ikonu) ve güç. Sistem kapsülleri **Hızlı Ayarlar**'ı açar. Ses ve parlaklık **OSD**'sini de panel çizer |
 | `koon-dock` | program | Alt kenarda ortalanmış, yuvarlak köşeli cam dock. Sabitlenmiş uygulamaları, bir ayırıcıyı ve ardından sabitlenmemiş çalışan uygulamaları animasyonlu çalışma göstergeleriyle gösterir. Simgeler fareyi izleyen bir dalgayla büyür, üstlerinde yüzen bir isim baloncuğu gösterir, başlatılınca zıplar; sağ tık Yeni Pencere, Sabitle / Kaldır ve Kapat seçeneklerini sunar. İsteğe bağlı akıllı gizlenme. Tıklama davranışı: çalışmıyorsa başlatır, çalışıyorsa öne getirir, odaktaysa simge durumuna küçültür, birden fazla penceresi varsa aralarında geçiş yapar |
 | `koon-launcher` | program | Tam ekran katmanda açılan başlatıcı: kategori sekmeleri, bulanık + frecency arama, hesap makinesi (`Enter` kopyalar), `>` komut çalıştırıcı ve sistem eylemleri (kilitle, oturumu kapat, uyku, yeniden başlat, kapat). Açıkken tekrar çağrılırsa kapanır. `koon-launcher --daemon` (autostart başlatır) onu `.desktop` kayıtları ve simgeler önbellekte, gizli olarak bellekte tutar; `Super` yalnızca kartı gösterir, uygulama dizinleri değiştiğinde yeniden okunur. `SIGUSR1` de aç/kapat yapar |
@@ -160,17 +169,18 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | Medya | MPRIS2 (`org.mpris.MediaPlayer2.*`), oturum D-Bus'ı |
 | Bildirimler | `koon-notify`, `org.koon.Notify` adını her zaman alır; `org.freedesktop.Notifications` adını da alır ya da onun için sırada bekler. Panel ve koon-settings Rahatsız Etme, sayaç ve çekmece için `org.koon.Notify` kullanır |
 | Canlı yapılandırma yenileme | Oturum D-Bus'ında `org.koon.Shell.ReloadConfig` sinyali (`koon-settings` gönderir); panel, dock ve bildirim merkezi dinler |
-| Duvar kağıdı | `koon-settings`, labwc'nin `environment` dosyasına `KOON_WALLPAPER` yazar ve `swaybg`'yi yeniden başlatır |
+| Duvar kağıdı | `koon-settings`, oturumun `environment` dosyasına `KOON_WALLPAPER` yazar ve `swaybg`'yi yeniden başlatır |
 | Monitörler | Değişiklikleri `wlr-randr` (wlr-output-management) uygular; `~/.config/kanshi/config` ve `kanshi` kalıcı kılar |
-| Doğal kaydırma, fare hızı | `koon-settings`, labwc `rc.xml` dosyasındaki `<libinput>` bloğunu düzenler ve `labwc --reconfigure` çalıştırır |
+| Doğal kaydırma, fare hızı | `koon-settings`, `wayfire.ini` dosyasının `[input]` bölümünü düzenler (Wayfire hemen uygular) |
 | Sistem tepsisi | StatusNotifierItem: oturum D-Bus'ında `org.kde.StatusNotifierWatcher` adını `koon-panel` alır; menüler `com.canonical.dbusmenu` üzerinden okunur |
-| Dil, klavye düzeni | `koon-welcome` (dil ve düzen) ve `koon-settings` (düzen), labwc'nin `environment` dosyasına `LANG` / `XKB_DEFAULT_LAYOUT` yazar ve `labwc --reconfigure` çalıştırır |
+| Dil, klavye düzeni | `koon-welcome` (dil ve düzen) ve `koon-settings` (düzen), oturumun `environment` dosyasına `LANG` / `XKB_DEFAULT_LAYOUT`, `wayfire.ini` dosyasına da `[input] xkb_layout` yazar (anında) |
 | Kilitleme | `koon-lock`: `ext-session-lock-v1` + `koon-lock` PAM servisi |
 | Giriş | `koon-greeter` ↔ greetd (`$GREETD_SOCK`) |
-| Aktif pencere, çalışan uygulamalar | Wayland `zwlr_foreign_toplevel_manager_v1` (labwc destekler) |
-| Çalışma alanı hapları | `ext_workspace_manager_v1` (labwc ≥ 0.9); bileşik yönetici desteklemiyorsa gizlenir |
+| Aktif pencere, çalışan uygulamalar | Wayland `zwlr_foreign_toplevel_manager_v1` (Wayfire'ın `foreign-toplevel` eklentisi) |
+| Çalışma alanı hapları | `ext_workspace_manager_v1`; bileşik yönetici desteklemiyorsa gizlenir (Wayfire 0.11 desteklemiyor) |
 | Başlatıcı geçmişi | `~/.local/state/koon-shell/launcher-history.json` (`$XDG_STATE_HOME`) |
-| Oturumu kapatma | `labwc --exit` |
+| Oturumu kapatma | Wayfire'a SIGTERM (`$KOON_WAYFIRE_PID`) |
+| Hafif mod | yazılımsal çizim veya `power-saver` profili: daha hızlı kabuk animasyonları, dock dalgası yok, Wayfire blur'u ve pencere animasyonları kapalı |
 
 ## Gereksinimler
 
@@ -191,7 +201,8 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 
 | Paket | Neden | Zorunlu mu? |
 |---|---|---|
-| `labwc` (≥ 0.8) | compositor; giriş ekranını da çalıştırır | evet |
+| `wayfire` (≥ 0.9) | compositor; giriş ekranını da çalıştırır | evet |
+| `pixdecor`, `wayfire-plugin-winshadows` | yuvarlak pencere köşeleri ve gölgeler (kuruluysa kullanılır) | isteğe bağlı |
 | PAM (`libpam0g` / `pam`) | `koon-lock` şifre doğrulaması (her dağıtımda kurulu gelir) | evet |
 | Mesa (Vulkan veya GL) | GPU ile çizim. Yoksa yazılım çiziciye (tiny-skia) düşer | önerilir |
 | `wireplumber` (`wpctl`) veya `pulseaudio-utils` (`pactl`) | ses seviyesi ve çıkış cihazları | önerilir |
@@ -215,7 +226,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | `zenity` veya `kdialog` | `koon-settings` içinde duvar kağıdı için **Choose file…** (yol her zaman elle yazılabilir) | isteğe bağlı |
 | `pciutils` (`lspci`) | Hakkında sayfasında ekran kartı adları (yoksa yalnızca üretici gösterilir) | isteğe bağlı |
 | `bazaar`, `gnome-software` veya `plasma-discover` | `koon-welcome` içindeki **Open software centre** butonu (yoksa yalnızca Flathub bağlantısı görünür) | isteğe bağlı |
-| Papirus / Adwaita / Breeze ikon teması | uygulama ikonları (`hicolor` ve `pixmaps` yedek olarak kullanılır) | önerilir |
+| Papirus / Adwaita / Breeze ikon teması | uygulama ikonları: önce GTK ikon teması (`gtk-icon-theme-name`) ve onun miras aldığı temalar aranır, `hicolor` ve `pixmaps` yedektir | önerilir |
 
 `mako`, `swaylock` ve SDDM artık gerekli değildir.
 
@@ -230,9 +241,9 @@ cargo test --workspace
 
 ## Yerel test
 
-### 1. labwc'yi mevcut oturumda pencere olarak açma (önerilen)
+### 1. Wayfire'ı mevcut oturumda pencere olarak açma (önerilen)
 
-Zaten bir Wayland oturumundaysanız (GNOME, KDE, Sway…) labwc **iç içe (nested)** bir pencere olarak açılır. Oturum betiği kaynak klasöründen çalıştırıldığını kendisi algılar:
+Zaten bir Wayland oturumundaysanız (GNOME, KDE, Sway…) Wayfire **iç içe (nested)** bir pencere olarak açılır. Oturum betiği kaynak klasöründen çalıştırıldığını kendisi algılar:
 
 ```sh
 cargo build                                  # veya --release
@@ -242,8 +253,8 @@ cargo build                                  # veya --release
 Kaynak klasöründen çalıştırıldığında betik şunları yapar:
 
 - `target/release` ve `target/debug` içindeki programları `PATH`'in başına ekler.
-- `assets/labwc/` dosyalarından geçici bir labwc yapılandırması üretir: `$XDG_RUNTIME_DIR/koon-dev/labwc`. Kendi `~/.config` klasörünüze dokunmaz.
-- labwc'yi başlatır ve onun içinde `koon-panel`, `koon-dock` ve `koon-notify`'ı çalıştırır. Bu programlar çökerse yeniden başlatılır.
+- `assets/wayfire/` dosyalarından geçici bir Wayfire yapılandırması üretir: `$XDG_RUNTIME_DIR/koon-dev/wayfire`. Kendi `~/.config` klasörünüze dokunmaz.
+- Wayfire'ı başlatır; onun `[autostart]` bölümü `koon-panel`, `koon-dock` ve `koon-notify`'ı çalıştırır. Bu programlar çökerse yeniden başlatılır.
 - `~/.config/koon/welcome-shown` yoksa `koon-welcome`'u açar. Dil ve klavye ayarları geçici yapılandırmaya yazılır.
 - Günlükleri `$XDG_RUNTIME_DIR/koon-desktop.log` dosyasına yazar.
 
@@ -251,7 +262,7 @@ Kaynak klasöründen çalıştırıldığında betik şunları yapar:
 
 ### 2. Tek bir bileşeni çalıştırma
 
-`wlr-layer-shell` destekleyen her compositor'de (labwc, Sway, Hyprland, Wayfire, KDE Plasma) bileşenleri tek tek çalıştırabilirsiniz:
+`wlr-layer-shell` destekleyen her compositor'de (Wayfire, Sway, Hyprland, labwc, KDE Plasma) bileşenleri tek tek çalıştırabilirsiniz:
 
 ```sh
 RUST_LOG=debug cargo run -p koon-launcher
@@ -264,7 +275,7 @@ cargo run -p koon-welcome                    # karşılama penceresi (normal pen
 cargo run -p koon-settings -- --page dock    # ayarlar (normal pencere, her compositor'de)
 ```
 
-> **`koon-lock`'a dikkat:** Oturumunuzu gerçekten kilitler ve yalnızca gerçek şifrenizle açılır. İlk denemeyi iç içe labwc içinde yapın (`Super+L`).
+> **`koon-lock`'a dikkat:** Oturumunuzu gerçekten kilitler ve yalnızca gerçek şifrenizle açılır. İlk denemeyi iç içe Wayfire içinde yapın (`Super+L`).
 
 > GNOME (Mutter) `wlr-layer-shell` ve `ext-session-lock-v1` desteklemez. GNOME altında 1. yöntemi kullanın.
 
@@ -282,12 +293,12 @@ Oturumu kapatın. Giriş ekranında oturum listesinden **Kōon Desktop**'u seçi
 ```sh
 sudo apt install greetd            # Fedora: sudo dnf install greetd
 sudo cp /usr/share/koon-shell/greeter/greetd.toml /etc/greetd/config.toml
-sudo cp /usr/share/koon/labwc-greeter.xml /etc/greetd/labwc-greeter.xml
+sudo cp /usr/share/koon/wayfire-greeter.ini /etc/greetd/wayfire-greeter.ini
 # dosyadaki `user` değerini dağıtımınızın greeter hesabına göre ayarlayın, sonra:
 sudo systemctl disable sddm gdm 2>/dev/null; sudo systemctl enable greetd
 ```
 
-greetd, `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter` komutunu çalıştırır. Bu labwc yapılandırması kilitlidir: giriş ekranında labwc'nin varsayılan kısayollarının (terminal, kök menü, pencere değiştirici…) hiçbiri çalışmaz. Başarılı girişten sonra giriş ekranı labwc'yi kapatır ve greetd seçilen oturumu başlatır. Giriş ekranının kendine ait bir kullanıcı yapılandırması olmadığı için `[greeter]` ayarlarını `/etc/xdg/koon/shell.toml` dosyasından okur.
+greetd, `wayfire -c /etc/greetd/wayfire-greeter.ini` komutunu (`KOON_WAYFIRE_PID` ayarlı olarak) çalıştırır; `koon-greeter` bu yapılandırmanın `[autostart]` bölümünden başlar. Yapılandırma yalnızca `autostart` eklentisini yükler, bu yüzden giriş ekranında hiçbir kısayol (terminal, pencere değiştirici, expo…) çalışmaz. Başarılı girişten sonra giriş ekranı Wayfire'ı kapatır ve greetd seçilen oturumu başlatır. Giriş ekranının kendine ait bir kullanıcı yapılandırması olmadığı için `[greeter]` ayarlarını `/etc/xdg/koon/shell.toml` dosyasından okur.
 
 ## Kurulum düzeni
 
@@ -296,20 +307,19 @@ greetd, `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter` komutunu çalı
 ```
 /usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome,koon-settings}
 /usr/bin/start-koon-desktop
-/usr/share/wayland-sessions/koon-desktop.desktop
-/usr/share/koon-shell/labwc/{rc.xml,autostart,environment,menu.xml,themerc}
+/usr/share/wayland-sessions/koon-shell.desktop
+/usr/share/koon-shell/wayfire/{wayfire.ini,autostart,environment}
 /usr/share/koon-shell/shell.toml
 /usr/share/koon-shell/greeter/greetd.toml
-/usr/share/koon/labwc-greeter.xml          # giriş ekranı kiosk yapılandırması; /etc/greetd/ altına kopyalayın
+/usr/share/koon/wayfire-greeter.ini        # giriş ekranı kiosk yapılandırması; /etc/greetd/ altına kopyalayın
 /usr/share/applications/{koon-welcome,koon-settings}.desktop
-/usr/share/themes/Koon-Dark/labwc/themerc
 /usr/share/icons/hicolor/scalable/apps/koon-logo.svg
 /usr/share/licenses/koon-shell/LICENSE
 /usr/share/doc/koon-shell/{README.md,README.tr.md}
 /etc/pam.d/koon-lock                       # --sysconfdir, varsayılan /etc
 ```
 
-İlk girişte `start-koon-desktop`, `/usr/share/koon-shell/labwc/` içeriğini `~/.config/koon/labwc/` klasörüne kopyalar. `themerc` dosyası orada `themerc-override` adını alır. Sonraki girişlerde kullanıcının kopyası kullanılır. Varsayılanlara dönmek için bu klasörü silmeniz yeterlidir.
+İlk girişte `start-koon-desktop`, `/usr/share/koon-shell/wayfire/` içeriğini `~/.config/koon/wayfire/` klasörüne kopyalar (kuruluysa `pixdecor` / `winshadows` eklentilerine geçer ve eski labwc `environment` dosyasını korur). Sonraki girişlerde kullanıcının kopyası kullanılır. Varsayılanlara dönmek için bu klasörü silmeniz yeterlidir.
 
 ## koon-apps entegrasyonu
 
@@ -325,9 +335,9 @@ Kabuk [koon-apps](https://github.com/egehansimarikk/koon-apps) paketiyle birlikt
 
 `koon-perf`, `koon-audio` ve `koon-hub` D-Bus servisini yalnızca pencereleri açıkken sunar; rozetleri de o zaman görünür (`koon-hub` kapandıktan sonra son güncelleme sayısı kalır). GPU modu `koon-perf` içinden değiştirilir; kabuk yalnızca gösterir.
 
-labwc XDG autostart çalıştırmaz; bu yüzden oturumun `autostart` dosyası, kuruluysa `koon-clip --daemon` ve `koon-wall --restore` komutlarını başlatır. `koon-wall` ile kaydedilen duvar kâğıdı, girişte Kōon Ayarları'nda seçilenin yerini alır; pencere süslemeleri gök mavisi vurguyu, kilit ekranı ise `KOON_WALLPAPER` görselini korur.
+Wayfire XDG autostart çalıştırmaz; bu yüzden oturumun `autostart` dosyası, kuruluysa `koon-clip --daemon` ve `koon-wall --restore` komutlarını başlatır. `koon-wall` ile kaydedilen duvar kâğıdı, girişte Kōon Ayarları'nda seçilenin yerini alır; pencere süslemeleri gök mavisi vurguyu, kilit ekranı ise `KOON_WALLPAPER` görselini korur.
 
-**Yükseltme:** `~/.config/koon/labwc/rc.xml` ve `autostart` yalnızca ilk girişte kopyalanır. `/usr/share/koon-shell/labwc/` altındaki yeni satırları kendi kopyalarınıza ekleyin. Mevcut `accent = "sky"` ayarı gök mavisi kalır; duvar kâğıdını izlemek için `accent = "auto"` yazın.
+**Yükseltme:** `~/.config/koon/wayfire/wayfire.ini` ve `autostart` yalnızca ilk girişte kopyalanır. `/usr/share/koon-shell/wayfire/` altındaki yeni satırları kendi kopyalarınıza ekleyin. Mevcut `accent = "sky"` ayarı gök mavisi kalır; duvar kâğıdını izlemek için `accent = "auto"` yazın.
 
 ## Monitör düzeni
 
@@ -335,7 +345,7 @@ Ekran sayfasındaki **Apply**, monitörü `wlr-randr` ile anında değiştirir; 
 
 Yalnızca `koon-settings` işaret satırları arasındaki bölüm yeniden yazılır; bağlı her monitör kümesi için bir profil tutulur ve kendi profilleriniz korunur. Bu bölüm en üstte durduğu için aynı monitörlere ait elle yazılmış bir profilin önüne geçer.
 
-Mevcut kurulumda `command -v kanshi >/dev/null 2>&1 && kanshi >/dev/null 2>&1 &` satırını `~/.config/koon/labwc/autostart` dosyasına ekleyin.
+Varsayılan `~/.config/koon/wayfire/autostart` dosyası onu zaten başlatır.
 
 ## Yapılandırma
 
@@ -364,7 +374,8 @@ show_volume = true
 status_interval_secs = 3
 
 [dock]
-pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop", "kitty.desktop"]
+# "a|b": kurulu olan ilk alternatifi sabitle (hangisi varsa tek bir tarayıcı)
+pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop|org.mozilla.firefox.desktop|chromium.desktop", "kitty.desktop"]
 icon_size = 44
 exclusive = true                # büyütülmüş pencereler dock'un üstüne taşmaz
 intelli_hide = false            # büyütülmüş/tam ekran pencere odaktayken gizlen
@@ -393,13 +404,13 @@ clock_format = "%H:%M"
 date_format = "%A, %e %B"
 
 [greeter]                       # /etc/xdg/koon/shell.toml'dan okunur
-default_session = "koon-desktop"
+default_session = "koon-shell"
 wallpaper = ""
 ```
 
-Ortam değişkenleri: `KOON_ICON_THEME` (ikon teması), `KOON_WALLPAPER` (duvar kâğıdı yolu), `TERMINAL`, `RUST_LOG`. Bu değişkenleri `~/.config/koon/labwc/environment` dosyasına yazabilirsiniz.
+Ortam değişkenleri: `KOON_ICON_THEME` (ikon teması; GTK temasının önüne geçer), `KOON_WALLPAPER` (duvar kâğıdı yolu), `TERMINAL`, `RUST_LOG`. Bu değişkenleri `~/.config/koon/wayfire/environment` dosyasına yazabilirsiniz (girişte okunur).
 
-### Kısayollar (`rc.xml`)
+### Kısayollar (`wayfire.ini`)
 
 | Kısayol | İşlev |
 |---|---|
@@ -410,18 +421,21 @@ Ortam değişkenleri: `KOON_ICON_THEME` (ikon teması), `KOON_WALLPAPER` (duvar 
 | `Super+Enter` | Terminal (`kitty` veya `$TERMINAL`) |
 | `Super+E` | Dosya yöneticisi (`nautilus`; yoksa `xdg-open` ile ev klasörü) |
 | `Super+Q` | Pencereyi kapat |
-| `Super+↑` / `Super+↓` | Büyüt / simge durumuna küçült |
+| `Super+↑` / `Super+↓` | Büyüt / eski boyutuna döndür |
 | `Super+←` / `Super+→` | Pencereyi sola / sağa yasla |
-| `Super+F` | Tam ekran |
+| `Super+F` / `Super+H` / `Super+D` | Tam ekran / simge durumuna küçült / masaüstünü göster |
 | `Super+1…4`, `Super+Shift+1…4` | Çalışma alanına git / pencereyi oraya taşı |
-| `Alt+Tab` | Pencere değiştirici (labwc varsayılanı) |
-| `Alt+Shift+Space` | Pencere menüsü |
+| `Super+Ctrl+←/→` (`+Shift`: pencereyle) | Önceki / sonraki çalışma alanı |
+| `Alt+Tab` | 3B pencere değiştirici (`switcher`); `Alt+Esc` hızlı geçiş |
+| `Super+Tab` | Tüm çalışma alanları (`expo`) |
+| `Super+W` / `Super+Shift+W` | Bu çalışma alanının / tüm çalışma alanlarının pencereleri (`scale`) |
+| `Super`+sürükle / `Super`+sağ sürükle | Pencereyi taşı / boyutlandır |
+| `Ctrl+Alt`+sürükle | Çalışma alanı küpünü döndür |
 | Ses ve parlaklık tuşları | `koon-panel --ctl …`: seviyeyi değiştirir, OSD gösterir |
 | Mikrofon tuşu | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` |
 | `Print` / `Shift+Print` | Seçili alan / tam ekran görüntüsü (`koon-capture`; yoksa `Print` = `grim -g "$(slurp)" - \| satty -f -`) |
 | `Super+V` | Pano geçmişi (`koon-clip --toggle`; yoksa fuzzel / wofi / bemenu ile `cliphist` seçici) |
 | `Super+Shift+R` | Anlık tekrarı kaydet (`koon-capture --save-replay`; tekrar arabelleği çalışıyor olmalı) |
-| `Super+Ctrl+R` | labwc yapılandırmasını yeniden yükle |
 
 ### Panel uzaktan kontrolü
 
@@ -456,7 +470,7 @@ modules:
   - type: dnf            # veya imajınızın paket modülü (rpm-ostree vb.)
     install:
       packages:
-        - labwc
+        - wayfire
         - greetd
         - swaybg
         - swayidle
@@ -480,7 +494,7 @@ modules:
         && rm /tmp/koon-shell.tar.gz
       # Kōon giriş ekranı (`user` değerini imajın greeter hesabına göre ayarlayın)
       - cp /usr/share/koon-shell/greeter/greetd.toml /etc/greetd/config.toml
-      - cp /usr/share/koon/labwc-greeter.xml /etc/greetd/labwc-greeter.xml
+      - cp /usr/share/koon/wayfire-greeter.ini /etc/greetd/wayfire-greeter.ini
 
   - type: systemd
     system:
@@ -488,7 +502,7 @@ modules:
         - greetd.service
 ```
 
-Bu adımlardan sonra **Kōon Desktop** oturum olarak görünür (`/usr/share/wayland-sessions/koon-desktop.desktop`) ve greetd Kōon giriş ekranını açar. Sistem genelinde varsayılan kabuk ayarı (`[greeter]` dahil) vermek için `/etc/xdg/koon/shell.toml` dosyasını imaja ekleyebilirsiniz. Bu dosya `/usr/share/koon-shell/shell.toml`'dan önce okunur.
+Bu adımlardan sonra **Kōon Desktop** oturum olarak görünür (`/usr/share/wayland-sessions/koon-shell.desktop`) ve greetd Kōon giriş ekranını açar. Sistem genelinde varsayılan kabuk ayarı (`[greeter]` dahil) vermek için `/etc/xdg/koon/shell.toml` dosyasını imaja ekleyebilirsiniz. Bu dosya `/usr/share/koon-shell/shell.toml`'dan önce okunur.
 
 > Release programları `ubuntu-24.04` (glibc 2.39) üzerinde derlenir. Hedef imajın glibc sürümü en az bu kadar olmalıdır. Güncel Fedora tabanlı imajlar bu koşulu karşılar.
 
@@ -522,7 +536,10 @@ koon-shell/
 │   │   ├── locale.rs             # yerelleştirilmiş tarih
 │   │   ├── toplevel.rs           # wlr-foreign-toplevel takibi
 │   │   ├── workspace.rs          # ext-workspace-v1 takibi
-│   │   ├── setup.rs              # oturum ortamı, duvar kağıdı, libinput, karşılama bayrağı
+│   │   ├── setup.rs              # oturum ortamı, duvar kağıdı, fare, karşılama bayrağı
+│   │   ├── wayfire.rs            # wayfire.ini düzenleme, oturumu kapatma, hafif efektler
+│   │   ├── keybinds.rs           # wayfire.ini kısayolları (listeleme, yeniden atama)
+│   │   ├── perf.rs               # hafif mod (yazılımsal çizim, power-saver)
 │   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,shell,tray}.rs
 │   ├── koon-panel/src/{main,quick_settings,tray,osd,ctl}.rs
 │   ├── koon-dock/src/main.rs
@@ -533,10 +550,10 @@ koon-shell/
 │   ├── koon-welcome/src/{main,strings}.rs
 │   └── koon-settings/src/{main,pages,strings}.rs
 ├── assets/
-│   ├── session/{start-koon-desktop,koon-desktop.desktop,koon-welcome.desktop}
+│   ├── session/{start-koon-desktop,koon-shell.desktop,koon-welcome.desktop}
 │   ├── applications/koon-settings.desktop
-│   ├── labwc/{rc.xml,autostart,environment,menu.xml,themerc}
-│   ├── greeter/{greetd.toml,labwc-greeter.xml}
+│   ├── wayfire/{wayfire.ini,autostart,environment}
+│   ├── greeter/{greetd.toml,wayfire-greeter.ini}
 │   ├── pam/koon-lock
 │   ├── config/shell.toml
 │   └── icons/koon-logo.svg
@@ -547,7 +564,8 @@ koon-shell/
 ## Bilinen sınırlamalar ve yol haritası
 
 - Panel ve dock şimdilik yalnızca **etkin monitörde** açılır. Belirli bir monitör için `koon-panel --output <ad>` kullanılabilir. Çoklu monitör desteği planlanıyor.
-- Kilit ve giriş ekranı duvar kâğıdını koyu bir katmanın altında gösterir. Gerçek bulanıklaştırma (blur) henüz yok.
+- Kilit ve giriş ekranı duvar kâğıdını koyu bir katmanın altında gösterir (oturum kilidi ve giriş ekranı yüzeyleri compositor blur'u almaz).
+- Wayfire 0.11'de `ext-workspace-v1` olmadığından Kōon oturumunda panelin çalışma alanı hapları gizlidir. Çekirdek `decoration` eklentisi yuvarlak köşe çizmez; bunun için `pixdecor` kurun.
 - Bildirim ve albüm görselleri yalnızca yerel dosyalardan yüklenir. `http(s)` adresli görsellerin yerine yer tutucu gösterilir.
 - Giriş ekranı klavye düzenini gösterir ama henüz değiştiremez. Düzeni `XKB_DEFAULT_LAYOUT` veya `localectl` ile ayarlayın.
 - Tepsi menüsü ikonun altında değil, sağ üst köşede açılır; alt menüler iç içe (girintili) gösterilir. XEmbed tepsi ikonları (eski X11 uygulamaları) desteklenmez.

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kōon Desktop
+Name[tr]=Kōon Masaüstü
+Comment=Kōon OS desktop: the Wayfire compositor with the Kōon shell
+Comment[tr]=Kōon OS masaüstü: Wayfire bileşik yöneticisi ve Kōon kabuğu
+Exec=start-koon-desktop
+TryExec=start-koon-desktop
+DesktopNames=Koon
+Keywords=wayland;wayfire;koon;

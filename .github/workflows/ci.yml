@@ -61,11 +61,14 @@ jobs:
       - name: Lint shell scripts
         run: |
           bash -n assets/session/start-koon-desktop scripts/install.sh
-          sh -n assets/labwc/autostart
-      - name: Validate XML and TOML
+          sh -n assets/wayfire/autostart
+      - name: Validate INI and TOML
+        # Plugin names, options and key codes of wayfire.ini are checked by
+        # `cargo test` (keybinds::tests::shipped_config_is_valid); this only
+        # catches syntax errors and duplicate sections or keys.
         run: |
-          python3 -c "import xml.dom.minidom,sys; [xml.dom.minidom.parse(f) for f in sys.argv[1:]]" \
-            assets/labwc/rc.xml assets/labwc/menu.xml assets/greeter/labwc-greeter.xml
+          python3 -c "import configparser,sys; [configparser.ConfigParser(interpolation=None, strict=True).read_file(open(f)) for f in sys.argv[1:]]" \
+            assets/wayfire/wayfire.ini assets/greeter/wayfire-greeter.ini
           python3 -c "import tomllib,sys; [tomllib.load(open(f,'rb')) for f in sys.argv[1:]]" \
             assets/config/shell.toml assets/greeter/greetd.toml
 
@@ -118,7 +121,8 @@ jobs:
             test -x "dist/root/usr/bin/$b" || { echo "missing $b"; exit 1; }
           done
           test -f dist/root/etc/pam.d/koon-lock
-          test -f dist/root/usr/share/koon/labwc-greeter.xml
+          test -f dist/root/usr/share/koon/wayfire-greeter.ini
+          test -f dist/root/usr/share/koon-shell/wayfire/wayfire.ini
           ldd dist/root/usr/bin/koon-lock
       - uses: actions/upload-artifact@v4
         with:

@@ -179,7 +179,7 @@ mod tests {
     #[test]
     fn builds_session_command() {
         let s = Session {
-            id: "koon-desktop".into(),
+            id: "koon-shell".into(),
             name: "Kōon Desktop".into(),
             comment: None,
             exec: "start-koon-desktop".into(),
@@ -188,7 +188,7 @@ mod tests {
         let (cmd, env) = session_command(&s);
         assert_eq!(cmd, ["/bin/sh", "-c", "exec start-koon-desktop"]);
         assert!(env.contains(&"XDG_CURRENT_DESKTOP=Koon".to_string()));
-        assert!(env.contains(&"XDG_SESSION_DESKTOP=koon-desktop".to_string()));
+        assert!(env.contains(&"XDG_SESSION_DESKTOP=koon-shell".to_string()));
     }
 
     #[test]

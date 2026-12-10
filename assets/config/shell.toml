@@ -41,17 +41,15 @@ show_volume = true
 status_interval_secs = 3
 
 [dock]
-# Desktop file IDs, in order. Missing apps are skipped.
+# Desktop file IDs, in order. Missing apps are skipped. "a.desktop|b.desktop"
+# pins the first of the alternatives that is installed (one file manager,
+# one browser, one terminal, whichever the system has).
 pinned = [
     "koon-settings.desktop",
-    "org.gnome.Nautilus.desktop",
-    "org.kde.dolphin.desktop",
-    "firefox.desktop",
-    "org.mozilla.firefox.desktop",
-    "kitty.desktop",
-    "foot.desktop",
-    "org.gnome.Console.desktop",
-    "org.gnome.TextEditor.desktop",
+    "org.gnome.Nautilus.desktop|org.kde.dolphin.desktop|pcmanfm-qt.desktop|thunar.desktop|nemo.desktop",
+    "firefox.desktop|firefox-esr.desktop|org.mozilla.firefox.desktop|chromium.desktop|chromium-browser.desktop|org.chromium.Chromium.desktop|google-chrome.desktop|com.google.Chrome.desktop|brave-browser.desktop|com.brave.Browser.desktop|librewolf.desktop|io.gitlab.librewolf-community.desktop|zen.desktop|app.zen_browser.zen.desktop|vivaldi-stable.desktop|org.gnome.Epiphany.desktop",
+    "kitty.desktop|foot.desktop|org.gnome.Ptyxis.desktop|org.gnome.Console.desktop|org.kde.konsole.desktop|Alacritty.desktop",
+    "org.gnome.TextEditor.desktop|org.kde.kate.desktop",
     "code.desktop",
 ]
 icon_size = 44
@@ -102,7 +100,7 @@ date_format = "%A, %e %B"
 [greeter]
 # Read from /etc/xdg/koon/shell.toml (the greeter has no user config).
 # Session preselected on first boot (file stem in /usr/share/wayland-sessions)
-default_session = "koon-desktop"
+default_session = "koon-shell"
 wallpaper = ""
 clock_format = "%H:%M"
 date_format = "%A, %e %B"

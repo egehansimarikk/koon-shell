@@ -1,6 +1,6 @@
 //! `koon-panel --ctl <command>`: remote control for the running panel.
 //!
-//! labwc's media keys run e.g. `koon-panel --ctl volume-up`. The command is
+//! The media keys of `wayfire.ini` (`[command]`) run e.g. `koon-panel --ctl volume-up`. The command is
 //! sent over the panel's IPC socket so the panel can change the level and
 //! show its OSD. If no panel is running, the action is performed directly
 //! (without an OSD) so the keys keep working.

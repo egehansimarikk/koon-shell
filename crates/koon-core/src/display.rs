@@ -1,7 +1,7 @@
-//! Monitors via `wlr-randr` (wlr-output-management, which labwc speaks).
+//! Monitors via `wlr-randr` (wlr-output-management, which Wayfire speaks).
 //!
 //! [`outputs`] parses `wlr-randr --json`; [`apply`] sets one output's mode
-//! and scale for the running session. labwc keeps no output store of its own,
+//! and scale for the running session. Wayfire keeps no output store for them,
 //! so [`crate::kanshi::apply`] also saves the layout as a `kanshi` profile.
 
 use serde::Deserialize;

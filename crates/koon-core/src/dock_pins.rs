@@ -7,6 +7,12 @@
 //! ```json
 //! { "pinned": ["firefox.desktop", "foot.desktop"] }
 //! ```
+//!
+//! A `shell.toml` pin may list alternatives separated by `|`
+//! (`"org.gnome.Nautilus.desktop|org.kde.dolphin.desktop"`): [`resolve`]
+//! keeps the first one that is installed, so the default list pins one file
+//! manager, one browser and one terminal whichever of them a system has.
+//! The pins file only ever holds plain ids.
 
 use std::io;
 use std::path::PathBuf;
@@ -49,6 +55,32 @@ pub fn save(pins: &[String]) -> io::Result<()> {
     std::fs::rename(&tmp, &path)
 }
 
+/// Separator between alternatives inside one pin.
+pub const ALTERNATIVES: char = '|';
+
+/// Turn configured pins into plain desktop ids, in order and without
+/// duplicates. A pin with alternatives becomes its first installed id (or
+/// nothing when none is installed); a plain pin stays even if it is not
+/// installed right now, so an uninstalled app keeps its place.
+pub fn resolve(pins: &[String], installed: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for pin in pins {
+        let id = if pin.contains(ALTERNATIVES) {
+            pin.split(ALTERNATIVES)
+                .map(str::trim)
+                .find(|alt| !alt.is_empty() && installed(alt))
+        } else {
+            Some(pin.trim()).filter(|id| !id.is_empty())
+        };
+        if let Some(id) = id
+            && !out.iter().any(|o| o == id)
+        {
+            out.push(id.to_string());
+        }
+    }
+    out
+}
+
 fn parse(data: &str) -> Option<Vec<String>> {
     serde_json::from_str::<PinsFile>(data)
         .ok()
@@ -72,6 +104,28 @@ mod tests {
     fn roundtrip() {
         let pins = vec!["firefox.desktop".to_string(), "foot.desktop".to_string()];
         assert_eq!(parse(&serialize(&pins)), Some(pins));
+    }
+
+    #[test]
+    fn resolves_alternatives_to_the_first_installed_id() {
+        let installed = |id: &str| ["org.mozilla.firefox.desktop", "kitty.desktop"].contains(&id);
+        let pins: Vec<String> = [
+            "firefox.desktop|org.mozilla.firefox.desktop|chromium.desktop",
+            "org.gnome.Nautilus.desktop|org.kde.dolphin.desktop",
+            "kitty.desktop | foot.desktop",
+            "kitty.desktop",
+            "code.desktop",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            resolve(&pins, installed),
+            [
+                "org.mozilla.firefox.desktop",
+                "kitty.desktop",
+                "code.desktop"
+            ]
+        );
     }
 
     #[test]

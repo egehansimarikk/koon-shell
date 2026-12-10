@@ -5,11 +5,11 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// The session started by default: the Kōon Desktop.
-pub const DEFAULT_SESSION_ID: &str = "koon-desktop";
+pub const DEFAULT_SESSION_ID: &str = "koon-shell";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
-    /// File stem, e.g. `koon-desktop`.
+    /// File stem, e.g. `koon-shell`.
     pub id: String,
     pub name: String,
     pub comment: Option<String>,
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn parses_koon_session_file() {
-        let raw = include_str!("../../../assets/session/koon-desktop.desktop");
+        let raw = include_str!("../../../assets/session/koon-shell.desktop");
         // TryExec points at start-koon-desktop, which isn't on PATH in tests:
         // check the fields with TryExec removed.
         let raw: String = raw
@@ -139,7 +139,7 @@ mod tests {
             .filter(|l| !l.starts_with("TryExec"))
             .collect::<Vec<_>>()
             .join("\n");
-        let s = parse_session("koon-desktop", &raw, &["tr".into()]).unwrap();
+        let s = parse_session("koon-shell", &raw, &["tr".into()]).unwrap();
         assert_eq!(s.name, "Kōon Masaüstü");
         assert_eq!(s.exec, "start-koon-desktop");
         assert_eq!(s.current_desktop(), "Koon");
@@ -156,12 +156,12 @@ mod tests {
         };
         let mut list = vec![
             mk("sway", "Sway"),
-            mk("koon-desktop", "Kōon"),
+            mk("koon-shell", "Kōon"),
             mk("gnome", "GNOME"),
         ];
         sort_sessions(&mut list);
         let ids: Vec<&str> = list.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["koon-desktop", "gnome", "sway"]);
+        assert_eq!(ids, ["koon-shell", "gnome", "sway"]);
     }
 
     #[test]

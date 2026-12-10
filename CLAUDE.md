@@ -4,8 +4,8 @@ Repo: https://github.com/egehansimarikk/koon-shell · License: GNU GPL v3.0
 (`GPL-3.0-or-later`) · Package metadata lives in `[workspace.package]` of the
 root `Cargo.toml`; crates inherit it with `<field>.workspace = true`.
 
-Pure-Rust Wayland desktop shell for Kōon OS, currently **v0.1.4**. `labwc` is
-the compositor (floating windows); our components are `wlr-layer-shell`
+Pure-Rust Wayland desktop shell for Kōon OS, currently **v0.1.6**. **Wayfire**
+is the compositor (floating windows, animated; `assets/wayfire/wayfire.ini`); our components are `wlr-layer-shell`
 clients built with **iced 0.14 + iced_layershell 0.19**, except `koon-lock`
 (`ext-session-lock-v1` via **iced_sessionlock 0.19**), `koon-welcome` and
 `koon-settings` (regular xdg windows via plain `iced::application`, app ids
@@ -29,7 +29,10 @@ crates/koon-core      lib: theme + widgets, anim (tweens, frames(), Transform
                       ~/.config/koon-shell/dock-pins.json), `state` (DND in
                       ~/.local/state/koon-shell/dnd-state.json), `display`
                       (wlr-randr), `kanshi` (saved layouts), `sysinfo`, `setup` (session env file,
-                      wallpaper, rc.xml libinput, welcome flag)
+                      wallpaper, wayfire.ini [input], welcome flag),
+                      `wayfire` (config dir, ini editor, log out, light
+                      effects), `keybinds` (wayfire.ini shortcuts),
+                      `perf` (light mode: software rendering/power-saver)
 crates/koon-panel     bin (daemon): top bar (+ system tray strip) + Quick
                       Settings / tray-menu popovers + click catcher + OSD
                       surfaces; `--ctl <cmd>` IPC client
@@ -44,13 +47,15 @@ crates/koon-welcome   bin: first-login welcome window (language/keyboard,
                       shortcuts, Secure Boot MOK enrolment, app store)
 crates/koon-settings  bin: Kōon Settings (sidebar, six pages; `--page <id>`;
                       single instance via IPC socket `settings`)
-assets/session/       start-koon-desktop (session script), koon-desktop.desktop,
+assets/session/       start-koon-desktop (session script), koon-shell.desktop,
                       koon-welcome.desktop
 assets/applications/  koon-settings.desktop
-assets/labwc/         rc.xml, autostart, environment, menu.xml, themerc
+assets/wayfire/       wayfire.ini, autostart (sh, run from [autostart]),
+                      environment (KEY=value, loaded by the session script)
 assets/config/        shell.toml (documented default user config)
-assets/greeter/       greetd.toml example, labwc-greeter.xml (kiosk rc.xml:
-                      `labwc -c /etc/greetd/labwc-greeter.xml -s koon-greeter`)
+assets/greeter/       greetd.toml example, wayfire-greeter.ini (kiosk: only the
+                      autostart plugin; greetd runs `sh -c 'KOON_WAYFIRE_PID=$$
+                      exec wayfire -c /etc/greetd/wayfire-greeter.ini'`)
 assets/pam/           koon-lock PAM service (installed to /etc/pam.d)
 scripts/install.sh    the only place that defines the install layout (CI uses it)
 ```
@@ -63,7 +68,7 @@ cargo clippy --workspace --all-targets -- -D warnings   # CI enforces this
 cargo fmt --all                                         # CI checks formatting
 cargo test --workspace                                  # unit tests live in koon-core
 cargo build --release
-./assets/session/start-koon-desktop                     # nested labwc test session
+./assets/session/start-koon-desktop                     # nested Wayfire test session
 RUST_LOG=debug ./target/debug/koon-launcher             # one component, in any wlroots session
 ./target/debug/koon-greeter                             # demo mode without greetd (Esc quits)
 ./target/debug/koon-panel --ctl volume-up               # talk to the running panel
@@ -84,8 +89,8 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   `palette::accent_preset`). The accent and glass are user settings, so use
   `palette::accent()` / `accent_soft()` / `glass()` / `glass_strong()`
   (functions, read at draw time), never a cached copy. If you change the
-  palette, update `assets/labwc/themerc` too (its header lists the mapping;
-  it keeps the default Sky accent).
+  palette, update the colours in `assets/wayfire/wayfire.ini` too (its
+  header lists the mapping; decorations keep the default palette).
 - **Live config:** every component calls `theme::apply(&config.appearance)`
   after `Config::load()`. Long-running ones (panel, dock, notify) also
   subscribe to `dbus::shell::reload_stream` and on `ReloadConfig` reload
@@ -182,8 +187,21 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 - Accent: `[appearance].accent = "auto"` follows `accent::stream` (koon-wall
   signal + `theme.json`); presets pin. Every UI component calls
   `accent::init()` next to `theme::apply` and subscribes to it.
-- labwc runs no XDG autostart; `assets/labwc/autostart` starts what
+- Wayfire runs no XDG autostart; `assets/wayfire/autostart` starts what
   koon-apps would register there.
+- Wayfire watches `wayfire.ini` and applies edits itself: there is no
+  reconfigure command. Edit it only through `koon_core::wayfire` (`set` /
+  `update`, in place, never rename over it or the file watch is lost).
+  Validate plugin and option names against
+  `/usr/share/wayfire/metadata/*.xml`; `keybinds::tests::shipped_config_is_valid`
+  checks every shipped binding. Colours are RGBA floats (`#` starts a comment).
+- Light mode (`perf::stream`): every UI component subscribes and calls
+  `anim::set_light`; only the panel calls `wayfire::set_light_effects`
+  (saves the user's blur/animate values in the state dir, restores them).
+  Use `anim::light()` to skip decorative motion, not functional transitions.
+- Full-screen/overlay surfaces (launcher, Quick Settings) never fade: they
+  open with `anim::Entrance` (130 ms opaque slide) and close instantly in
+  the same update, so nothing translucent ghosts and focus is released.
 - `Cargo.toml` pins `winit-core`/`winit-common` to `=0.31.0-beta.2`:
   `iced_exdevtools 0.19.1` doesn't compile against beta.4. Remove the pins
   (and the `use … as _` lines in `koon-core/src/lib.rs`) once
@@ -191,17 +209,22 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 - `ipc` sockets are `$XDG_RUNTIME_DIR/koon-<name>-<WAYLAND_DISPLAY>.sock`, so
   nested test sessions don't collide with the real one.
 - The panel/dock/notify are started by `start-koon-desktop --components`
-  (labwc `-s`), not by labwc's `autostart`; don't add them there.
+  (the `shell` entry of wayfire.ini's `[autostart]`), not by
+  `assets/wayfire/autostart`; don't add them there.
 - The panel owns `org.kde.StatusNotifierWatcher` (`dbus::tray::stream`). If
   another process holds the name it runs as a host of that watcher and
   takes over when it leaves. Smoke-test SNI changes on a private bus:
   `dbus-run-session -- <binary>` with a fake item registering itself.
-- labwc loads its **default** key/mouse bindings whenever rc.xml defines
-  none, so `labwc-greeter.xml` keeps one harmless placeholder binding per
-  section. `-c` takes an rc.xml file, `-C` a directory.
-- `start-koon-desktop` exports `KOON_LABWC_CONFIG_DIR` (the labwc config in
-  use); `koon_core::setup` writes `LANG`/`XKB_DEFAULT_LAYOUT` there, so a
-  source-checkout session edits its throwaway copy. It opens `koon-welcome`
+- `wayfire-greeter.ini` loads only `autostart`: bindings belong to plugins,
+  so no plugin = no shortcut on the login screen. Don't add plugins there.
+- `start-koon-desktop` exports `KOON_WAYFIRE_CONFIG_DIR` (the config in
+  use), `KOON_WAYFIRE_PID` (it execs into Wayfire; Log Out and the greeter
+  SIGTERM it) and `KOON_SESSION_SCRIPT`; `koon_core::setup` writes
+  `LANG`/`XKB_DEFAULT_LAYOUT` to the `environment` file there and the layout
+  to `[input]`, so a source-checkout session edits its throwaway copy.
+- Wayfire 0.11 has no `ext-workspace-v1`: the workspace pills stay hidden.
+  Rounded corners/shadows need the optional `pixdecor`/`winshadows`
+  plugins; the session script switches to them when seeding the config. It opens `koon-welcome`
   (unsupervised) unless `~/.config/koon/welcome-shown` exists.
 - BlueZ discovery is per D-Bus client and the panel's system-bus
   connection lives forever, so every `bluetooth::start_discovery` needs a
@@ -224,11 +247,11 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   running panel the command is executed directly (no OSD).
 - `koon-lock` is single-instance via the IPC socket `lock`; it stays in the
   foreground until unlocked, so swayidle backgrounds it (`'koon-lock &'`).
-  Test it in a nested labwc: it really locks your session.
+  Test it in a nested Wayfire: it really locks your session.
 - The PAM file is installed to `--sysconfdir` (default `/etc`), independent
   of `--prefix`, and the release tarball contains `usr/` **and** `etc/`.
 - From a source checkout the session script uses `target/{release,debug}`
-  binaries and a throwaway config in `$XDG_RUNTIME_DIR/koon-dev/labwc`.
+  binaries and a throwaway config in `$XDG_RUNTIME_DIR/koon-dev/wayfire`.
 
 ## Releasing
 
@@ -236,7 +259,7 @@ Push a `vX.Y.Z` tag → `.github/workflows/release.yml` builds, stages with
 `scripts/install.sh --prefix /usr --destdir dist/root`, checks that all eight
 binaries (`koon-panel`, `koon-dock`, `koon-launcher`, `koon-notify`,
 `koon-lock`, `koon-greeter`, `koon-welcome`, `koon-settings`) and
-`usr/share/koon/labwc-greeter.xml` are there, and uploads
+`usr/share/koon/wayfire-greeter.ini` are there, and uploads
 `koon-shell-linux-x86_64.tar.gz` (`usr/` + `etc/pam.d/koon-lock`) to the
 GitHub Release. CI runs the same staging on every push. Bump
 `workspace.package.version` in the root `Cargo.toml` first. If you add a

@@ -1,28 +1,32 @@
 #!/usr/bin/env bash
 # start-koon-desktop — session entry point for the Kōon Desktop.
 #
-#   start-koon-desktop                 start labwc with the Kōon shell
+#   start-koon-desktop                 start Wayfire with the Kōon shell
 #   start-koon-desktop --components    (internal) supervise koon-notify,
 #                                      koon-panel and koon-dock, and open
-#                                      koon-welcome on first login; labwc
-#                                      runs this via -s
+#                                      koon-welcome on first login; run by
+#                                      wayfire.ini's [autostart]
 #
 # Works both installed (/usr/bin) and straight from a source checkout
 # (assets/session/start-koon-desktop). From a checkout, binaries from
-# target/{release,debug} are used and a throwaway labwc config is generated
-# in $XDG_RUNTIME_DIR, so your installed config is never touched.
+# target/{release,debug} are used and a throwaway Wayfire config is
+# generated in $XDG_RUNTIME_DIR, so your installed config is never touched.
 #
-# When started inside an existing Wayland session, labwc opens as a nested
-# window — handy for testing.
+# When started inside an existing Wayland session, Wayfire opens as a
+# nested window — handy for testing.
 #
 # Environment overrides:
-#   KOON_LABWC_DIR   labwc config directory to use as-is
-#   KOON_SHARE       directory containing labwc/ (and shell.toml)
-#   KOON_LOG         log file (default: $XDG_RUNTIME_DIR/koon-desktop.log)
+#   KOON_WAYFIRE_DIR  Wayfire config directory to use as-is
+#   KOON_SHARE        directory containing wayfire/ (and shell.toml)
+#   KOON_LOG          log file (default: $XDG_RUNTIME_DIR/koon-desktop.log)
 #
 # Exported to the session:
-#   KOON_LABWC_CONFIG_DIR  the labwc config directory in use (koon-welcome
-#                          writes the language/keyboard settings there)
+#   KOON_WAYFIRE_CONFIG_DIR  the config directory in use (wayfire.ini,
+#                            environment, autostart; Kōon Settings and
+#                            koon-welcome edit the files there)
+#   KOON_WAYFIRE_PID         Wayfire's PID (this shell execs into it); the
+#                            shell's Log Out sends it SIGTERM
+#   KOON_SESSION_SCRIPT      this script, for wayfire.ini's [autostart]
 
 set -euo pipefail
 
@@ -32,7 +36,7 @@ script_dir="$(dirname "$self")"
 # ---------------------------------------------------------------------------
 # Locate data files and binaries
 # ---------------------------------------------------------------------------
-if [[ -f "$script_dir/../labwc/rc.xml" ]]; then
+if [[ -f "$script_dir/../wayfire/wayfire.ini" ]]; then
     # Source checkout: <repo>/assets/session/start-koon-desktop
     from_source=1
     repo_root="$(readlink -f "$script_dir/../..")"
@@ -112,39 +116,82 @@ export XDG_SESSION_DESKTOP=koon
 export XDG_SESSION_TYPE=wayland
 export DESKTOP_SESSION=koon
 
-if ! command -v labwc >/dev/null 2>&1; then
-    log "labwc is not installed; cannot start the Kōon Desktop"
+if ! command -v wayfire >/dev/null 2>&1; then
+    log "wayfire is not installed; cannot start the Kōon Desktop"
     exit 1
 fi
 
 # ---------------------------------------------------------------------------
-# labwc configuration directory
+# Wayfire configuration directory
 # ---------------------------------------------------------------------------
+
+# First Wayfire plugin directory that has `lib<name>.so`.
+have_plugin() {
+    local dir
+    for dir in /usr/lib64/wayfire /usr/lib/wayfire /usr/lib/*-linux-gnu*/wayfire \
+               /usr/local/lib64/wayfire /usr/local/lib/wayfire; do
+        [[ -f "$dir/lib$1.so" ]] && return 0
+    done
+    return 1
+}
+
 seed_config() {
-    local dest="$1" src="$KOON_SHARE/labwc"
+    local dest="$1" src="$KOON_SHARE/wayfire"
     mkdir -p "$dest"
-    for f in rc.xml autostart environment menu.xml; do
+    for f in wayfire.ini autostart environment; do
         [[ -f "$src/$f" ]] && cp "$src/$f" "$dest/$f"
     done
-    # labwc always applies <config-dir>/themerc-override on top of the
-    # selected theme, so Kōon Dark works even if the theme isn't installed.
-    [[ -f "$src/themerc" ]] && cp "$src/themerc" "$dest/themerc-override"
+    # Rounded corners and shadows come from optional plugins; use them when
+    # they are installed (the ini already holds their Kōon settings).
+    # Their sections ship commented out (`#@<plugin> `) so Wayfire doesn't
+    # warn about options of a plugin that isn't installed.
+    if have_plugin pixdecor; then
+        sed -i -e 's/^  decoration \\$/  pixdecor \\/' -e 's/^#@pixdecor //' "$dest/wayfire.ini"
+    fi
+    if have_plugin winshadows; then
+        sed -i -e 's/^  window-rules \\$/  window-rules \\\n  winshadows \\/' \
+            -e 's/^#@winshadows //' "$dest/wayfire.ini"
+    fi
+    # Coming from the labwc-based Kōon (≤ 0.1.6): keep the language,
+    # wallpaper and other settings of the old environment file.
+    local old="${XDG_CONFIG_HOME:-$HOME/.config}/koon/labwc/environment"
+    if (( ! from_source )) && [[ -f "$old" ]]; then
+        cp "$old" "$dest/environment"
+        local layout
+        layout="$(sed -n 's/^[[:space:]]*XKB_DEFAULT_LAYOUT=//p' "$old" | tail -n1)"
+        [[ -n "$layout" ]] && sed -i "s/^xkb_layout = .*/xkb_layout = $layout/" "$dest/wayfire.ini"
+    fi
     return 0
 }
 
-if [[ -n "${KOON_LABWC_DIR:-}" ]]; then
-    config_dir="$KOON_LABWC_DIR"
+# KEY=value lines of the environment file, exported verbatim (no shell
+# evaluation, so values like `wayland;xcb` need no quoting).
+load_environment() {
+    local line key
+    [[ -f "$1" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
+        key="${line%%=*}"
+        [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && export "$key=${line#*=}"
+    done <"$1"
+}
+
+if [[ -n "${KOON_WAYFIRE_DIR:-}" ]]; then
+    config_dir="$KOON_WAYFIRE_DIR"
 elif (( from_source )); then
-    config_dir="$runtime_dir/koon-dev/labwc"
+    config_dir="$runtime_dir/koon-dev/wayfire"
     rm -rf "$config_dir"
     seed_config "$config_dir"
 else
-    config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/koon/labwc"
-    if [[ ! -f "$config_dir/rc.xml" ]]; then
-        log "creating default labwc config in $config_dir"
+    config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/koon/wayfire"
+    if [[ ! -f "$config_dir/wayfire.ini" ]]; then
+        log "creating default Wayfire config in $config_dir"
         seed_config "$config_dir"
     fi
 fi
+
+load_environment "$config_dir/environment"
 
 # kitty: give new users the Kōon look (never overwrite an existing config;
 # a source checkout leaves $HOME alone).
@@ -179,10 +226,9 @@ if [[ -z "${WLR_DRM_DEVICES:-}" ]]; then
 fi
 
 log "config: $config_dir  share: $KOON_SHARE  log: $KOON_LOG"
-export KOON_LABWC_CONFIG_DIR="$config_dir"
+export KOON_WAYFIRE_CONFIG_DIR="$config_dir"
+export KOON_SESSION_SCRIPT="$self"
+# This shell becomes Wayfire below, so its PID is the compositor's.
+export KOON_WAYFIRE_PID=$$
 
-# Run the component supervisor once labwc is up (WAYLAND_DISPLAY is set by
-# then). printf %q keeps paths with spaces intact through labwc's sh -c.
-startup="$(printf '%q --components' "$self")"
-
-exec labwc --config-dir "$config_dir" --startup "$startup" >>"$KOON_LOG" 2>&1
+exec wayfire -c "$config_dir/wayfire.ini" >>"$KOON_LOG" 2>&1

@@ -1,6 +1,7 @@
 //! Persisting the monitor layout as `kanshi` profiles.
 //!
-//! labwc keeps no output store, so `wlr-randr` changes are lost at logout and
+//! Wayfire keeps no store for `wlr-randr` changes (only hand-written
+//! `[output:NAME]` sections of `wayfire.ini`), so they are lost at logout and
 //! when a monitor is plugged in again. After applying one, [`apply`] writes
 //! the active layout to `~/.config/kanshi/config` and (re)loads `kanshi`.
 //!

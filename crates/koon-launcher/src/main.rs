@@ -12,13 +12,15 @@
 //! * **Commands**: `> htop` runs a command directly or in the terminal.
 //! * **System actions**: Lock, Log Out, Suspend, Restart, Shut Down.
 //!
-//! ↑/↓, Ctrl+N/Ctrl+P and PageUp/PageDown move the selection, Enter
-//! activates, Esc or a click on the dimmed backdrop closes (animated).
+//! ↑/↓, Ctrl+N/Ctrl+P and PageUp/PageDown move the selection (the
+//! highlight glides to it), Enter activates. The card slides in over
+//! 130 ms at full opacity; Esc or a click on the dimmed backdrop closes it
+//! instantly, together with its surface.
 //! Running `koon-launcher` while it is open closes it, so one keybinding
 //! toggles it.
 //!
 //! `koon-launcher --daemon` stays resident with no surface (started by the
-//! labwc autostart). Parsed `.desktop` entries and resolved icons stay in
+//! `[autostart]` of `wayfire.ini`). Parsed `.desktop` entries and resolved icons stay in
 //! memory, so each toggle only opens the layer surface; the entries are
 //! re-read (off the UI thread) only when the application directories
 //! change. A toggle arrives as `koon-launcher` (IPC socket `launcher`) or
@@ -38,7 +40,7 @@ use iced_layershell::build_pattern::daemon;
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
-use koon_core::anim::{self, Tween, fade, spring};
+use koon_core::anim::{self, Entrance, Tween, spring};
 use koon_core::config::Config;
 use koon_core::dbus::session::{self, SessionAction};
 use koon_core::desktop::{self, DesktopEntry};
@@ -349,6 +351,8 @@ enum Message {
     SurfaceClosed(Id),
     /// `org.koon.Shell.ReloadConfig`.
     ReloadConfig,
+    /// Light mode turned on or off ([`koon_core::perf`]).
+    Light(bool),
     /// The wallpaper accent changed ([`koon_core::accent`]).
     WallAccent(u32),
     Query(String),
@@ -377,14 +381,13 @@ struct Launcher {
     /// Position within `items`.
     selected: usize,
     icons: HashMap<usize, IconHandle>,
-    /// Card open progress (scale 0.94 → 1, rise 14 px, opacity and
-    /// backdrop 0 → 1), one spring for all of them.
-    open: Tween,
+    /// Opening slide of the card (130 ms ease-out, never translucent).
+    enter: Entrance,
     /// Y offset of the selection highlight inside the list.
     highlight: Tween,
     /// One tween per tab (0 inactive, 1 active).
     tabs: [Tween; 6],
-    closing: bool,
+    /// History write in flight (a one-shot launcher waits for it).
     saving: bool,
     /// Scroll offset and visible height of the result list.
     scroll_y: f32,
@@ -406,8 +409,6 @@ impl Launcher {
         koon_core::accent::init();
         let mut tabs = [Tween::ease_out(0.0); 6];
         tabs[0].snap(1.0);
-        let mut open = Tween::spring(0.0, spring::SMOOTH);
-        open.set(1.0);
         let list_height = config.launcher.height as f32 - 190.0;
         let mut launcher = Launcher {
             entries: desktop::load_all(),
@@ -418,10 +419,9 @@ impl Launcher {
             items: Vec::new(),
             selected: 0,
             icons: HashMap::new(),
-            open,
+            enter: Entrance::new(),
             highlight: Tween::spring(0.0, spring::SNAPPY),
             tabs,
-            closing: false,
             saving: false,
             scroll_y: 0.0,
             list_height,
@@ -445,15 +445,13 @@ impl Launcher {
     fn show(&mut self) -> Task<Message> {
         let id = Id::unique();
         self.surface = Some(id);
-        self.closing = false;
         self.query.clear();
         self.tab = Tab::All;
         for (i, t) in self.tabs.iter_mut().enumerate() {
             t.snap(if i == 0 { 1.0 } else { 0.0 });
         }
-        self.open = Tween::spring(0.0, spring::SMOOTH);
-        self.open.set(1.0);
         self.scroll_y = 0.0;
+        self.enter.start();
         self.focus_frames = 3;
         self.rebuild();
         self.highlight.snap(0.0);
@@ -485,7 +483,7 @@ impl Launcher {
     }
 
     fn animating(&self) -> bool {
-        self.open.is_animating()
+        self.enter.is_animating()
             || self.highlight.is_animating()
             || self.tabs.iter().any(Tween::is_animating)
     }
@@ -517,6 +515,7 @@ impl Launcher {
             Subscription::run_with(IPC_NAME, ipc::listen).map(Message::Ipc),
             Subscription::run(koon_core::dbus::shell::reload_stream)
                 .map(|()| Message::ReloadConfig),
+            Subscription::run(koon_core::perf::stream).map(Message::Light),
             iced::window::close_events().map(Message::SurfaceClosed),
             anim::frames(self.animating(), Message::Frame),
         ])
@@ -633,15 +632,19 @@ impl Launcher {
     // -----------------------------------------------------------------------
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        if self.closing
-            && !matches!(
+        // Hidden: ignore input that was queued for the old surface.
+        if self.surface.is_none()
+            && matches!(
                 message,
-                Message::Frame(_)
-                    | Message::Saved
-                    | Message::Ipc(_)
-                    | Message::Entries(..)
-                    | Message::ReloadConfig
-                    | Message::SurfaceClosed(_)
+                Message::Query(_)
+                    | Message::Clear
+                    | Message::Move(_)
+                    | Message::Hover(_)
+                    | Message::Activate
+                    | Message::Pick(_)
+                    | Message::SelectTab(_)
+                    | Message::CycleTab(_)
+                    | Message::Close
             )
         {
             return Task::none();
@@ -660,15 +663,15 @@ impl Launcher {
                 theme::apply(&self.config.appearance);
                 Task::none()
             }
+            Message::Light(on) => {
+                anim::set_light(on);
+                Task::none()
+            }
             Message::SurfaceClosed(id) => {
                 if self.surface == Some(id) {
                     self.surface = None;
-                    self.closing = false;
-                    if !DAEMON.load(Ordering::Relaxed) {
-                        return iced::exit();
-                    }
                 }
-                Task::none()
+                self.maybe_exit()
             }
             Message::WallAccent(rgb) => {
                 theme::set_wall_accent(rgb);
@@ -716,29 +719,21 @@ impl Launcher {
             Message::Activate => self.activate(self.selected),
             Message::Pick(pos) => self.activate(pos),
             Message::Frame(now) => {
-                self.open.tick(now);
+                self.enter.tick(now);
                 self.highlight.tick(now);
                 for t in &mut self.tabs {
                     t.tick(now);
                 }
-                let focus = if self.focus_frames > 0 {
+                if self.focus_frames > 0 {
                     self.focus_frames -= 1;
                     iced::widget::operation::focus(search_id())
                 } else {
                     Task::none()
-                };
-                Task::batch([focus, self.maybe_exit()])
+                }
             }
             Message::Ipc(line) => match line.as_str() {
                 "toggle" if self.surface.is_none() => self.show(),
-                "toggle" if self.closing => {
-                    // Toggled again mid-close: bring the card back.
-                    self.closing = false;
-                    self.open.respring(spring::SMOOTH);
-                    self.open.set(1.0);
-                    Task::none()
-                }
-                "toggle" | "close" if self.surface.is_some() => self.begin_close(),
+                "toggle" | "close" if self.surface.is_some() => self.close(),
                 "show" if self.surface.is_none() => self.show(),
                 _ => Task::none(),
             },
@@ -752,7 +747,7 @@ impl Launcher {
                 }
                 Task::none()
             }
-            Message::Close => self.begin_close(),
+            Message::Close => self.close(),
             _ => Task::none(),
         }
     }
@@ -803,7 +798,7 @@ impl Launcher {
                 ));
             }
         }
-        tasks.push(self.begin_close());
+        tasks.push(self.close());
         Task::batch(tasks)
     }
 
@@ -821,33 +816,26 @@ impl Launcher {
         )
     }
 
-    /// Play the closing animation; [`Launcher::maybe_exit`] quits after it.
-    fn begin_close(&mut self) -> Task<Message> {
-        if !self.closing {
-            self.closing = true;
-            self.open.respring(spring::EXIT);
-            self.open.set(0.0);
-        }
-        self.maybe_exit()
-    }
-
-    fn maybe_exit(&mut self) -> Task<Message> {
-        // Finish as soon as the card is invisible, not when the spring's
-        // tail has settled to the last thousandth.
-        let gone = !self.open.is_animating() || self.open.value() <= 0.01;
-        if !(self.closing && gone && !self.saving) {
-            return Task::none();
-        }
-        if !DAEMON.load(Ordering::Relaxed) {
-            ipc::cleanup(IPC_NAME);
-            return iced::exit();
-        }
-        // Daemon: drop the surface, keep entries and icons for next time.
-        self.closing = false;
-        match self.surface.take() {
+    /// Hide at once: the layer surface (full-screen, exclusive keyboard)
+    /// is destroyed in this update, never after an animation, so nothing
+    /// invisible is left on the overlay layer to swallow pointer or
+    /// keyboard input meant for the panel or the windows below.
+    fn close(&mut self) -> Task<Message> {
+        let remove = match self.surface.take() {
             Some(id) => Task::done(Message::RemoveWindow(id)),
             None => Task::none(),
+        };
+        Task::batch([remove, self.maybe_exit()])
+    }
+
+    /// A one-shot launcher quits once it is hidden and the history is
+    /// saved; a daemon keeps entries and icons for the next toggle.
+    fn maybe_exit(&mut self) -> Task<Message> {
+        if self.surface.is_some() || self.saving || DAEMON.load(Ordering::Relaxed) {
+            return Task::none();
         }
+        ipc::cleanup(IPC_NAME);
+        iced::exit()
     }
 
     // -----------------------------------------------------------------------
@@ -858,33 +846,32 @@ impl Launcher {
         if self.surface != Some(id) {
             return Space::new().into();
         }
-        let o = self.open.value();
         let width = self.config.launcher.width as f32;
         let height = self.config.launcher.height as f32;
 
         let card = container(
             column![
-                self.search_bar(o),
-                self.tab_bar(o),
-                self.result_list(o),
-                self.status_bar(o)
+                self.search_bar(),
+                self.tab_bar(),
+                self.result_list(),
+                self.status_bar()
             ]
             .spacing(12)
             .padding(16),
         )
         .width(Length::Fixed(width))
         .height(Length::Fixed(height))
-        .style(theme::glass_card_faded(o));
-
-        let card = anim::transform(opaque(card))
-            .scale(anim::lerp(0.94, 1.0, o))
-            .translate(0.0, anim::lerp(14.0, 0.0, o));
+        .style(theme::glass_card);
+        // Opening: a short slide and scale at full opacity (a translucent
+        // first or last frame of a full-screen overlay reads as ghosting).
+        // Closing has no animation: the card vanishes with its surface.
+        let card = self.enter.view(opaque(card), (0.5, 0.5), 10.0);
 
         let backdrop = mouse_area(
             container(Space::new())
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .style(theme::dim_backdrop(o)),
+                .style(theme::dim_backdrop(1.0)),
         )
         .on_press(Message::Close);
 
@@ -904,30 +891,25 @@ impl Launcher {
         }
     }
 
-    fn search_bar(&self, o: f32) -> Element<'_, Message> {
+    fn search_bar(&self) -> Element<'_, Message> {
         let input = text_input(strings::PLACEHOLDER, &self.query)
             .id(search_id())
             .on_input(Message::Query)
             .padding([10, 4])
             .size(18)
-            .style(move |t, s| {
-                let mut style = theme::launcher_search(t, s);
-                style.value = fade(style.value, o);
-                style.placeholder = fade(style.placeholder, o);
-                style
-            });
+            .style(theme::launcher_search);
 
         let badge = container(
             text(self.mode_label())
                 .size(11)
                 .font(SEMIBOLD)
-                .color(fade(palette::accent(), o)),
+                .color(palette::accent()),
         )
         .padding([3, 10])
         .style(theme::badge);
 
         let mut bar = row![
-            icons::symbolic(symbolic::SEARCH, 20.0, fade(palette::accent(), o)),
+            icons::symbolic(symbolic::SEARCH, 20.0, palette::accent()),
             input,
             badge
         ]
@@ -935,34 +917,31 @@ impl Launcher {
         .align_y(Alignment::Center);
         if !self.query.is_empty() {
             bar = bar.push(
-                button(icons::symbolic(
-                    symbolic::CLOSE,
-                    12.0,
-                    fade(palette::TEXT_MUTED, o),
-                ))
-                .padding(7)
-                .style(theme::round_button)
-                .on_press(Message::Clear),
+                button(icons::symbolic(symbolic::CLOSE, 12.0, palette::TEXT_MUTED))
+                    .padding(7)
+                    .style(theme::round_button)
+                    .on_press(Message::Clear),
             );
         }
 
-        // The field always has keyboard focus here, so the glow follows the
-        // opening animation.
+        // The field always has keyboard focus here, so it always glows.
         container(bar)
             .padding([2, 12])
-            .style(theme::focus_glow(o, false))
+            .style(theme::focus_glow(1.0, false))
             .into()
     }
 
-    fn tab_bar(&self, o: f32) -> Element<'_, Message> {
+    fn tab_bar(&self) -> Element<'_, Message> {
         let mut tabs = row![].spacing(6).align_y(Alignment::Center);
         for tab in Tab::ALL {
             let t = self.tabs[tab.index()].value();
             tabs = tabs.push(
-                button(text(tab.label()).size(12).font(SEMIBOLD).color(fade(
-                    anim::lerp_color(palette::TEXT_MUTED, palette::accent(), t),
-                    o,
-                )))
+                button(
+                    text(tab.label())
+                        .size(12)
+                        .font(SEMIBOLD)
+                        .color(anim::lerp_color(palette::TEXT_MUTED, palette::accent(), t)),
+                )
                 .padding([5, 12])
                 .style(theme::tab_pill(t))
                 .on_press(Message::SelectTab(tab)),
@@ -971,21 +950,21 @@ impl Launcher {
         tabs.into()
     }
 
-    fn result_list(&self, o: f32) -> Element<'_, Message> {
+    fn result_list(&self) -> Element<'_, Message> {
         if self.items.is_empty() {
             let hint = if self.query.trim().starts_with('>') {
                 strings::COMMAND_HINT
             } else {
                 strings::NO_RESULTS
             };
-            return container(text(hint).color(fade(palette::TEXT_DIM, o)))
+            return container(text(hint).color(palette::TEXT_DIM))
                 .center(Length::Fill)
                 .into();
         }
 
         let mut rows = column![].spacing(ROW_SPACING);
         for (pos, item) in self.items.iter().enumerate() {
-            rows = rows.push(self.result_row(pos, item, o));
+            rows = rows.push(self.result_row(pos, item));
         }
 
         let n = self.items.len() as f32;
@@ -1013,7 +992,7 @@ impl Launcher {
             .into()
     }
 
-    fn result_row<'a>(&'a self, pos: usize, item: &'a Item, o: f32) -> Element<'a, Message> {
+    fn result_row<'a>(&'a self, pos: usize, item: &'a Item) -> Element<'a, Message> {
         let selected = pos == self.selected;
         let icon_box = |el: Element<'a, Message>| {
             container(el).center(Length::Fixed(f32::from(ICON_SIZE) + 4.0))
@@ -1025,12 +1004,12 @@ impl Launcher {
                     let icon = self
                         .icons
                         .get(idx)
-                        .map(|h| h.view_faded(f32::from(ICON_SIZE), o))
+                        .map(|h| h.view(f32::from(ICON_SIZE)))
                         .unwrap_or_else(|| {
                             icons::symbolic(
                                 symbolic::APP_FALLBACK,
                                 f32::from(ICON_SIZE),
-                                fade(palette::TEXT_MUTED, o),
+                                palette::TEXT_MUTED,
                             )
                         });
                     let subtitle = entry
@@ -1045,14 +1024,9 @@ impl Launcher {
                     (icon, entry.name.clone(), subtitle.to_string(), badge)
                 }
                 Item::Calc { expr, value } => (
-                    container(
-                        text("=")
-                            .size(22)
-                            .font(SEMIBOLD)
-                            .color(fade(palette::accent(), o)),
-                    )
-                    .center(Length::Fixed(f32::from(ICON_SIZE)))
-                    .into(),
+                    container(text("=").size(22).font(SEMIBOLD).color(palette::accent()))
+                        .center(Length::Fixed(f32::from(ICON_SIZE)))
+                        .into(),
                     value.clone(),
                     format!("{expr} · {}", strings::CALC_SUBTITLE),
                     strings::MODE_CALC,
@@ -1071,7 +1045,7 @@ impl Launcher {
                                 symbolic::ARROW_RIGHT
                             },
                             22.0,
-                            fade(palette::accent(), o),
+                            palette::accent(),
                         ),
                         format!("{label}: {cmd}"),
                         sub.to_string(),
@@ -1087,7 +1061,7 @@ impl Launcher {
                         palette::TEXT
                     };
                     (
-                        icons::symbolic(icon, 22.0, fade(color, o)),
+                        icons::symbolic(icon, 22.0, color),
                         label.to_string(),
                         sub.to_string(),
                         strings::TAB_SYSTEM,
@@ -1099,20 +1073,20 @@ impl Launcher {
             text(truncate(&title, 60))
                 .size(15)
                 .font(SEMIBOLD)
-                .color(fade(palette::TEXT, o))
+                .color(palette::TEXT)
                 .wrapping(text::Wrapping::None),
             text(truncate(&subtitle, 80))
                 .size(12)
-                .color(fade(palette::TEXT_MUTED, o))
+                .color(palette::TEXT_MUTED)
                 .wrapping(text::Wrapping::None),
         ]
         .spacing(2)
         .width(Length::Fill);
 
         let trailing: Element<'a, Message> = if selected {
-            kbd("Enter", o)
+            kbd("Enter")
         } else {
-            container(text(badge).size(11).color(fade(palette::TEXT_DIM, o)))
+            container(text(badge).size(11).color(palette::TEXT_DIM))
                 .padding([3, 9])
                 .style(theme::pill)
                 .into()
@@ -1132,17 +1106,17 @@ impl Launcher {
         mouse_area(row).on_enter(Message::Hover(pos)).into()
     }
 
-    fn status_bar(&self, o: f32) -> Element<'_, Message> {
+    fn status_bar(&self) -> Element<'_, Message> {
         let hint = |keys: &[&'static str], label: &'static str| {
             let mut r = row![].spacing(4).align_y(Alignment::Center);
             for k in keys {
-                r = r.push(kbd(k, o));
+                r = r.push(kbd(k));
             }
-            r.push(text(label).size(11).color(fade(palette::TEXT_DIM, o)))
+            r.push(text(label).size(11).color(palette::TEXT_DIM))
         };
         let count = text(format!("{} {}", self.items.len(), strings::RESULTS))
             .size(11)
-            .color(fade(palette::TEXT_DIM, o));
+            .color(palette::TEXT_DIM);
         container(
             row![
                 hint(&["↑↓"], strings::NAVIGATE),
@@ -1161,23 +1135,15 @@ impl Launcher {
 }
 
 /// A keyboard-key chip.
-fn kbd<'a>(label: &'a str, o: f32) -> Element<'a, Message> {
+fn kbd(label: &str) -> Element<'_, Message> {
     container(
         text(label)
             .size(10)
             .font(SEMIBOLD)
-            .color(fade(palette::TEXT_MUTED, o)),
+            .color(palette::TEXT_MUTED),
     )
     .padding([1, 6])
-    .style(move |t| {
-        let mut style = theme::kbd(t);
-        style.background = style.background.map(|b| match b {
-            iced::Background::Color(c) => iced::Background::Color(fade(c, o)),
-            other => other,
-        });
-        style.border.color = fade(style.border.color, o);
-        style
-    })
+    .style(theme::kbd)
     .into()
 }
 

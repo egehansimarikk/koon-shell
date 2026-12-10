@@ -57,6 +57,7 @@ pub mod keyboard;
 pub mod launch;
 pub mod locale;
 pub mod pam;
+pub mod perf;
 pub mod sessions;
 pub mod setup;
 pub mod state;
@@ -64,6 +65,7 @@ pub mod sysinfo;
 pub mod theme;
 pub mod toplevel;
 pub mod users;
+pub mod wayfire;
 pub mod widgets;
 pub mod workspace;
 

@@ -1,9 +1,11 @@
-# Kōon Desktop — labwc autostart (executed by labwc with sh).
+# Kōon Desktop — session autostart (run with sh by wayfire.ini's
+# [autostart] `session` entry).
 #
-# koon-panel, koon-dock and koon-notify are NOT started here:
-# start-koon-desktop runs and supervises them (restarting on crash). Add your
-# own background services below; every line is guarded so missing tools are
-# simply skipped.
+# koon-panel, koon-dock, koon-notify, the launcher daemon, wlsunset and the
+# polkit agent are NOT started here but in wayfire.ini's [autostart]
+# (start-koon-desktop supervises the panel, dock and notifications,
+# restarting them on a crash). Add your own background services below; every
+# line is guarded so missing tools are simply skipped.
 
 # Monitor layout saved by Kōon Settings (~/.config/kanshi/config). Started
 # first so the geometry settles before the wallpaper is drawn. Without a saved
@@ -11,7 +13,7 @@
 command -v kanshi >/dev/null 2>&1 && kanshi >/dev/null 2>&1 &
 
 # Wallpaper: Kōon anthracite, or an image if you set KOON_WALLPAPER in
-# ~/.config/koon/labwc/environment
+# ~/.config/koon/wayfire/environment
 if command -v swaybg >/dev/null 2>&1; then
     if [ -n "$KOON_WALLPAPER" ] && [ -f "$KOON_WALLPAPER" ]; then
         swaybg -m fill -i "$KOON_WALLPAPER" >/dev/null 2>&1 &
@@ -20,13 +22,7 @@ if command -v swaybg >/dev/null 2>&1; then
     fi
 fi
 
-# Launcher daemon: stays resident and hidden with the application list cached,
-# so Super only has to show it (`koon-launcher` toggles it; SIGUSR1 works too).
-if command -v koon-launcher >/dev/null 2>&1; then
-    koon-launcher --daemon >/dev/null 2>&1 &
-fi
-
-# koon-apps (skipped when not installed). labwc does not run XDG autostart,
+# koon-apps (skipped when not installed). Wayfire does not run XDG autostart,
 # so the two entries koon-apps installs there are started here: the clipboard
 # history recorder behind Super+V, and the saved wallpaper and accent. The
 # delay lets the swaybg above start first, so koon-wall can replace it.
@@ -44,25 +40,10 @@ if ! command -v koon-clip >/dev/null 2>&1 \
     wl-paste --watch cliphist store >/dev/null 2>&1 &
 fi
 
-# Night light (sunset/sunrise at the given latitude/longitude). Override the
-# location with KOON_LATITUDE / KOON_LONGITUDE in ~/.config/koon/labwc/environment.
-if command -v wlsunset >/dev/null 2>&1; then
-    wlsunset -l "${KOON_LATITUDE:-37.7}" -L "${KOON_LONGITUDE:-29.1}" >/dev/null 2>&1 &
-fi
-
-# Polkit authentication agent (needed for privileged actions in apps)
-for agent in \
-    /usr/libexec/polkit-gnome-authentication-agent-1 \
-    /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
-    /usr/libexec/lxqt-policykit-agent \
-    /usr/bin/lxqt-policykit-agent; do
-    if [ -x "$agent" ]; then "$agent" >/dev/null 2>&1 & break; fi
-done
-
 # Idle handling with swayidle. Lock with koon-lock (Kōon colours: #0b0e17
-# background, #38bdf8 accent; it replaces swaylock) after 10 minutes, switch
-# the outputs off after 15 (`wlopm`, skipped when not installed; any input
-# switches them back on), lock before suspend and on `loginctl lock-session`.
+# background, #38bdf8 accent; it replaces swaylock) after 10 minutes, lock
+# before suspend and on `loginctl lock-session`. Wayfire's idle plugin
+# switches the outputs off after 15 minutes ([idle] dpms_timeout).
 # swayidle only detects idleness; koon-lock stays in the foreground until
 # unlocked, so it is backgrounded here (the short sleep lets the lock surface
 # appear before the machine suspends). A second koon-lock while locked exits
@@ -72,8 +53,5 @@ if command -v swayidle >/dev/null 2>&1 && command -v koon-lock >/dev/null 2>&1; 
         timeout 600 'koon-lock &' \
         before-sleep 'koon-lock & sleep 1' \
         lock 'koon-lock &'
-    if command -v wlopm >/dev/null 2>&1; then
-        set -- "$@" timeout 900 'wlopm --off "*"' resume 'wlopm --on "*"'
-    fi
     swayidle "$@" >/dev/null 2>&1 &
 fi

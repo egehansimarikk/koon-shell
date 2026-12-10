@@ -15,7 +15,7 @@ pub const FINISH: &str = "Get started";
 
 // Language & keyboard
 pub const INTRO: &str = "Kōon is a lightweight Wayland desktop. Pick your language and keyboard \
-                         layout; you can change them later in ~/.config/koon/labwc/environment.";
+                         layout; you can change them later in Kōon Settings.";
 pub const LANGUAGE: &str = "Language";
 pub const KEYBOARD: &str = "Keyboard layout";
 pub const LANG_TR: &str = "Türkçe";
@@ -33,7 +33,7 @@ pub const SAVED: &str = "Saved. The keyboard layout is active now; the language 
 
 // Shortcuts
 pub const SHORTCUTS_INTRO: &str = "Super is the Windows / Command key.";
-/// Keys (joined with "+") and what they do; mirrors assets/labwc/rc.xml.
+/// Keys (joined with "+") and what they do; mirrors assets/wayfire/wayfire.ini.
 pub const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["Super"], "App launcher (also Super+Space)"),
     (&["Super", "A"], "Quick Settings"),
@@ -43,6 +43,7 @@ pub const SHORTCUTS: &[(&[&str], &str)] = &[
     (&["Super", "E"], "Files"),
     (&["Super", "Q"], "Close window"),
     (&["Alt", "Tab"], "Switch windows"),
+    (&["Super", "Tab"], "All workspaces at a glance"),
     (&["Super", "↑"], "Maximise window"),
     (&["Super", "← / →"], "Snap to left / right half"),
     (&["Super", "1…4"], "Switch workspace"),

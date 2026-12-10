@@ -11,7 +11,8 @@
 //! 3. **Dock**: icon size, wave magnification, intelli-hide and the pinned
 //!    apps (reorder / remove).
 //! 4. **Display & Input**: per-monitor mode and scale (`wlr-randr`),
-//!    keyboard layout, natural scrolling and pointer speed (labwc).
+//!    keyboard layout, natural scrolling and pointer speed (Wayfire's
+//!    `[input]`, applied at once).
 //! 5. **Network & Bluetooth**: Wi-Fi and Bluetooth switches and devices.
 //! 6. **About**: Kōon OS / koon-shell version, hardware summary, Secure
 //!    Boot key enrolment and project links.
@@ -847,6 +848,10 @@ impl App {
             }
             Message::EntriesLoaded(entries) => {
                 self.entries = entries;
+                // `shell.toml` pins may list alternatives: show the one the
+                // dock shows.
+                let installed = |id: &str| self.entries.iter().any(|e| e.id == id);
+                self.pins = dock_pins::resolve(&self.pins, installed);
                 self.refresh_pin_icons();
                 Task::none()
             }
@@ -974,10 +979,7 @@ impl App {
             }
             Message::LayoutSaved(result) => {
                 match result {
-                    Ok(_) => match setup::reconfigure_labwc() {
-                        Ok(()) => self.status = Status::Saved,
-                        Err(err) => self.failed(format!("labwc --reconfigure: {err}")),
-                    },
+                    Ok(_) => self.status = Status::Saved,
                     Err(err) => self.failed(err),
                 }
                 Task::none()
