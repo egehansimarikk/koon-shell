@@ -33,20 +33,23 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-## Unreleased: Wayfire
+## What's new in v0.1.8
+
+- **Complete Kōon Settings:** eleven pages in English and Turkish (`--page network|display|sound|power|input|appearance|panel|dock|startup|shortcuts|about`). New: sound, power, night light, touchpad, dark / light app style, startup apps, connection details and forgetting a Wi-Fi network.
+- **TuneD power profiles:** the three profiles also work on old laptops without `/sys/firmware/acpi/platform_profile` (`throughput-performance`, `balanced`, `powersave`).
+- **PipeWire buffer for old hardware:** 1024 (balanced) and 2048 samples next to 256, 512 and automatic. Applied at once and kept after a restart.
+- **Performance / old hardware mode:** one switch on the Appearance page turns blur and window animations off and cuts fades to 1 ms. Switching it off restores your own values.
+- **Monitor settings in `wayfire.ini`:** resolution and scale are saved in `[output:NAME]`, without `kanshi`. [Remove the `kanshi` line](#monitor-layout) from an existing `autostart`.
+- **Less memory:** the Appearance page no longer keeps the memory of decoded full-size wallpapers.
+- **Fixed:** the session did not start under a Turkish locale (`tr_TR`).
+
+## What's new in v0.1.7: Wayfire
 
 - **Wayfire replaces labwc.** The session starts `wayfire -c ~/.config/koon/wayfire/wayfire.ini`, and every labwc file is gone (`rc.xml`, `menu.xml`, `themerc`, the labwc greeter config). The new `assets/wayfire/wayfire.ini` loads only plugins that ship with the `wayfire` package. It sets zoom open/close and squeezimize minimize animations (200 ms, 300 ms at startup), Kawase blur behind windows and the Kōon panel, dock, popovers and launcher (2 iterations, offset 4), 250 ms workspace (`vswitch`) and `expo` transitions, and title bars in the Kōon palette. When the optional `pixdecor` and `winshadows` plugins are installed, the first login switches to them for rounded corners and window shadows.
 - **Shortcuts are Wayfire bindings:** tap `Super` for the launcher, `Super+Tab` shows every workspace (`expo`), `Super+W` shows every window (`scale`), `Alt+Tab` opens the 3D switcher, and `Super+Ctrl+←/→` switches workspaces. The **Shortcuts** page of Kōon Settings lists and rebinds the `[command]` bindings and the plugin activators of `wayfire.ini`. Wayfire watches the file, so changes apply at once without a reload command. Pointer settings and the keyboard layout go to `[input]` the same way.
 - **Session:** the desktop entry is now `koon-shell.desktop` (session id `koon-shell`). Log Out sends SIGTERM to Wayfire (`$KOON_WAYFIRE_PID`). The greeter runs in a kiosk Wayfire (`wayfire-greeter.ini`: only `autostart`, no bindings). Your old `~/.config/koon/labwc/environment` (language, wallpaper) is carried over on the first Wayfire login.
 - **Animations:** the launcher card and Quick Settings slide in over 130 ms (ease-out) at full opacity, so there is no ghosting. They close instantly and release keyboard and pointer focus at once. The launcher's selection highlight glides between rows. The dock keeps its hover magnification and launch bounce.
 - **Light mode:** under software rendering (llvmpipe/softpipe, `LIBGL_ALWAYS_SOFTWARE`, no GPU render node) or with the `power-saver` profile, the shell runs its animations on the fast reduced-motion clock and skips the dock's wave and bounce. The panel also switches Wayfire's blur and window animations off, and restores your values afterwards.
-- **Kōon Settings covers the whole system, in English and Turkish.** Eleven pages: `network`, `display`, `sound`, `power`, `input`, `appearance`, `panel`, `dock`, `startup`, `shortcuts`, `about` (ids for `--page`). The language follows `LANG` and can be changed on the Appearance page. A page loads its data only when you open it.
-  - **Power profiles on old laptops:** when TuneD runs, the three profiles are offered even without `/sys/firmware/acpi/platform_profile` (`throughput-performance`, `balanced`, `powersave`). The Power page also has the brightness and the idle time before the screen turns off.
-  - **Sound buffer:** automatic, 256, 512, 1024 (balanced) or 2048 samples (old hardware). It applies at once and stays after a restart. Output, input and microphone level are on the same page.
-  - **Performance / old hardware mode:** one switch on the Appearance page turns Wayfire's blur and window animations off, cuts fades to 1 ms and puts the shell in light mode. Switching it off restores your own values.
-  - **Also new:** night light (temperature, schedule), touchpad and tap-to-click, dark / light app style, startup apps, IP / gateway / DNS of each connection, forgetting a Wi-Fi network.
-- **Monitor settings without `kanshi`:** resolution and scale are saved in `wayfire.ini` ([details](#monitor-layout)).
-- **Fixed:** the session script stopped on start under a Turkish locale.
 - **Known gap:** Wayfire 0.11 has no `ext-workspace-v1`, so the workspace pills stay hidden.
 
 ## What's new in v0.1.6
@@ -469,9 +472,9 @@ Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests
 To release:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.5"
-git tag v0.1.5
-git push origin v0.1.5
+# Cargo.toml → [workspace.package] version = "0.1.8"
+git tag v0.1.8
+git push origin v0.1.8
 ```
 
 In the Kōon OS image's `recipe.yml` (BlueBuild):
@@ -498,7 +501,7 @@ modules:
   - type: script
     snippets:
       # Pin a tag instead of "latest" for reproducible images:
-      #   .../releases/download/v0.1.5/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.8/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz

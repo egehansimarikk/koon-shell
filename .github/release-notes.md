@@ -1,23 +1,37 @@
-## Kōon Shell v0.1.5
+## Kōon Shell v0.1.8
 
-**The screen powers off when idle, a low battery warns you, shortcuts are editable in Settings and Quick Settings shows the output sample rate.**
+**Kōon Settings is complete, and the shell runs better on old hardware.**
 
 ### Highlights
 
-- **Idle power-off (DPMS):** `swayidle` locks with `koon-lock` after 10 minutes and, after 15, switches the outputs off with `wlopm`; any input wakes them. Skipped when `wlopm` is not installed.
-- **Low-battery alert:** a critical desktop notification when the battery drops below 15 % while discharging. Sent once; it re-arms when charging or above 20 %.
-- **Shortcuts page in Kōon Settings:** the `<keybind>` entries of `rc.xml` as a readable table (`Super + Shift + 1` → action). *Edit* rebinds a key in place, rejects invalid or duplicate keys, leaves comments and the rest of the file untouched and runs `labwc --reconfigure`. Also `koon-settings --page shortcuts`.
-- **Output sample rate:** the Quick Settings *Output* row shows the default device's rate (`48 kHz`, `44.1 kHz`, `192 kHz`…).
+- **Complete Kōon Settings:** eleven pages in English and Turkish: network and Bluetooth, display and night light, sound, power, mouse and keyboard, appearance, panel, dock, startup apps, shortcuts and about.
+- **TuneD power profiles:** the three profiles also work on old laptops without `/sys/firmware/acpi/platform_profile` (`throughput-performance`, `balanced`, `powersave`).
+- **PipeWire buffer for old hardware:** 1024 (balanced) and 2048 samples next to 256, 512 and automatic. Applied at once and kept after a restart.
+- **Performance / old hardware mode:** one switch turns blur and window animations off and cuts fades to 1 ms. Switching it off restores your own values.
+- **Monitor settings in `wayfire.ini`:** resolution and scale are saved in `[output:NAME]`. Before, a change could be lost when another setting was saved.
+- **Less memory:** the Appearance page no longer keeps the memory of decoded full-size wallpapers.
+- **Fixed:** the session did not start under a Turkish locale (`tr_TR`).
 
 ### Notes
 
-- **Upgrading:** `~/.config/koon/labwc/` is only seeded on first login. Merge the new idle block of `autostart` from `/usr/share/koon-shell/labwc/` into your copy to get the 15-minute screen-off.
-- New optional runtime dependency: `wlopm`.
+- **Upgrading:** `~/.config/koon/wayfire/autostart` is only copied on first login. Remove the `kanshi` line from your copy, otherwise an old profile can override the saved monitor mode. Then press **Apply** once on the Display page.
+- `kanshi` is no longer used. New optional dependencies: `tuned`, `pw-metadata` (PipeWire tools) and `gsettings` (glib).
+- Bluetooth devices that need a PIN can't be paired yet.
 - No new build dependencies.
 
 ### Türkçe özet
 
-10 dakikada kilit, **15 dakikada `wlopm` ile ekran kapatma** (herhangi bir giriş uyandırır), pil %15'in altına düşünce **kritik bildirim** (şarjda ya da %20 üstünde yeniden devreye girer), Kōon Ayarları'nda **Kısayollar sayfası** (`rc.xml` kısayollarını listeler, geçerlilik ve çakışma denetimiyle yerinde değiştirir, `labwc --reconfigure` çalıştırır) ve Hızlı Ayarlar'da **çıkış örnekleme hızı** (`48 kHz`, `192 kHz`…). Mevcut kurulumlarda yeni `autostart` boşta bloğunu `~/.config/koon/labwc/` altındaki kopyanıza ekleyin. Yeni isteğe bağlı bağımlılık: `wlopm`.
+**Kōon Ayarları tamamlandı ve kabuk eski donanımda daha iyi çalışıyor.**
+
+- **Eksiksiz Kōon Ayarları:** Türkçe ve İngilizce on bir sayfa: ağ ve Bluetooth, ekran ve gece ışığı, ses, güç, fare ve klavye, görünüm, panel, dock, başlangıç uygulamaları, kısayollar ve hakkında.
+- **TuneD güç profilleri:** üç profil, `/sys/firmware/acpi/platform_profile` olmayan eski dizüstülerde de çalışır.
+- **Eski donanım için PipeWire tamponu:** otomatik, 256 ve 512'nin yanında 1024 (dengeli) ve 2048 örnek. Hemen uygulanır ve kalıcıdır.
+- **Performans / Eski Donanım Modu:** tek anahtar blur'u ve pencere animasyonlarını kapatır. Kapatınca kendi değerleriniz geri gelir.
+- **Monitör ayarları `wayfire.ini` içinde:** çözünürlük ve ölçek `[output:AD]` bölümüne kaydedilir. Önceden başka bir ayar kaydedilince kaybolabiliyordu.
+- **Daha az bellek:** Görünüm sayfası, çözülen tam boy duvar kâğıtlarının belleğini artık tutmaz.
+- **Düzeltildi:** oturum Türkçe yerel ayarda (`tr_TR`) başlamıyordu.
+
+**Yükseltme:** `~/.config/koon/wayfire/autostart` dosyanızdaki `kanshi` satırını silin ve Ekran sayfasında bir kez **Uygula**'ya basın. PIN isteyen Bluetooth aygıtları henüz eşleştirilemiyor.
 
 ### Install
 

@@ -33,20 +33,23 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-## Yayınlanmamış: Wayfire
+## v0.1.8'deki yenilikler
+
+- **Eksiksiz Kōon Ayarları:** Türkçe ve İngilizce on bir sayfa (`--page network|display|sound|power|input|appearance|panel|dock|startup|shortcuts|about`). Yeni gelenler: ses, güç, gece ışığı, dokunmatik yüzey, koyu / açık uygulama stili, başlangıç uygulamaları, bağlantı ayrıntıları ve Wi-Fi ağını unutma.
+- **TuneD güç profilleri:** üç profil, `/sys/firmware/acpi/platform_profile` olmayan eski dizüstülerde de çalışır (`throughput-performance`, `balanced`, `powersave`).
+- **Eski donanım için PipeWire tamponu:** otomatik, 256 ve 512'nin yanında 1024 (dengeli) ve 2048 örnek. Hemen uygulanır ve yeniden başlatınca korunur.
+- **Performans / Eski Donanım Modu:** Görünüm sayfasındaki tek anahtar blur'u ve pencere animasyonlarını kapatır, solmaları 1 ms'ye indirir. Kapatınca kendi değerleriniz geri gelir.
+- **Monitör ayarları `wayfire.ini` içinde:** çözünürlük ve ölçek, `kanshi` olmadan `[output:AD]` bölümüne kaydedilir. Mevcut `autostart` dosyanızdaki [`kanshi` satırını silin](#monitör-düzeni).
+- **Daha az bellek:** Görünüm sayfası, çözülen tam boy duvar kâğıtlarının belleğini artık tutmaz.
+- **Düzeltildi:** oturum Türkçe yerel ayarda (`tr_TR`) başlamıyordu.
+
+## v0.1.7'deki yenilikler: Wayfire
 
 - **labwc'nin yerini Wayfire aldı.** Oturum `wayfire -c ~/.config/koon/wayfire/wayfire.ini` ile başlar ve labwc'ye ait tüm dosyalar kaldırıldı (`rc.xml`, `menu.xml`, `themerc`, labwc giriş ekranı yapılandırması). Yeni `assets/wayfire/wayfire.ini` yalnızca `wayfire` paketiyle gelen eklentileri yükler. Zoom açılış/kapanış ve squeezimize küçültme animasyonlarını (200 ms, açılışta 300 ms), pencerelerin ve Kōon panel, dock, açılır pencereler ve başlatıcının arkasında Kawase blur'u (2 tur, ofset 4), 250 ms'lik çalışma alanı (`vswitch`) ve `expo` geçişlerini ve Kōon paletindeki başlık çubuklarını ayarlar. İsteğe bağlı `pixdecor` ve `winshadows` eklentileri kuruluysa ilk girişte yuvarlak köşeler ve pencere gölgeleri için bunlara geçilir.
 - **Kısayollar artık Wayfire bağlamaları:** başlatıcı için `Super`'e dokunun. `Super+Tab` tüm çalışma alanlarını (`expo`), `Super+W` tüm pencereleri (`scale`) gösterir, `Alt+Tab` 3B değiştiriciyi açar, `Super+Ctrl+←/→` çalışma alanını değiştirir. Kōon Ayarları'nın **Kısayollar** sayfası `wayfire.ini` içindeki `[command]` bağlamalarını ve eklenti tetikleyicilerini listeler ve yeniden atar. Wayfire dosyayı izlediği için değişiklikler yeniden yükleme komutu olmadan hemen uygulanır. Fare ayarları ve klavye düzeni de aynı yolla `[input]` bölümüne yazılır.
 - **Oturum:** masaüstü girdisi artık `koon-shell.desktop` (oturum kimliği `koon-shell`). Oturumu Kapat, Wayfire'a SIGTERM gönderir (`$KOON_WAYFIRE_PID`). Giriş ekranı kiosk modunda bir Wayfire içinde çalışır (`wayfire-greeter.ini`: yalnızca `autostart`, kısayol yok). Eski `~/.config/koon/labwc/environment` dosyanız (dil, duvar kâğıdı) ilk Wayfire girişinde taşınır.
 - **Animasyonlar:** başlatıcı kartı ve Hızlı Ayarlar 130 ms'de (ease-out) tam opaklıkta kayarak açılır, bu yüzden hayalet görüntü (ghosting) oluşmaz. Anında kapanırlar ve klavye ile fare odağını hemen bırakırlar. Başlatıcıdaki seçim vurgusu satırlar arasında kayar. Dock'un üzerine gelince büyüme ve açılışta zıplama animasyonları korunur.
 - **Hafif mod:** yazılımsal çizimde (llvmpipe/softpipe, `LIBGL_ALWAYS_SOFTWARE`, GPU render düğümü yok) veya `power-saver` profilinde kabuk animasyonlarını hızlı (azaltılmış hareket) saatle oynatır ve dock'un dalga ile zıplama efektlerini atlar. Panel ayrıca Wayfire'ın blur'unu ve pencere animasyonlarını kapatır, sonra sizin değerlerinizi geri yükler.
-- **Kōon Ayarları artık tüm sistemi kapsıyor; Türkçe ve İngilizce.** On bir sayfa var: `network`, `display`, `sound`, `power`, `input`, `appearance`, `panel`, `dock`, `startup`, `shortcuts`, `about` (`--page` kimlikleri). Dil `LANG` değerini izler ve Görünüm sayfasından değiştirilebilir. Her sayfa verisini yalnızca açıldığında yükler.
-  - **Eski dizüstülerde güç profilleri:** TuneD çalışıyorsa üç profil, `/sys/firmware/acpi/platform_profile` olmasa da sunulur (`throughput-performance`, `balanced`, `powersave`). Güç sayfasında parlaklık ve boşta ekran kapatma süresi de bulunur.
-  - **Ses tamponu:** otomatik, 256, 512, 1024 (dengeli) veya 2048 örnek (eski donanım). Hemen uygulanır ve yeniden başlatınca korunur. Çıkış, giriş ve mikrofon seviyesi de aynı sayfadadır.
-  - **Performans / Eski Donanım Modu:** Görünüm sayfasındaki tek anahtar Wayfire'ın blur'unu ve pencere animasyonlarını kapatır, solmaları 1 ms'ye indirir ve kabuğu hafif moda alır. Kapatınca kendi değerleriniz geri gelir.
-  - **Diğer yenilikler:** gece ışığı (sıcaklık, zamanlama), dokunmatik yüzey ve dokunarak tıklama, koyu / açık uygulama stili, başlangıç uygulamaları, her bağlantının IP / ağ geçidi / DNS bilgisi, Wi-Fi ağını unutma.
-- **`kanshi` olmadan monitör ayarı:** çözünürlük ve ölçek `wayfire.ini` dosyasına kaydedilir ([ayrıntılar](#monitör-düzeni)).
-- **Düzeltildi:** oturum betiği Türkçe yerel ayarda başlarken duruyordu.
 - **Bilinen eksik:** Wayfire 0.11'de `ext-workspace-v1` yok; bu yüzden çalışma alanı hapları gizli kalır.
 
 ## v0.1.6'daki yenilikler
@@ -469,9 +472,9 @@ Betikten Rahatsız Etme: `busctl --user call org.koon.Notify /org/koon/Notify or
 Yeni sürüm yayınlamak için:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.5"
-git tag v0.1.5
-git push origin v0.1.5
+# Cargo.toml → [workspace.package] version = "0.1.8"
+git tag v0.1.8
+git push origin v0.1.8
 ```
 
 Kōon OS imajının `recipe.yml` dosyasında (BlueBuild) kullanım:
@@ -498,7 +501,7 @@ modules:
   - type: script
     snippets:
       # Tekrarlanabilir imajlar için "latest" yerine sabit bir etiket kullanın:
-      #   .../releases/download/v0.1.5/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.8/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz

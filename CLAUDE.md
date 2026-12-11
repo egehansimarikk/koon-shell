@@ -4,7 +4,7 @@ Repo: https://github.com/egehansimarikk/koon-shell · License: GNU GPL v3.0
 (`GPL-3.0-or-later`) · Package metadata lives in `[workspace.package]` of the
 root `Cargo.toml`; crates inherit it with `<field>.workspace = true`.
 
-Pure-Rust Wayland desktop shell for Kōon OS, currently **v0.1.6**. **Wayfire**
+Pure-Rust Wayland desktop shell for Kōon OS, currently **v0.1.8**. **Wayfire**
 is the compositor (floating windows, animated; `assets/wayfire/wayfire.ini`); our components are `wlr-layer-shell`
 clients built with **iced 0.14 + iced_layershell 0.19**, except `koon-lock`
 (`ext-session-lock-v1` via **iced_sessionlock 0.19**), `koon-welcome` and
