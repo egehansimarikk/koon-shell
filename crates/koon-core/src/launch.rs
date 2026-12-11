@@ -64,14 +64,20 @@ pub fn find_in_path(name: &str) -> Option<std::path::PathBuf> {
         })
 }
 
-/// Launch a desktop entry, wrapping terminal apps in `terminal`.
-pub fn launch_entry(entry: &DesktopEntry, terminal: &str) -> io::Result<()> {
+/// The command line of a desktop entry, wrapped in `terminal` for terminal
+/// apps.
+pub fn entry_command(entry: &DesktopEntry, terminal: &str) -> String {
     let exec = strip_field_codes(&entry.exec);
-    let cmdline = if entry.terminal {
+    if entry.terminal {
         format!("{terminal} -e {exec}")
     } else {
         exec
-    };
+    }
+}
+
+/// Launch a desktop entry, wrapping terminal apps in `terminal`.
+pub fn launch_entry(entry: &DesktopEntry, terminal: &str) -> io::Result<()> {
+    let cmdline = entry_command(entry, terminal);
     log::info!("launching {} ({cmdline})", entry.id);
     spawn_shell(&cmdline, entry.working_dir.as_deref())
 }

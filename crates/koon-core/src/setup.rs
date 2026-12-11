@@ -10,12 +10,14 @@
 //! * `~/.config/koon/welcome-shown` ([`welcome_flag`]) stops
 //!   `start-koon-desktop` from opening the welcome window at login.
 //! * `koon-settings` also sets the wallpaper (`KOON_WALLPAPER` in the
-//!   environment file + a fresh `swaybg`, [`set_wallpaper`]) and the
-//!   pointer options in `wayfire.ini`'s `[input]` ([`set_libinput`]).
+//!   environment file + a fresh `swaybg`, [`set_wallpaper`]), the pointer
+//!   options in `wayfire.ini`'s `[input]` ([`set_libinput`]), the screen-off
+//!   timeout in `[idle]` ([`set_idle_minutes`]) and the light or dark style
+//!   of apps (`gsettings`, [`set_prefers_dark`]).
 //!
 //! The files live in [`crate::wayfire::config_dir`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -126,7 +128,9 @@ pub async fn list_wallpapers() -> Vec<PathBuf> {
             collect_images(&dir, 3, &mut found);
         }
         found.sort_by_key(|p| p.file_name().map(|n| n.to_ascii_lowercase()));
-        found.dedup();
+        // Folders may link to each other: list every picture once.
+        let mut seen = HashSet::new();
+        found.retain(|p| seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone())));
         found.truncate(WALLPAPER_LIMIT);
         Ok(found)
     })
@@ -138,6 +142,7 @@ fn collect_images(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
+    let mut images = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
@@ -145,9 +150,36 @@ fn collect_images(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
                 collect_images(&path, depth - 1, out);
             }
         } else if is_image(&path) {
-            out.push(path);
+            images.push(path);
         }
     }
+    // Plasma wallpaper packages hold one picture in many sizes
+    // (`contents/images/1920x1080.png`, …) and a preview next to them: list
+    // the largest landscape size only.
+    let named = |p: Option<&Path>, name: &str| {
+        p.and_then(Path::file_name)
+            .is_some_and(|n| n.to_string_lossy().starts_with(name))
+    };
+    if named(Some(dir), "contents") {
+        return;
+    }
+    if named(Some(dir), "images") && named(dir.parent(), "contents") {
+        images = images
+            .into_iter()
+            .max_by_key(|p| image_size(p))
+            .into_iter()
+            .collect();
+    }
+    out.append(&mut images);
+}
+
+/// Sort key from a `<width>x<height>` file name: 16:9-like sizes first, then
+/// by area.
+fn image_size(path: &Path) -> (bool, u64) {
+    path.file_stem()
+        .and_then(|s| s.to_str()?.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse::<u64>().ok()?, h.parse::<u64>().ok()?)))
+        .map_or((false, 0), |(w, h)| (w > h && w <= 2 * h, w * h))
 }
 
 /// PNG or JPEG by extension (the codecs `image` is built with).
@@ -177,30 +209,53 @@ pub async fn set_wallpaper(path: PathBuf) -> Result<(), String> {
     crate::launch::spawn_shell(&cmd, None).map_err(|e| e.to_string())
 }
 
-/// Pointer settings of `wayfire.ini`'s `[input]`: natural scrolling and
-/// pointer speed.
+/// Pointer settings of `wayfire.ini`'s `[input]`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Libinput {
-    pub natural_scroll: bool,
     /// `-1.0` (slow) … `1.0` (fast).
-    pub pointer_speed: f32,
+    pub mouse_speed: f32,
+    pub mouse_natural_scroll: bool,
+    pub touchpad_speed: f32,
+    pub touchpad_natural_scroll: bool,
+    pub tap_to_click: bool,
 }
 
+/// Wayfire's defaults.
 impl Default for Libinput {
     fn default() -> Self {
         Self {
-            natural_scroll: false,
-            pointer_speed: 0.0,
+            mouse_speed: 0.0,
+            mouse_natural_scroll: false,
+            touchpad_speed: 0.0,
+            touchpad_natural_scroll: false,
+            tap_to_click: true,
         }
     }
 }
 
-/// The pointer settings in the active `wayfire.ini` (defaults without one).
-pub async fn read_libinput() -> Libinput {
-    blocking(|| match std::fs::read_to_string(wayfire::ini_path()) {
-        Ok(ini) => Ok(parse_libinput(&ini)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Libinput::default()),
-        Err(e) => Err(e),
+/// The `[input]` settings Kōon Settings shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Input {
+    pub pointer: Libinput,
+    /// `xkb_layout`, e.g. `tr` or `tr,us`.
+    pub layout: Option<String>,
+}
+
+fn read_ini() -> io::Result<String> {
+    match std::fs::read_to_string(wayfire::ini_path()) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        other => other,
+    }
+}
+
+/// The input settings in the active `wayfire.ini` (defaults without one).
+pub async fn read_input() -> Input {
+    blocking(|| {
+        let ini = read_ini()?;
+        Ok(Input {
+            pointer: parse_libinput(&ini),
+            layout: wayfire::get(&ini, "input", "xkb_layout").filter(|l| !l.is_empty()),
+        })
     })
     .await
     .unwrap_or_default()
@@ -218,32 +273,131 @@ pub async fn set_libinput(settings: Libinput) -> Result<(), String> {
     .await
 }
 
-/// Read the settings: the mouse values (`mouse_natural_scroll`,
-/// `mouse_cursor_speed`).
 pub fn parse_libinput(ini: &str) -> Libinput {
-    let natural_scroll =
-        wayfire::get(ini, "input", "mouse_natural_scroll").is_some_and(|v| is_true(&v));
-    let pointer_speed = wayfire::get(ini, "input", "mouse_cursor_speed")
-        .and_then(|v| v.trim().parse::<f32>().ok())
-        .unwrap_or(0.0)
-        .clamp(-1.0, 1.0);
+    let default = Libinput::default();
+    let flag = |key, or| wayfire::get(ini, "input", key).map_or(or, |v| is_true(&v));
+    let speed = |key| {
+        wayfire::get(ini, "input", key)
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .unwrap_or(0.0)
+            .clamp(-1.0, 1.0)
+    };
     Libinput {
-        natural_scroll,
-        pointer_speed,
+        mouse_speed: speed("mouse_cursor_speed"),
+        mouse_natural_scroll: flag("mouse_natural_scroll", default.mouse_natural_scroll),
+        touchpad_speed: speed("touchpad_cursor_speed"),
+        touchpad_natural_scroll: flag("natural_scroll", default.touchpad_natural_scroll),
+        tap_to_click: flag("tap_to_click", default.tap_to_click),
     }
 }
 
-/// The `[input]` options for `settings`: mice and touchpads alike, so the
-/// switch and the slider affect both.
+/// The `[input]` options for `settings`.
 pub fn libinput_edits(settings: Libinput) -> Vec<(&'static str, &'static str, String)> {
-    let natural = settings.natural_scroll.to_string();
-    let speed = format!("{:.2}", settings.pointer_speed.clamp(-1.0, 1.0));
+    let speed = |v: f32| format!("{:.2}", v.clamp(-1.0, 1.0));
     vec![
-        ("input", "mouse_natural_scroll", natural.clone()),
-        ("input", "natural_scroll", natural),
-        ("input", "mouse_cursor_speed", speed.clone()),
-        ("input", "touchpad_cursor_speed", speed),
+        ("input", "mouse_cursor_speed", speed(settings.mouse_speed)),
+        (
+            "input",
+            "mouse_natural_scroll",
+            settings.mouse_natural_scroll.to_string(),
+        ),
+        (
+            "input",
+            "touchpad_cursor_speed",
+            speed(settings.touchpad_speed),
+        ),
+        (
+            "input",
+            "natural_scroll",
+            settings.touchpad_natural_scroll.to_string(),
+        ),
+        ("input", "tap_to_click", settings.tap_to_click.to_string()),
     ]
+}
+
+/// Minutes of inactivity until the screens go off (`[idle] dpms_timeout`);
+/// `None` = never.
+pub async fn idle_minutes() -> Option<u32> {
+    blocking(|| Ok(parse_idle(&read_ini()?)))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn parse_idle(ini: &str) -> Option<u32> {
+    let seconds: i64 = wayfire::get(ini, "idle", "dpms_timeout")?
+        .trim()
+        .parse()
+        .ok()?;
+    // Under a minute still means "on", so it never shows as "never".
+    (seconds > 0).then(|| u32::try_from(seconds / 60).unwrap_or(u32::MAX).max(1))
+}
+
+/// Set the screen-off timeout (Wayfire applies it at once).
+pub async fn set_idle_minutes(minutes: Option<u32>) -> Result<(), String> {
+    blocking(move || {
+        let seconds = minutes.map_or(-1, |m| i64::from(m) * 60).to_string();
+        wayfire::update(&[("idle", "dpms_timeout", &seconds)])
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------
+// Light / dark apps
+// ---------------------------------------------------------------------------
+
+const GTK_SCHEMA: &str = "org.gnome.desktop.interface";
+
+async fn gsettings(args: &[&str]) -> Result<String, String> {
+    let out = tokio::process::Command::new("gsettings")
+        .args(args)
+        .output()
+        .await
+        .map_err(|e| format!("gsettings: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .trim_matches('\'')
+            .to_string())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// Whether apps are asked to use their dark style; `None` without
+/// `gsettings` or its schema.
+pub async fn prefers_dark() -> Option<bool> {
+    gsettings(&["get", GTK_SCHEMA, "color-scheme"])
+        .await
+        .ok()
+        .map(|v| v == "prefer-dark")
+}
+
+/// Ask apps (GTK, Qt, browsers; live) for their dark or light style.
+pub async fn set_prefers_dark(dark: bool) -> Result<(), String> {
+    let scheme = if dark { "prefer-dark" } else { "prefer-light" };
+    gsettings(&["set", GTK_SCHEMA, "color-scheme", scheme]).await?;
+    // GTK 3 ignores color-scheme; its stock themes come in pairs.
+    if let Ok(theme) = gsettings(&["get", GTK_SCHEMA, "gtk-theme"]).await
+        && let Some(other) = theme_variant(&theme, dark)
+    {
+        gsettings(&["set", GTK_SCHEMA, "gtk-theme", &other]).await?;
+    }
+    Ok(())
+}
+
+/// The dark or light sibling of a GTK 3 theme that is known to have one.
+fn theme_variant(theme: &str, dark: bool) -> Option<String> {
+    let base = theme.strip_suffix("-dark").unwrap_or(theme);
+    if !matches!(base, "Adwaita" | "adw-gtk3") {
+        return None;
+    }
+    let wanted = if dark {
+        format!("{base}-dark")
+    } else {
+        base.to_string()
+    };
+    (wanted != theme).then_some(wanted)
 }
 
 fn is_true(v: &str) -> bool {
@@ -364,8 +518,11 @@ mod tests {
         let ini = "[input]\nxkb_layout = us\nmouse_cursor_speed = 0.000000\n";
         assert_eq!(parse_libinput(ini), Libinput::default());
         let settings = Libinput {
-            natural_scroll: true,
-            pointer_speed: 0.4,
+            mouse_speed: 0.4,
+            mouse_natural_scroll: true,
+            touchpad_speed: -0.2,
+            touchpad_natural_scroll: true,
+            tap_to_click: false,
         };
         let out = libinput_edits(settings)
             .iter()
@@ -373,16 +530,53 @@ mod tests {
                 wayfire::set(&ini, s, k, v)
             });
         assert!(out.contains("mouse_cursor_speed = 0.40\n"));
-        assert!(out.contains("touchpad_cursor_speed = 0.40\n"));
-        assert!(out.contains("natural_scroll = true\n"));
+        assert!(out.contains("touchpad_cursor_speed = -0.20\n"));
+        assert!(out.contains("\nnatural_scroll = true\n"));
+        assert!(out.contains("tap_to_click = false\n"));
         assert!(out.starts_with("[input]\nxkb_layout = us\n"));
+        assert_eq!(parse_libinput(&out), settings);
+    }
+
+    #[test]
+    fn idle_timeout() {
+        assert_eq!(parse_idle("[idle]\ndpms_timeout = 900\n"), Some(15));
+        assert_eq!(parse_idle("[idle]\ndpms_timeout = 20\n"), Some(1));
+        assert_eq!(parse_idle("[idle]\ndpms_timeout = -1\n"), None);
+        assert_eq!(parse_idle(""), None);
+    }
+
+    #[test]
+    fn gtk_theme_pairs() {
         assert_eq!(
-            parse_libinput(&out),
-            Libinput {
-                natural_scroll: true,
-                pointer_speed: 0.4
-            }
+            theme_variant("Adwaita", true).as_deref(),
+            Some("Adwaita-dark")
         );
+        assert_eq!(
+            theme_variant("adw-gtk3-dark", false).as_deref(),
+            Some("adw-gtk3")
+        );
+        assert_eq!(theme_variant("Adwaita-dark", true), None);
+        assert_eq!(theme_variant("Papirus", true), None);
+    }
+
+    #[test]
+    fn one_image_per_plasma_wallpaper() {
+        let root = std::env::temp_dir().join(format!("koon-walls-{}", std::process::id()));
+        let images = root.join("Next/contents/images");
+        std::fs::create_dir_all(&images).unwrap();
+        for f in ["1440x2960.png", "5120x2880.png", "1920x1080.png"] {
+            std::fs::write(images.join(f), "").unwrap();
+        }
+        std::fs::write(root.join("Next/contents/screenshot.png"), "").unwrap();
+        std::fs::write(root.join("plain.jpg"), "").unwrap();
+        let mut found = Vec::new();
+        collect_images(&root, 3, &mut found);
+        found.sort();
+        assert_eq!(
+            found,
+            [images.join("5120x2880.png"), root.join("plain.jpg")]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

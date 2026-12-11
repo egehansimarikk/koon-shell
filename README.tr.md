@@ -40,6 +40,13 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 - **Oturum:** masaüstü girdisi artık `koon-shell.desktop` (oturum kimliği `koon-shell`). Oturumu Kapat, Wayfire'a SIGTERM gönderir (`$KOON_WAYFIRE_PID`). Giriş ekranı kiosk modunda bir Wayfire içinde çalışır (`wayfire-greeter.ini`: yalnızca `autostart`, kısayol yok). Eski `~/.config/koon/labwc/environment` dosyanız (dil, duvar kâğıdı) ilk Wayfire girişinde taşınır.
 - **Animasyonlar:** başlatıcı kartı ve Hızlı Ayarlar 130 ms'de (ease-out) tam opaklıkta kayarak açılır, bu yüzden hayalet görüntü (ghosting) oluşmaz. Anında kapanırlar ve klavye ile fare odağını hemen bırakırlar. Başlatıcıdaki seçim vurgusu satırlar arasında kayar. Dock'un üzerine gelince büyüme ve açılışta zıplama animasyonları korunur.
 - **Hafif mod:** yazılımsal çizimde (llvmpipe/softpipe, `LIBGL_ALWAYS_SOFTWARE`, GPU render düğümü yok) veya `power-saver` profilinde kabuk animasyonlarını hızlı (azaltılmış hareket) saatle oynatır ve dock'un dalga ile zıplama efektlerini atlar. Panel ayrıca Wayfire'ın blur'unu ve pencere animasyonlarını kapatır, sonra sizin değerlerinizi geri yükler.
+- **Kōon Ayarları artık tüm sistemi kapsıyor; Türkçe ve İngilizce.** On bir sayfa var: `network`, `display`, `sound`, `power`, `input`, `appearance`, `panel`, `dock`, `startup`, `shortcuts`, `about` (`--page` kimlikleri). Dil `LANG` değerini izler ve Görünüm sayfasından değiştirilebilir. Her sayfa verisini yalnızca açıldığında yükler.
+  - **Eski dizüstülerde güç profilleri:** TuneD çalışıyorsa üç profil, `/sys/firmware/acpi/platform_profile` olmasa da sunulur (`throughput-performance`, `balanced`, `powersave`). Güç sayfasında parlaklık ve boşta ekran kapatma süresi de bulunur.
+  - **Ses tamponu:** otomatik, 256, 512, 1024 (dengeli) veya 2048 örnek (eski donanım). Hemen uygulanır ve yeniden başlatınca korunur. Çıkış, giriş ve mikrofon seviyesi de aynı sayfadadır.
+  - **Performans / Eski Donanım Modu:** Görünüm sayfasındaki tek anahtar Wayfire'ın blur'unu ve pencere animasyonlarını kapatır, solmaları 1 ms'ye indirir ve kabuğu hafif moda alır. Kapatınca kendi değerleriniz geri gelir.
+  - **Diğer yenilikler:** gece ışığı (sıcaklık, zamanlama), dokunmatik yüzey ve dokunarak tıklama, koyu / açık uygulama stili, başlangıç uygulamaları, her bağlantının IP / ağ geçidi / DNS bilgisi, Wi-Fi ağını unutma.
+- **`kanshi` olmadan monitör ayarı:** çözünürlük ve ölçek `wayfire.ini` dosyasına kaydedilir ([ayrıntılar](#monitör-düzeni)).
+- **Düzeltildi:** oturum betiği Türkçe yerel ayarda başlarken duruyordu.
 - **Bilinen eksik:** Wayfire 0.11'de `ext-workspace-v1` yok; bu yüzden çalışma alanı hapları gizli kalır.
 
 ## v0.1.6'daki yenilikler
@@ -153,7 +160,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | `koon-lock` | program | Oturum kilidi (`ext-session-lock-v1`), PAM ile doğrulama, her monitörde ayrı yüzey: saat, cam giriş kartı, durum kapsülleri, medya kartı ve ikinci tıklamayla onaylanan güç çubuğu |
 | `koon-greeter` | program | greetd giriş ekranı: kullanıcı seçici, oturum seçici, klavye düzeni göstergesi, güç menüsü |
 | `koon-welcome` | program | İlk girişte açılan karşılama penceresi (katman yüzeyi değil, normal pencere): dil ve klavye düzeni, kısayol rehberi, Secure Boot anahtarı kaydı, yazılım merkezi kısayolları |
-| `koon-settings` | program | Kōon Ayarları (normal pencere): görünüm, panel ve bildirimler, dock, ekran ve giriş, ağ ve Bluetooth, hakkında. Değişiklikler canlı uygulanır |
+| `koon-settings` | program | Kōon Ayarları (normal pencere): ağ ve Bluetooth, ekran ve gece ışığı, ses, güç, fare ve klavye, görünüm, panel ve bildirimler, dock, başlangıç, kısayollar, hakkında. Türkçe ve İngilizce; değişiklikler canlı uygulanır |
 
 ### Sistem entegrasyonu
 
@@ -162,16 +169,20 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | Ağ durumu, Wi-Fi aç/kapat, tarama, bağlanma | NetworkManager, sistem D-Bus'ı (değişikliklere polkit izin verir) |
 | Bluetooth gücü, tarama, eşleştirme, eşleşmiş cihazlar, cihaz pili | BlueZ (`org.bluez`), sistem D-Bus'ı |
 | Pil | UPower, sistem D-Bus'ı (`DisplayDevice`) |
-| Güç profili | power-profiles-daemon (`org.freedesktop.UPower.PowerProfiles`, yoksa `net.hadess.PowerProfiles`) |
+| Güç profili | power-profiles-daemon (`org.freedesktop.UPower.PowerProfiles`, yoksa `net.hadess.PowerProfiles`), o da yoksa TuneD (`com.redhat.tuned`, ardından `tuned-adm`) |
 | Askıya alma / yeniden başlatma / kapatma | systemd-logind (yetkiyi polkit verir) |
 | Ses seviyesi, sessize alma, çıkış cihazları | PipeWire `wpctl`, yoksa PulseAudio `pactl`. PipeWire'ın standart bir D-Bus ses API'si olmadığı için bu kısım D-Bus kullanmaz |
+| Ses tamponu | `pw-metadata` PipeWire quantum değerini hemen ayarlar; `~/.config/pipewire/pipewire.conf.d/99-koon-quantum.conf` kalıcı kılar |
+| Gece ışığı | `wlsunset`; `wayfire.ini` `[autostart]` bölümündeki `nightlight` ile başlar |
+| Başlangıç uygulamaları | `~/.config/koon/wayfire/autostart` sonunda işaretli bir bölüm; kendi satırlarınız korunur |
+| Uygulama stili (koyu / açık) | `gsettings` (`org.gnome.desktop.interface`) |
 | Parlaklık | `/sys/class/backlight`'tan okunur, logind `Session.SetBrightness` ile yazılır (yedek: `brightnessctl`). Arka ışığı olmayan makinelerde kaydırıcı gizlenir |
 | Medya | MPRIS2 (`org.mpris.MediaPlayer2.*`), oturum D-Bus'ı |
 | Bildirimler | `koon-notify`, `org.koon.Notify` adını her zaman alır; `org.freedesktop.Notifications` adını da alır ya da onun için sırada bekler. Panel ve koon-settings Rahatsız Etme, sayaç ve çekmece için `org.koon.Notify` kullanır |
 | Canlı yapılandırma yenileme | Oturum D-Bus'ında `org.koon.Shell.ReloadConfig` sinyali (`koon-settings` gönderir); panel, dock ve bildirim merkezi dinler |
 | Duvar kağıdı | `koon-settings`, oturumun `environment` dosyasına `KOON_WALLPAPER` yazar ve `swaybg`'yi yeniden başlatır |
-| Monitörler | Değişiklikleri `wlr-randr` (wlr-output-management) uygular; `~/.config/kanshi/config` ve `kanshi` kalıcı kılar |
-| Doğal kaydırma, fare hızı | `koon-settings`, `wayfire.ini` dosyasının `[input]` bölümünü düzenler (Wayfire hemen uygular) |
+| Monitörler | Değişiklikleri `wlr-randr` (wlr-output-management) uygular; `wayfire.ini` içindeki `[output:AD]` kalıcı kılar |
+| Fare ve dokunmatik yüzey hızı, doğal kaydırma, dokunarak tıklama | `koon-settings`, `wayfire.ini` dosyasının `[input]` bölümünü düzenler (Wayfire hemen uygular) |
 | Sistem tepsisi | StatusNotifierItem: oturum D-Bus'ında `org.kde.StatusNotifierWatcher` adını `koon-panel` alır; menüler `com.canonical.dbusmenu` üzerinden okunur |
 | Dil, klavye düzeni | `koon-welcome` (dil ve düzen) ve `koon-settings` (düzen), oturumun `environment` dosyasına `LANG` / `XKB_DEFAULT_LAYOUT`, `wayfire.ini` dosyasına da `[input] xkb_layout` yazar (anında) |
 | Kilitleme | `koon-lock`: `ext-session-lock-v1` + `koon-lock` PAM servisi |
@@ -207,22 +218,23 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | Mesa (Vulkan veya GL) | GPU ile çizim. Yoksa yazılım çiziciye (tiny-skia) düşer | önerilir |
 | `wireplumber` (`wpctl`) veya `pulseaudio-utils` (`pactl`) | ses seviyesi ve çıkış cihazları | önerilir |
 | NetworkManager, UPower, systemd-logind | ağ, pil, güç menüsü, parlaklık | önerilir |
-| `bluez`, `power-profiles-daemon` | Bluetooth ve güç modu kutucukları (yoksa gizlenir ya da "Unavailable" görünür) | isteğe bağlı |
+| `bluez` | Bluetooth (yoksa gizlenir ya da "Unavailable" görünür) | isteğe bağlı |
+| `tuned` veya `power-profiles-daemon` | güç profilleri; `tuned`, `platform_profile` olmayan makineleri de kapsar | isteğe bağlı |
+| `pipewire` araçları (`pw-metadata`) | `koon-settings` içinde ses tamponu boyutu | isteğe bağlı |
+| `gsettings` (glib) ve GNOME masaüstü şemaları | `koon-settings` içinde koyu / açık uygulama stili | isteğe bağlı |
 | `greetd` | giriş ekranı (`koon-greeter`) | isteğe bağlı |
 | `swayidle` | 10 dakika boşta kalınca ve askıya almadan önce kilitleme (`koon-lock`'u çalıştırır) | isteğe bağlı |
-| `wlopm` | 15 dakika boşta kalınca ekranları kapatma (`wlopm --off "*"`, herhangi bir girişle geri açılır) | isteğe bağlı |
 | `swaybg` | duvar kâğıdı | isteğe bağlı |
 | `kitty` (veya `TERMINAL` değişkeni) | terminal kısayolu (`Super+Enter`), `Terminal=true` uygulamalar ve Kōon renklerindeki hazır yapılandırma (`assets/kitty/kitty.conf`; yoksa ilk girişte `~/.config/kitty/` altına kopyalanır; JetBrains Mono Nerd Font) | isteğe bağlı |
 | `nautilus` | dosya yöneticisi kısayolu (`Super+E`; yoksa `xdg-open ~`) | isteğe bağlı |
 | `grim`, `slurp`, `satty` | `Print`: alan seçilir, satty'de düzenlenir (satty yoksa alan `~/Pictures/Screenshots` içine kaydedilir) | isteğe bağlı |
 | `cliphist`, `wl-clipboard` ve `fuzzel`, `wofi` ya da `bemenu` | koon-clip kurulu değilken `Super+V` pano geçmişi (autostart `wl-paste --watch cliphist store` çalıştırır) | isteğe bağlı |
-| `wlsunset` | gece ışığı, autostart ile başlar (konum `KOON_LATITUDE` / `KOON_LONGITUDE`, varsayılan 37.7 / 29.1) | isteğe bağlı |
+| `wlsunset` | gece ışığı, `koon-settings` içinden ayarlanır (varsayılan konum `KOON_LATITUDE` / `KOON_LONGITUDE`, varsayılan 37.7 / 29.1) | isteğe bağlı |
 | [koon-apps](https://github.com/egehansimarikk/koon-apps) | ekran görüntüsü, pano geçmişi, tekrar kaydı, panel rozetleri, duvar kâğıdı vurgu rengi ([ayrıntılar](#koon-apps-entegrasyonu)) | isteğe bağlı |
 | `wl-clipboard` (`wl-copy`) | başlatıcıda hesap sonucunu kopyalama | isteğe bağlı |
 | `brightnessctl` | logind izin vermezse parlaklık için yedek | isteğe bağlı |
 | `ujust` (Universal Blue tabanlı imajlar) | `koon-welcome` ve `koon-settings` içinde Secure Boot anahtarı kaydı (yoksa buton devre dışıdır) | isteğe bağlı |
 | `wlr-randr` | `koon-settings` içinde monitör çözünürlüğü, yenileme hızı ve ölçek | isteğe bağlı |
-| `kanshi` | yeniden başlatma veya monitör takma sonrasında monitör düzenini geri yükleme | isteğe bağlı |
 | `zenity` veya `kdialog` | `koon-settings` içinde duvar kağıdı için **Choose file…** (yol her zaman elle yazılabilir) | isteğe bağlı |
 | `pciutils` (`lspci`) | Hakkında sayfasında ekran kartı adları (yoksa yalnızca üretici gösterilir) | isteğe bağlı |
 | `bazaar`, `gnome-software` veya `plasma-discover` | `koon-welcome` içindeki **Open software centre** butonu (yoksa yalnızca Flathub bağlantısı görünür) | isteğe bağlı |
@@ -341,11 +353,9 @@ Wayfire XDG autostart çalıştırmaz; bu yüzden oturumun `autostart` dosyası,
 
 ## Monitör düzeni
 
-Ekran sayfasındaki **Apply**, monitörü `wlr-randr` ile anında değiştirir; ardından etkin düzenin tamamını (mod, konum, ölçek, döndürme, açık/kapalı) `~/.config/kanshi/config` dosyasına kaydedip `kanshi`'yi yeniden yükler veya başlatır. Oturumun `autostart` dosyası onu girişte başlatır. `kanshi` kurulu değilse dosya yine yazılır.
+Ekran sayfasındaki **Uygula**, monitörü `wlr-randr` ile anında değiştirir; ardından `mode` ve `scale` değerlerini `~/.config/koon/wayfire/wayfire.ini` içindeki `[output:AD]` bölümüne kaydeder. Wayfire bu bölümü girişte ve monitör takılınca okur, bu yüzden ek bir daemon gerekmez. Bölümdeki diğer seçenekler (`position`, `transform`, `vrr`) yazdığınız gibi kalır.
 
-Yalnızca `koon-settings` işaret satırları arasındaki bölüm yeniden yazılır; bağlı her monitör kümesi için bir profil tutulur ve kendi profilleriniz korunur. Bu bölüm en üstte durduğu için aynı monitörlere ait elle yazılmış bir profilin önüne geçer.
-
-Varsayılan `~/.config/koon/wayfire/autostart` dosyası onu zaten başlatır.
+**`kanshi`'den geçiş:** `~/.config/koon/wayfire/autostart` dosyanızdaki `kanshi` satırını silin, yoksa eski bir profil girişte kayıtlı modu ezebilir. Ardından bir kez **Uygula**'ya basın.
 
 ## Yapılandırma
 
@@ -361,6 +371,7 @@ lock_command = "koon-lock"
 accent = "auto"                 # auto (duvar kâğıdı), sky, indigo, emerald, rose, amber
 glass_opacity = 0.82            # 0.50 – 0.95
 motion = "smooth"               # smooth, fast, reduced
+performance_mode = false        # eski donanım: blur ve pencere animasyonu yok
 
 [panel]
 clock_format = "%H:%M"
@@ -480,7 +491,8 @@ modules:
         - NetworkManager
         - upower
         - bluez
-        - power-profiles-daemon
+        - tuned
+        - tuned-ppd
         - papirus-icon-theme
 
   - type: script
@@ -525,7 +537,6 @@ koon-shell/
 │   │   ├── config.rs             # shell.toml (okuma + yorumları koruyan düzenleme)
 │   │   ├── state.rs              # oturumlar arası Rahatsız Etme durumu
 │   │   ├── display.rs            # wlr-randr ile monitörler
-│   │   ├── kanshi.rs             # kayıtlı monitör düzenleri (kanshi profilleri)
 │   │   ├── sysinfo.rs            # sistem / işlemci / ekran kartı / bellek özeti
 │   │   ├── ipc.rs                # Unix soket IPC
 │   │   ├── audio.rs              # ses seviyesi + çıkış cihazları (wpctl / pactl)
@@ -539,7 +550,9 @@ koon-shell/
 │   │   ├── setup.rs              # oturum ortamı, duvar kağıdı, fare, karşılama bayrağı
 │   │   ├── wayfire.rs            # wayfire.ini düzenleme, oturumu kapatma, hafif efektler
 │   │   ├── keybinds.rs           # wayfire.ini kısayolları (listeleme, yeniden atama)
-│   │   ├── perf.rs               # hafif mod (yazılımsal çizim, power-saver)
+│   │   ├── perf.rs               # hafif mod (yazılımsal çizim, power-saver, performans modu)
+│   │   ├── night_light.rs        # wayfire.ini içindeki wlsunset ayarları
+│   │   ├── autostart.rs          # autostart betiğindeki başlangıç uygulamaları
 │   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,shell,tray}.rs
 │   ├── koon-panel/src/{main,quick_settings,tray,osd,ctl}.rs
 │   ├── koon-dock/src/main.rs
@@ -548,7 +561,7 @@ koon-shell/
 │   ├── koon-lock/src/main.rs
 │   ├── koon-greeter/src/{main,greetd}.rs
 │   ├── koon-welcome/src/{main,strings}.rs
-│   └── koon-settings/src/{main,pages,strings}.rs
+│   └── koon-settings/src/{main,pages,strings,system}.rs, pages/{sound,power,startup}.rs
 ├── assets/
 │   ├── session/{start-koon-desktop,koon-shell.desktop,koon-welcome.desktop}
 │   ├── applications/koon-settings.desktop
@@ -569,8 +582,9 @@ koon-shell/
 - Bildirim ve albüm görselleri yalnızca yerel dosyalardan yüklenir. `http(s)` adresli görsellerin yerine yer tutucu gösterilir.
 - Giriş ekranı klavye düzenini gösterir ama henüz değiştiremez. Düzeni `XKB_DEFAULT_LAYOUT` veya `localectl` ile ayarlayın.
 - Tepsi menüsü ikonun altında değil, sağ üst köşede açılır; alt menüler iç içe (girintili) gösterilir. XEmbed tepsi ikonları (eski X11 uygulamaları) desteklenmez.
-- Arayüz metinleri İngilizce. Tarih biçimi sistem diline göre yerelleştirilir.
-- Kōon Ayarları çözünürlük, yenileme hızı ve ölçeği değiştirir. Konum, döndürme ve açık/kapalı durumu olduğu gibi kaydedilir, ancak henüz bunlar için denetim yoktur.
+- Arayüz metinleri İngilizce (Kōon Ayarları Türkçe de). Tarih biçimi sistem diline göre yerelleştirilir.
+- Bluetooth eşleştirmede henüz PIN penceresi yok: yalnızca kod istemeyen aygıtlar eşleşir.
+- Kōon Ayarları çözünürlük, yenileme hızı ve ölçeği değiştirir. Konum, döndürme ve açık/kapalı durumu için henüz denetim yoktur; bunları `wayfire.ini` içindeki `[output:AD]` bölümünde ayarlayın.
 - `org.freedesktop.Notifications` adını başka bir bildirim sunucusu tutarken (ör. KDE içinde iç içe test ederken plasmashell) açılır bildirimleri o sunucu göstermeye devam eder; koon-notify o sunucu çekilince devralır.
 - `Cargo.toml` dosyasında `winit-core`/`winit-common` için geçici bir sürüm sabitlemesi var. Nedeni ve kaldırılma koşulu `CLAUDE.md` dosyasında açıklanıyor.
 

@@ -24,6 +24,11 @@ accent = "auto"
 glass_opacity = 0.82
 # Animations: "smooth", "fast" or "reduced" (near-instant)
 motion = "smooth"
+# Performance mode for old hardware: no blur or window animations in the
+# compositor, no decorative motion in the shell. Without it the same light
+# mode still turns on by itself under software rendering and the power-saver
+# profile.
+performance_mode = false
 
 [panel]
 # strftime formats (see `man strftime`); the date is localised via $LC_TIME / $LANG

@@ -11,9 +11,14 @@
 //!   there is no reload command.
 //! * Ending the session ([`exit_session`]): SIGTERM to the compositor.
 //! * The light-effects switch ([`set_light_effects`]) used under software
-//!   rendering and the power-saver profile.
+//!   rendering, the power-saver profile and the performance mode.
+//!
+//! Several processes write the file (Kōon Settings, koon-welcome, koon-panel),
+//! so every write goes through [`edit`], which locks it.
 
-use std::io;
+use std::fs::File;
+use std::io::{self, Read, Seek, Write};
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 
 use crate::config::config_home;
@@ -148,23 +153,50 @@ fn section_header(ini: &str, section: &str) -> Option<usize> {
 /// Blocking: call it from `spawn_blocking`.
 pub fn update(edits: &[(&str, &str, &str)]) -> io::Result<()> {
     let path = ini_path();
-    let old = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e),
-    };
-    let new = edits
-        .iter()
-        .fold(old.clone(), |ini, (s, k, v)| set(&ini, s, k, v));
-    if new == old {
-        return Ok(());
-    }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    edit_file(file, |ini| {
+        Ok(edits
+            .iter()
+            .fold(ini.to_string(), |ini, (s, k, v)| set(&ini, s, k, v)))
+    })
+}
+
+/// Read, change and write the session's `wayfire.ini` under an exclusive
+/// lock, so two components never overwrite each other's change or read a
+/// half-written file. Nothing is written if `change` fails or changes
+/// nothing. Blocking.
+pub fn edit(change: impl FnOnce(&str) -> io::Result<String>) -> io::Result<()> {
+    edit_file(
+        File::options().read(true).write(true).open(ini_path())?,
+        change,
+    )
+}
+
+fn edit_file(mut file: File, change: impl FnOnce(&str) -> io::Result<String>) -> io::Result<()> {
+    // SAFETY: flock(2) on a descriptor `file` keeps open; the lock goes away
+    // when it is closed.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut old = String::new();
+    file.read_to_string(&mut old)?;
+    let new = change(&old)?;
+    if new == old {
+        return Ok(());
+    }
     // Written in place (not renamed over), so Wayfire's file watch keeps
     // following it.
-    std::fs::write(&path, new)
+    file.rewind()?;
+    file.write_all(new.as_bytes())?;
+    file.set_len(new.len() as u64)
 }
 
 // ---------------------------------------------------------------------------
@@ -219,11 +251,20 @@ fn running_under_wayfire() -> bool {
 // ---------------------------------------------------------------------------
 
 /// Options switched off while light effects are on, and their light value.
-pub const LIGHT_OVERRIDES: [(&str, &str, &str); 4] = [
+pub const LIGHT_OVERRIDES: [(&str, &str, &str); 10] = [
     ("blur", "blur_by_default", "none"),
     ("animate", "open_animation", "none"),
     ("animate", "close_animation", "none"),
     ("animate", "minimize_animation", "none"),
+    // What still fades (session start, plugins that animate by themselves)
+    // does so in the shortest time Wayfire accepts.
+    ("animate", "fade_duration", "1ms linear"),
+    ("animate", "startup_duration", "1ms linear"),
+    // Full-screen transitions redraw everything per frame: keep them short.
+    ("vswitch", "duration", "80ms linear"),
+    ("expo", "duration", "80ms linear"),
+    ("scale", "duration", "80ms linear"),
+    ("grid", "duration", "1ms linear"),
 ];
 
 /// Where the user's own values are kept while light effects are on.
@@ -237,43 +278,42 @@ pub fn light_state_path() -> PathBuf {
 /// the user changed in the meantime (no longer the light one) is kept.
 /// Blocking: call it from `spawn_blocking`.
 pub fn set_light_effects(light: bool) -> io::Result<()> {
-    let path = ini_path();
-    let ini = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
     let state_path = light_state_path();
-    let saved = std::fs::read_to_string(&state_path).ok();
-    let (new, state) = light_patch(&ini, saved.as_deref(), light);
-    match state {
-        Some(state) => {
-            if let Some(dir) = state_path.parent() {
-                std::fs::create_dir_all(dir)?;
+    let result = edit(|ini| {
+        let saved = std::fs::read_to_string(&state_path).ok();
+        let (new, state) = light_patch(ini, saved.as_deref(), light);
+        match state {
+            Some(state) => {
+                if let Some(dir) = state_path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(&state_path, state)?;
             }
-            std::fs::write(&state_path, state)?;
+            None => match std::fs::remove_file(&state_path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            },
         }
-        None => match std::fs::remove_file(&state_path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        },
+        Ok(new)
+    });
+    match result {
+        // No wayfire.ini: not a Kōon session.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
     }
-    if new != ini {
-        std::fs::write(&path, new)?;
-    }
-    Ok(())
 }
 
 /// Pure part of [`set_light_effects`]: the new ini and the new state file
 /// (`None` = delete it). The state file is itself ini-formatted.
 pub fn light_patch(ini: &str, saved: Option<&str>, light: bool) -> (String, Option<String>) {
     if light {
-        // Already light: keep the values saved the first time.
+        // Already light: keep the values saved the first time (options a
+        // newer version added to the list are saved now).
         let mut state = saved.map(str::to_string).unwrap_or_default();
         let mut out = ini.to_string();
         for (section, key, value) in LIGHT_OVERRIDES {
             let current = get(&out, section, key);
-            if current.as_deref() != Some(value) && saved.is_none() {
+            if current.as_deref() != Some(value) && get(&state, section, key).is_none() {
                 // Absent options are saved as empty and removed again later.
                 state = set(&state, section, key, current.as_deref().unwrap_or(""));
             }
@@ -302,17 +342,31 @@ pub fn light_patch(ini: &str, saved: Option<&str>, light: bool) -> (String, Opti
     }
 }
 
-/// `ini` without any `key` line in `[section]`.
+/// `ini` without any `key` line in `[section]`, and without the section if
+/// nothing is left in it.
 fn remove(ini: &str, section: &str, key: &str) -> String {
-    let mut lines: Vec<Option<&str>> = ini.lines().map(Some).collect();
-    for e in entries(ini) {
+    let mut lines: Vec<&str> = ini.lines().collect();
+    for e in entries(ini).iter().rev() {
         if e.section == section && e.key == key {
-            for l in &mut lines[e.line..e.line + e.lines] {
-                *l = None;
+            lines.drain(e.line..e.line + e.lines);
+        }
+    }
+    if let Some(header) = section_header(&lines.join("\n"), section) {
+        let end = lines[header + 1..]
+            .iter()
+            .position(|l| !l.trim().is_empty())
+            .map_or(lines.len(), |n| header + 1 + n);
+        if lines.get(end).is_none_or(|l| l.trim().starts_with('[')) {
+            let blank_before = header > 0 && lines[header - 1].trim().is_empty();
+            // Keep one blank line between the neighbours.
+            let end = if blank_before { end } else { header + 1 };
+            lines.drain(header - usize::from(blank_before)..end);
+            if blank_before && header - 1 < lines.len() {
+                lines.insert(header - 1, "");
             }
         }
     }
-    let mut out = lines.into_iter().flatten().collect::<Vec<_>>().join("\n");
+    let mut out = lines.join("\n");
     out.push('\n');
     out
 }
@@ -376,6 +430,53 @@ mod tests {
         let (back, gone) = light_patch(&light, Some(&state), false);
         assert_eq!(back, ini);
         assert!(gone.is_none());
+    }
+
+    #[test]
+    fn light_state_of_an_older_version_is_extended() {
+        let ini = "[blur]\nblur_by_default = none\n[vswitch]\nduration = 250ms circle\n";
+        let saved = "[blur]\nblur_by_default = all\n";
+        let (light, state) = light_patch(ini, Some(saved), true);
+        assert_eq!(
+            get(&light, "vswitch", "duration").as_deref(),
+            Some("80ms linear")
+        );
+        let (back, _) = light_patch(&light, state.as_deref(), false);
+        assert_eq!(
+            get(&back, "blur", "blur_by_default").as_deref(),
+            Some("all")
+        );
+        assert_eq!(
+            get(&back, "vswitch", "duration").as_deref(),
+            Some("250ms circle")
+        );
+    }
+
+    #[test]
+    fn shipped_config_survives_light_mode() {
+        let ini = include_str!("../../../assets/wayfire/wayfire.ini");
+        let (light, state) = light_patch(ini, None, true);
+        for (section, key, value) in LIGHT_OVERRIDES {
+            assert_eq!(get(&light, section, key).as_deref(), Some(value));
+        }
+        let (back, _) = light_patch(&light, state.as_deref(), false);
+        assert_eq!(back, ini);
+    }
+
+    #[test]
+    fn edit_shrinks_and_grows_in_place() {
+        let path = std::env::temp_dir().join(format!("koon-ini-{}", std::process::id()));
+        std::fs::write(&path, "[a]\nkey = long value\n").unwrap();
+        let open = || File::options().read(true).write(true).open(&path).unwrap();
+        edit_file(open(), |ini| Ok(set(ini, "a", "key", "v"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[a]\nkey = v\n");
+        assert!(edit_file(open(), |_| Err(io::Error::other("no"))).is_err());
+        edit_file(open(), |ini| Ok(set(ini, "a", "b", "2"))).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[a]\nkey = v\nb = 2\n"
+        );
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

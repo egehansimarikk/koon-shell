@@ -7,6 +7,7 @@
 //!
 //! | Module         | Responsibility                                              |
 //! |----------------|-------------------------------------------------------------|
+//! | [`autostart`]  | Apps started at login (the session's `autostart` script)  |
 //! | [`accent`]     | Wallpaper accent from `koon-wall` (`theme.json` + signal)   |
 //! | [`anim`]       | Tweens, easing curves, frame subscription, `Transform` widget |
 //! | [`theme`]      | Kōon Dark palette, iced `Theme` and widget style functions  |
@@ -24,7 +25,7 @@
 //! | [`brightness`] | Backlight via sysfs + logind (`brightnessctl` fallback)     |
 //! | [`pam`]        | Password checks through runtime-loaded Linux-PAM            |
 //! | [`users`]      | Local accounts and avatars                                  |
-//! | [`kanshi`]     | Monitor layout saved as `kanshi` profiles                   |
+//! | [`night_light`] | Colour temperature via `wlsunset`                        |
 //! | [`keyboard`]   | Caps Lock detection and keyboard layout name                |
 //! | [`locale`]     | System locale for localised dates                           |
 //! | [`toplevel`]   | Open windows via `wlr-foreign-toplevel-management`          |
@@ -41,6 +42,7 @@ use winit_core as _;
 pub mod accent;
 pub mod anim;
 pub mod audio;
+pub mod autostart;
 pub mod brightness;
 pub mod calc;
 pub mod config;
@@ -51,11 +53,11 @@ pub mod dock_pins;
 pub mod history;
 pub mod icons;
 pub mod ipc;
-pub mod kanshi;
 pub mod keybinds;
 pub mod keyboard;
 pub mod launch;
 pub mod locale;
+pub mod night_light;
 pub mod pam;
 pub mod perf;
 pub mod sessions;

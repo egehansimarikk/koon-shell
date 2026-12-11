@@ -87,18 +87,18 @@ const COMMAND_PREFIXES: [&str; 4] = [
 ];
 
 /// `<super> <shift> KEY_1` → `Super + Shift + 1`; alternatives joined by
-/// ` or `.
+/// ` / `.
 pub fn pretty_key(key: &str) -> String {
-    key.split('|')
-        .map(|alt| {
-            alt.split_whitespace()
-                .map(pretty_token)
-                .collect::<Vec<_>>()
-                .join(" + ")
-        })
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" or ")
+    let mut keys: Vec<String> = Vec::new();
+    for alt in key.split('|') {
+        let tokens: Vec<_> = alt.split_whitespace().map(pretty_token).collect();
+        let pretty = tokens.join(" + ");
+        // Two key codes can share a name (`KEY_SYSRQ | KEY_PRINT`).
+        if !pretty.is_empty() && !keys.contains(&pretty) {
+            keys.push(pretty);
+        }
+    }
+    keys.join(" / ")
 }
 
 fn pretty_token(token: &str) -> String {
@@ -139,7 +139,7 @@ fn pretty_token(token: &str) -> String {
 
 /// Friendly text for a `[command]` command line.
 fn describe_command(cmd: &str) -> String {
-    const KNOWN: [(&str, &str); 15] = [
+    const KNOWN: [(&str, &str); 16] = [
         ("koon-launcher", "Open the launcher"),
         ("koon-lock", "Lock the screen"),
         ("koon-panel --ctl quick-settings", "Toggle Quick Settings"),
@@ -156,6 +156,10 @@ fn describe_command(cmd: &str) -> String {
         ("TERMINAL", "Open a terminal"),
         ("nautilus", "Open the file manager"),
         ("--save-replay", "Save the instant replay"),
+        (
+            "koon-capture --fullscreen",
+            "Screenshot of the whole screen",
+        ),
         ("koon-capture", "Take a screenshot"),
         ("koon-clip", "Clipboard history"),
     ];
@@ -300,15 +304,15 @@ pub async fn read() -> Vec<Keybind> {
 /// bindings.
 pub async fn set_key(index: usize, new_key: String) -> Result<(), String> {
     blocking(move || {
-        let path = wayfire::ini_path();
-        let ini = std::fs::read_to_string(&path)?;
-        let patched = rebind(&ini, index, &new_key).map_err(std::io::Error::other)?;
-        if parse(&patched).len() != parse(&ini).len() {
-            return Err(std::io::Error::other(
-                "refusing to write a broken wayfire.ini",
-            ));
-        }
-        std::fs::write(&path, patched)
+        wayfire::edit(|ini| {
+            let patched = rebind(ini, index, &new_key).map_err(std::io::Error::other)?;
+            if parse(&patched).len() != parse(ini).len() {
+                return Err(std::io::Error::other(
+                    "refusing to write a broken wayfire.ini",
+                ));
+            }
+            Ok(patched)
+        })
     })
     .await
     .map_err(|e| e.to_string())
@@ -350,8 +354,9 @@ mod tests {
         assert_eq!(pretty_key("KEY_VOLUMEUP"), "Volume Up");
         assert_eq!(
             pretty_key("<super> KEY_Q | <alt> KEY_F4"),
-            "Super + Q or Alt + F4"
+            "Super + Q / Alt + F4"
         );
+        assert_eq!(pretty_key("KEY_SYSRQ | KEY_PRINT"), "Print");
         assert_eq!(pretty_key("<alt> KEY_SPACE"), "Alt + Space");
         assert_eq!(pretty_key("<super>"), "Super");
     }

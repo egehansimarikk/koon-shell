@@ -1,9 +1,13 @@
-//! Default audio sink volume and output-device selection.
+//! Volume and device selection of outputs and inputs, and PipeWire's buffer
+//! size ([`set_quantum`]).
 //!
 //! PipeWire (and pipewire-pulse) expose no standard D-Bus volume API, so this
 //! module talks to the sound server through its CLI: `wpctl` first, `pactl`
 //! as a fallback for PulseAudio systems. Both are async so the UI thread
 //! never blocks.
+
+use std::io;
+use std::path::PathBuf;
 
 use tokio::process::Command;
 
@@ -117,6 +121,11 @@ pub async fn set_default_sink(key: &str) -> Result<(), String> {
 
 /// Parse the `Audio → Sinks` section of `wpctl status`.
 pub fn parse_wpctl_sinks(status: &str) -> Vec<Sink> {
+    parse_wpctl_devices(status, "Sinks:")
+}
+
+/// Parse one section (`Sinks:` or `Sources:`) of `wpctl status`'s `Audio`.
+fn parse_wpctl_devices(status: &str, section: &str) -> Vec<Sink> {
     let tree = |c: char| matches!(c, '│' | '├' | '└' | '─' | ' ' | '\t');
     let mut in_audio = false;
     let mut in_sinks = false;
@@ -136,7 +145,7 @@ pub fn parse_wpctl_sinks(status: &str) -> Vec<Sink> {
             continue;
         }
         if body.ends_with(':') {
-            in_sinks = body == "Sinks:";
+            in_sinks = body == section;
             continue;
         }
         if !in_sinks {
@@ -237,6 +246,187 @@ pub async fn toggle_mute() {
     }
 }
 
+/// Default input (microphone) volume, or `None` without one.
+pub async fn get_input() -> Option<Volume> {
+    if let Some(out) = output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SOURCE@"]).await {
+        return parse_wpctl(&out);
+    }
+    let vol = output("pactl", &["get-source-volume", "@DEFAULT_SOURCE@"]).await?;
+    let mute = output("pactl", &["get-source-mute", "@DEFAULT_SOURCE@"])
+        .await
+        .unwrap_or_default();
+    Some(Volume {
+        percent: parse_pactl_percent(&vol)?,
+        muted: mute.contains("yes"),
+    })
+}
+
+/// Set the default input's volume to `percent` (0–100).
+pub async fn set_input_volume(percent: u8) {
+    let percent = percent.min(100);
+    let level = format!("{:.2}", f32::from(percent) / 100.0);
+    if output("wpctl", &["set-volume", "@DEFAULT_AUDIO_SOURCE@", &level])
+        .await
+        .is_none()
+    {
+        let pa = format!("{percent}%");
+        let _ = output("pactl", &["set-source-volume", "@DEFAULT_SOURCE@", &pa]).await;
+    }
+}
+
+/// Toggle mute on the default input.
+pub async fn toggle_input_mute() {
+    if output("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"])
+        .await
+        .is_none()
+    {
+        let _ = output("pactl", &["set-source-mute", "@DEFAULT_SOURCE@", "toggle"]).await;
+    }
+}
+
+/// All input devices, default first (monitors of outputs are left out).
+pub async fn sources() -> Vec<Sink> {
+    let mut list = match output("wpctl", &["status"]).await {
+        Some(status) => parse_wpctl_devices(&status, "Sources:"),
+        None => {
+            let default = output("pactl", &["get-default-source"])
+                .await
+                .unwrap_or_default();
+            let list = output("pactl", &["list", "sources"])
+                .await
+                .unwrap_or_default();
+            let mut sources = parse_pactl_sinks(&list, default.trim());
+            sources.retain(|s| !s.key.ends_with(".monitor"));
+            sources
+        }
+    };
+    list.sort_by_key(|s| !s.default);
+    list
+}
+
+/// Make `key` (from [`sources`]) the default input.
+pub async fn set_default_source(key: &str) -> Result<(), String> {
+    if key.parse::<u32>().is_ok() && output("wpctl", &["set-default", key]).await.is_some() {
+        return Ok(());
+    }
+    output("pactl", &["set-default-source", key])
+        .await
+        .map(|_| ())
+        .ok_or_else(|| format!("cannot switch input to {key}"))
+}
+
+// ---------------------------------------------------------------------------
+// Buffer size (PipeWire quantum)
+// ---------------------------------------------------------------------------
+
+/// Buffer sizes offered, in samples: low latency first, safest last. Slow
+/// CPUs miss the deadline of small buffers while a browser plays audio, which
+/// is heard as dropouts.
+pub const QUANTA: [u32; 4] = [256, 512, 1024, 2048];
+
+/// Written by [`set_quantum`]. Sorted last, so it wins over the user's own
+/// snippets.
+fn quantum_conf_path() -> PathBuf {
+    crate::config::config_home().join("pipewire/pipewire.conf.d/99-koon-quantum.conf")
+}
+
+/// PipeWire reads the snippet when it starts. `clock.force-quantum` exists
+/// only at run time; pinning default, minimum and maximum does the same.
+fn quantum_conf(quantum: u32) -> String {
+    format!(
+        "# Written by Kōon Settings (Sound: audio buffer). \"Automatic\" there\n\
+         # removes this file.\n\
+         context.properties = {{\n    \
+             default.clock.quantum     = {quantum}\n    \
+             default.clock.min-quantum = {quantum}\n    \
+             default.clock.max-quantum = {quantum}\n\
+         }}\n"
+    )
+}
+
+fn parse_quantum_conf(conf: &str) -> Option<u32> {
+    conf.lines().find_map(|l| {
+        let (key, value) = l.split_once('=')?;
+        (key.trim() == "default.clock.quantum")
+            .then(|| value.trim().parse().ok())
+            .flatten()
+    })
+}
+
+/// `key` in `pw-metadata -n settings` output
+/// (`update: id:0 key:'clock.quantum' value:'1024' type:''`).
+fn parse_metadata(out: &str, key: &str) -> Option<u32> {
+    let key = format!("key:'{key}'");
+    out.lines()
+        .find(|l| l.contains(&key))?
+        .split("value:'")
+        .nth(1)?
+        .split('\'')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// The fixed buffer size: the one forced in the running PipeWire, else the
+/// saved one. `Some(None)` = automatic, `None` = PipeWire is not reachable.
+pub async fn quantum() -> Option<Option<u32>> {
+    let out = output("pw-metadata", &["-n", "settings", "0"]).await?;
+    let forced = parse_metadata(&out, "clock.force-quantum")?;
+    if forced > 0 {
+        return Some(Some(forced));
+    }
+    let saved = tokio::fs::read_to_string(quantum_conf_path()).await.ok();
+    Some(saved.as_deref().and_then(parse_quantum_conf))
+}
+
+async fn set_metadata(key: &str, value: u32) -> Result<(), String> {
+    let value = value.to_string();
+    output("pw-metadata", &["-n", "settings", "0", key, &value])
+        .await
+        .map(|_| ())
+        .ok_or_else(|| "pw-metadata failed (is PipeWire running?)".to_string())
+}
+
+/// Use a fixed buffer size (`None`: automatic), now and after every restart
+/// of PipeWire.
+pub async fn set_quantum(quantum: Option<u32>) -> Result<(), String> {
+    set_metadata("clock.force-quantum", quantum.unwrap_or(0)).await?;
+    let path = quantum_conf_path();
+    let Some(quantum) = quantum else {
+        let pinned = tokio::fs::read_to_string(&path)
+            .await
+            .ok()
+            .as_deref()
+            .and_then(parse_quantum_conf);
+        match tokio::fs::remove_file(&path).await {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+        // PipeWire started with the snippet: release its limits now as well
+        // (these are PipeWire's own defaults).
+        let now = output("pw-metadata", &["-n", "settings", "0"])
+            .await
+            .unwrap_or_default();
+        let (min, max) = (
+            parse_metadata(&now, "clock.min-quantum"),
+            parse_metadata(&now, "clock.max-quantum"),
+        );
+        if pinned.is_some() && min == max {
+            set_metadata("clock.min-quantum", 32).await?;
+            set_metadata("clock.max-quantum", 2048).await?;
+            set_metadata("clock.quantum", 1024).await?;
+        }
+        return Ok(());
+    };
+    let save = async {
+        if let Some(dir) = path.parent() {
+            tokio::fs::create_dir_all(dir).await?;
+        }
+        tokio::fs::write(&path, quantum_conf(quantum)).await
+    };
+    save.await.map_err(|e| format!("{}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +503,28 @@ Video
                 },
             ]
         );
+    }
+
+    #[test]
+    fn parses_wpctl_sources() {
+        let sources = parse_wpctl_devices(WPCTL_STATUS, "Sources:");
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].key, "48");
+        assert!(sources[0].default);
+    }
+
+    #[test]
+    fn quantum_metadata_and_conf() {
+        let out = "Found \"settings\" metadata 32\n\
+                   update: id:0 key:'clock.quantum' value:'1024' type:''\n\
+                   update: id:0 key:'clock.force-quantum' value:'2048' type:''\n";
+        assert_eq!(parse_metadata(out, "clock.force-quantum"), Some(2048));
+        assert_eq!(parse_metadata(out, "clock.quantum"), Some(1024));
+        assert_eq!(parse_metadata(out, "clock.min-quantum"), None);
+        for q in QUANTA {
+            assert_eq!(parse_quantum_conf(&quantum_conf(q)), Some(q));
+        }
+        assert!(quantum_conf(1024).contains("context.properties = {\n"));
     }
 
     #[test]

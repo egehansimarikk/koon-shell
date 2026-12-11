@@ -101,6 +101,9 @@ pub struct AppearanceConfig {
     /// Opacity of glass surfaces (panel, popovers, dock, toasts), 0.50–0.95.
     pub glass_opacity: f32,
     pub motion: Motion,
+    /// Performance mode for old hardware: always run in light mode
+    /// ([`crate::perf`]).
+    pub performance_mode: bool,
 }
 
 impl Default for AppearanceConfig {
@@ -109,6 +112,7 @@ impl Default for AppearanceConfig {
             accent: Accent::Auto,
             glass_opacity: GLASS_OPACITY_DEFAULT,
             motion: Motion::Smooth,
+            performance_mode: false,
         }
     }
 }
@@ -571,11 +575,13 @@ mod tests {
     fn new_sections_parse() {
         let cfg: Config = toml::from_str(
             "[appearance]\naccent = \"rose\"\nglass_opacity = 2.0\nmotion = \"reduced\"\n\
+             performance_mode = true\n\
              [notify]\nposition = \"bottom-right\"\n",
         )
         .unwrap();
         assert_eq!(cfg.appearance.accent, Accent::Rose);
         assert_eq!(cfg.appearance.motion, Motion::Reduced);
+        assert!(cfg.appearance.performance_mode);
         assert_eq!(cfg.appearance.glass(), GLASS_OPACITY_RANGE.1);
         assert_eq!(cfg.notify.position, NotifyPosition::BottomRight);
         assert!(cfg.dock.magnification);

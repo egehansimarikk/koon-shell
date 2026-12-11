@@ -9,6 +9,10 @@ use std::path::Path;
 pub struct SystemInfo {
     /// `PRETTY_NAME` from os-release.
     pub os: String,
+    /// `IMAGE_VERSION` from os-release (image-based systems).
+    pub image_version: Option<String>,
+    /// Version of the installed Wayfire.
+    pub wayfire: Option<String>,
     pub kernel: String,
     pub hostname: String,
     pub cpu: String,
@@ -46,8 +50,16 @@ fn gather_blocking() -> SystemInfo {
         Some(out) => parse_lspci(&out),
         None => drm_gpus(Path::new("/sys/class/drm")),
     };
+    let os_release = read("/etc/os-release");
+    let wayfire = std::process::Command::new("wayfire")
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|o| parse_wayfire_version(&String::from_utf8_lossy(&o.stdout)));
     SystemInfo {
-        os: parse_os_release(&read("/etc/os-release")).unwrap_or_else(|| "Linux".into()),
+        os: parse_os_release(&os_release).unwrap_or_else(|| "Linux".into()),
+        image_version: os_release_value(&os_release, "IMAGE_VERSION"),
+        wayfire,
         kernel: read("/proc/sys/kernel/osrelease").trim().to_string(),
         hostname: read("/proc/sys/kernel/hostname").trim().to_string(),
         cpu,
@@ -87,13 +99,23 @@ pub fn parse_meminfo(data: &str) -> u64 {
 
 /// `PRETTY_NAME` (else `NAME`) from os-release.
 pub fn parse_os_release(data: &str) -> Option<String> {
-    let get = |key: &str| {
-        data.lines()
-            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
-            .map(|v| v.trim().trim_matches('"').to_string())
-            .filter(|v| !v.is_empty())
-    };
-    get("PRETTY_NAME").or_else(|| get("NAME"))
+    os_release_value(data, "PRETTY_NAME").or_else(|| os_release_value(data, "NAME"))
+}
+
+/// One non-empty value of an os-release file, unquoted.
+fn os_release_value(data: &str, key: &str) -> Option<String> {
+    data.lines()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+        .map(|v| v.trim().trim_matches(['"', '\'']).to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// `0.11.0` from `wayfire --version` (`0.11.0-d399023 (Aug 11 2026) …`).
+fn parse_wayfire_version(out: &str) -> Option<String> {
+    let version = out.split_whitespace().next()?.split('-').next()?;
+    version
+        .starts_with(|c: char| c.is_ascii_digit())
+        .then(|| version.to_string())
 }
 
 /// Display controllers from `lspci -mm`: `Vendor Device`.
@@ -180,6 +202,22 @@ mod tests {
         );
         assert_eq!(parse_os_release("NAME=Arch\n").as_deref(), Some("Arch"));
         assert_eq!(parse_os_release(""), None);
+        let image = "NAME=x\nIMAGE_VERSION='42.20261201'\n";
+        assert_eq!(
+            os_release_value(image, "IMAGE_VERSION").as_deref(),
+            Some("42.20261201")
+        );
+        assert_eq!(os_release_value("NAME=x\n", "IMAGE_VERSION"), None);
+    }
+
+    #[test]
+    fn wayfire_version() {
+        assert_eq!(
+            parse_wayfire_version("0.11.0-d399023 (Aug 11 2026) branch HEAD wlroots-0.20.1\n")
+                .as_deref(),
+            Some("0.11.0")
+        );
+        assert_eq!(parse_wayfire_version("error: no display"), None);
     }
 
     #[test]

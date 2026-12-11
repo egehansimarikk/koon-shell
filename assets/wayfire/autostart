@@ -7,11 +7,6 @@
 # restarting them on a crash). Add your own background services below; every
 # line is guarded so missing tools are simply skipped.
 
-# Monitor layout saved by Kōon Settings (~/.config/kanshi/config). Started
-# first so the geometry settles before the wallpaper is drawn. Without a saved
-# layout kanshi just exits; Kōon Settings starts it on the first Apply.
-command -v kanshi >/dev/null 2>&1 && kanshi >/dev/null 2>&1 &
-
 # Wallpaper: Kōon anthracite, or an image if you set KOON_WALLPAPER in
 # ~/.config/koon/wayfire/environment
 if command -v swaybg >/dev/null 2>&1; then

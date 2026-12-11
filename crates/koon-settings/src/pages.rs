@@ -1,11 +1,17 @@
-//! The settings window: sidebar and the six pages.
+//! The settings window: the sidebar, shared building blocks and the pages
+//! (Sound, Power and Startup in their own modules).
 //!
 //! Page content sits in an [`anim::opacity`] group (the page transition),
 //! so text colours go through `theme::text_color` and images get an
 //! explicit opacity.
 
+mod power;
+mod sound;
+mod startup;
+
 use iced::widget::{
     Space, button, column, container, image as img, row, scrollable, slider, svg, text, text_input,
+    toggler,
 };
 use iced::{Alignment, Element, Font, Length};
 use koon_core::anim;
@@ -13,9 +19,12 @@ use koon_core::config::{Accent, GLASS_OPACITY_RANGE, Motion, NotifyPosition};
 use koon_core::dbus::network::NetworkStatus;
 use koon_core::display::SCALES;
 use koon_core::icons::{self, symbolic};
+use koon_core::night_light::{self, NightLight};
+use koon_core::setup::Libinput;
 use koon_core::theme::{self, palette};
 use koon_core::widgets::{self, LIGHT, SEMIBOLD, truncate};
 
+use crate::system::{Level, SystemMessage};
 use crate::{
     App, BtAction, GITHUB_URL, ICON_SIZES, KOFI_URL, KREOSUS_URL, Layout, Message, Module, Page,
     SECURE_BOOT_COMMAND, Status, TOAST_SECS, clock_flags, strings,
@@ -29,16 +38,22 @@ const THUMB_H: f32 = 86.0;
 const MAX_NETWORKS: usize = 12;
 /// How far a page slides up while it fades in.
 const PAGE_RISE: f32 = 14.0;
+/// Id of the page's scrollable, to go back to the top on a page change.
+pub const PAGE_SCROLL: &str = "page";
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let o = app.fade();
     let content = match app.page {
+        Page::Network => network(app),
+        Page::Display => display(app),
+        Page::Sound => sound::view(app),
+        Page::Power => power::view(app),
+        Page::Input => input(app),
         Page::Appearance => appearance(app),
         Page::Panel => panel(app),
         Page::Dock => dock(app),
-        Page::Display => display(app),
+        Page::Startup => startup::view(app),
         Page::Shortcuts => shortcuts(app),
-        Page::Network => network(app),
         Page::About => about(app),
     };
     let page = column![text(app.page.label()).size(26).font(LIGHT), content]
@@ -54,6 +69,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             })
             .center_x(Length::Fill),
     )
+    .id(PAGE_SCROLL)
     .height(Length::Fill)
     .style(theme::thin_scrollable);
     let page = anim::transform(anim::opacity(page, o)).translate(0.0, (1.0 - o) * PAGE_RISE);
@@ -72,11 +88,11 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     let logo = svg(svg::Handle::from_memory(symbolic::LOGO))
         .width(Length::Fixed(28.0))
         .height(Length::Fixed(28.0));
-    let header = row![logo, text(strings::HEADING).size(18).font(SEMIBOLD)]
+    let header = row![logo, text(strings::HEADING.get()).size(18).font(SEMIBOLD)]
         .spacing(10)
         .align_y(Alignment::Center);
 
-    let mut items = column![].spacing(4);
+    let mut items = column![].spacing(2);
     for page in Page::ALL {
         let selected = page == app.page;
         let color = if selected {
@@ -95,7 +111,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
                 .align_y(Alignment::Center),
             )
             .width(Length::Fill)
-            .padding([9, 12])
+            .padding([8, 12])
             .style(theme::list_row(selected))
             .on_press(Message::Page(page)),
         );
@@ -105,7 +121,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
         Status::Idle => Space::new().into(),
         Status::Saved => row![
             icons::symbolic(symbolic::CHECK, 13.0, palette::SUCCESS),
-            text(strings::SAVED)
+            text(strings::SAVED.get())
                 .size(12)
                 .style(theme::text_color(palette::TEXT_MUTED)),
         ]
@@ -113,10 +129,10 @@ fn sidebar(app: &App) -> Element<'_, Message> {
         .align_y(Alignment::Center)
         .into(),
         Status::Failed(err) => column![
-            text(strings::SAVE_FAILED)
+            text(strings::SAVE_FAILED.get())
                 .size(12)
                 .style(theme::text_color(palette::DANGER)),
-            text(truncate(err, 120))
+            text(truncate(&strings::error(err), 120))
                 .size(11)
                 .style(theme::text_color(palette::TEXT_DIM)),
         ]
@@ -125,9 +141,15 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     };
 
     let card = container(
-        column![header, items, Space::new().height(Length::Fill), status]
-            .spacing(20)
-            .padding(16),
+        column![
+            header,
+            scrollable(items)
+                .height(Length::Fill)
+                .style(theme::thin_scrollable),
+            status
+        ]
+        .spacing(20)
+        .padding(16),
     )
     .width(Length::Fill)
     .height(Length::Fill)
@@ -166,9 +188,10 @@ fn muted<'a>(s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
         .into()
 }
 
-/// A selectable option card: title, hint, check mark if chosen.
+/// A selectable option card: title, hint (left out if empty), check mark if
+/// chosen.
 fn choice<'a>(
-    title: &'a str,
+    title: impl text::IntoFragment<'a>,
     hint_text: &'a str,
     selected: bool,
     on_press: Message,
@@ -178,25 +201,22 @@ fn choice<'a>(
     } else {
         Space::new().width(Length::Fixed(16.0)).into()
     };
-    button(
-        row![
-            column![
-                text(title).font(SEMIBOLD),
-                text(hint_text)
-                    .size(12)
-                    .style(theme::text_color(palette::TEXT_DIM)),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-            mark,
-        ]
-        .align_y(Alignment::Center),
-    )
-    .padding([10, 14])
-    .width(Length::Fill)
-    .style(theme::list_row(selected))
-    .on_press(on_press)
-    .into()
+    let mut label = column![text(title).font(SEMIBOLD)]
+        .spacing(2)
+        .width(Length::Fill);
+    if !hint_text.is_empty() {
+        label = label.push(
+            text(hint_text)
+                .size(12)
+                .style(theme::text_color(palette::TEXT_DIM)),
+        );
+    }
+    button(row![label, mark].align_y(Alignment::Center))
+        .padding([10, 14])
+        .width(Length::Fill)
+        .style(theme::list_row(selected))
+        .on_press(on_press)
+        .into()
 }
 
 /// A small selectable chip (resolutions, refresh rates, scales).
@@ -228,6 +248,19 @@ fn slider_line<'a>(
     .into()
 }
 
+/// A volume or brightness slider in percent.
+fn level_slider<'a>(label: &'a str, level: Level, percent: u8) -> Element<'a, Message> {
+    slider_line(
+        label,
+        format!("{percent}%"),
+        slider(0.0..=100.0, f32::from(percent.min(100)), move |v: f32| {
+            Message::System(SystemMessage::Level(level, v.round() as u8))
+        })
+        .step(1.0_f32)
+        .style(theme::slider),
+    )
+}
+
 fn small_button<'a>(label: &'a str, on_press: Option<Message>) -> Element<'a, Message> {
     button(text(label).size(12))
         .padding([6, 12])
@@ -250,12 +283,61 @@ fn icon_button<'a>(icon: &'static [u8], on_press: Option<Message>) -> Element<'a
 }
 
 // ---------------------------------------------------------------------------
-// 1. Appearance
+// Appearance
 // ---------------------------------------------------------------------------
 
 fn appearance(app: &App) -> Element<'_, Message> {
     let o = app.fade();
     let a = &app.config.appearance;
+
+    // Performance mode
+    let mut performance = column![
+        widgets::switch_row(
+            strings::PERFORMANCE.get(),
+            a.performance_mode,
+            Message::PerformanceMode
+        ),
+        hint(strings::PERFORMANCE_HINT.get()),
+    ]
+    .spacing(10);
+    if app.light && !a.performance_mode {
+        performance = performance.push(hint(strings::PERFORMANCE_AUTO.get()));
+    }
+    let performance = container(performance)
+        .padding(18)
+        .width(Length::Fill)
+        .style(theme::glass_card);
+
+    // App style
+    let style: Element<'_, Message> = match app.dark {
+        None => hint(strings::NO_GSETTINGS.get()),
+        Some(dark) => column![
+            row![
+                choice(strings::THEME_DARK.get(), "", dark, Message::Dark(true)),
+                choice(strings::THEME_LIGHT.get(), "", !dark, Message::Dark(false)),
+            ]
+            .spacing(10),
+            hint(strings::THEME_HINT.get()),
+        ]
+        .spacing(10)
+        .into(),
+    };
+    let style = card(strings::THEME.get(), style);
+
+    // Language
+    let turkish = strings::turkish();
+    let language = card(
+        strings::LANGUAGE.get(),
+        column![
+            row![
+                choice(strings::LANG_TR, "", turkish, Message::Language(true)),
+                choice(strings::LANG_EN, "", !turkish, Message::Language(false)),
+            ]
+            .spacing(10),
+            hint(strings::LANGUAGE_HINT.get()),
+        ]
+        .spacing(10),
+    );
 
     // Wallpaper
     let thumbs = app.wallpapers.iter().filter_map(|w| {
@@ -277,21 +359,21 @@ fn appearance(app: &App) -> Element<'_, Message> {
         )
     });
     let grid: Element<'_, Message> = if !app.wallpapers_loaded {
-        hint(strings::LOADING)
+        hint(strings::LOADING.get())
     } else if app.wallpapers.is_empty() {
-        hint(strings::NO_WALLPAPERS)
+        hint(strings::NO_WALLPAPERS.get())
     } else {
         row(thumbs).spacing(10).wrap().vertical_spacing(10).into()
     };
     let mut picker = row![
-        text_input(strings::WALLPAPER_PATH, &app.wallpaper_input)
+        text_input(strings::WALLPAPER_PATH.get(), &app.wallpaper_input)
             .on_input(Message::WallpaperPath)
             .on_submit(Message::WallpaperPathSubmit)
             .padding([8, 10])
             .size(13)
             .style(theme::password_input(false)),
         small_button(
-            strings::SET,
+            strings::SET.get(),
             (!app.wallpaper_input.trim().is_empty()).then_some(Message::WallpaperPathSubmit)
         ),
     ]
@@ -302,7 +384,7 @@ fn appearance(app: &App) -> Element<'_, Message> {
             button(
                 row![
                     icons::symbolic(symbolic::FOLDER, 14.0, palette::TEXT),
-                    text(strings::CHOOSE_FILE).size(12)
+                    text(strings::CHOOSE_FILE.get()).size(12)
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -313,8 +395,8 @@ fn appearance(app: &App) -> Element<'_, Message> {
         );
     }
     let wallpaper = card(
-        strings::WALLPAPER,
-        column![hint(strings::WALLPAPER_HINT), grid, picker].spacing(12),
+        strings::WALLPAPER.get(),
+        column![hint(strings::WALLPAPER_HINT.get()), grid, picker].spacing(12),
     );
 
     // Accent
@@ -342,15 +424,15 @@ fn appearance(app: &App) -> Element<'_, Message> {
         .width(Length::Fixed(84.0))
         .into()
     });
-    let accent = card(strings::ACCENT, row(swatches).spacing(8));
+    let accent = card(strings::ACCENT.get(), row(swatches).spacing(8));
 
     // Glass
     let (lo, hi) = GLASS_OPACITY_RANGE;
     let glass_value = a.glass();
     let glass = card(
-        strings::GLASS,
+        strings::GLASS.get(),
         slider_line(
-            strings::GLASS_LABEL,
+            strings::GLASS_LABEL.get(),
             format!("{:.0}%", glass_value * 100.0),
             slider(lo..=hi, glass_value, Message::Glass)
                 .step(0.01_f32)
@@ -361,23 +443,23 @@ fn appearance(app: &App) -> Element<'_, Message> {
 
     // Motion
     let motion = card(
-        strings::MOTION,
+        strings::MOTION.get(),
         row![
             choice(
-                strings::MOTION_SMOOTH,
-                strings::MOTION_SMOOTH_HINT,
+                strings::MOTION_SMOOTH.get(),
+                strings::MOTION_SMOOTH_HINT.get(),
                 a.motion == Motion::Smooth,
                 Message::Motion(Motion::Smooth)
             ),
             choice(
-                strings::MOTION_FAST,
-                strings::MOTION_FAST_HINT,
+                strings::MOTION_FAST.get(),
+                strings::MOTION_FAST_HINT.get(),
                 a.motion == Motion::Fast,
                 Message::Motion(Motion::Fast)
             ),
             choice(
-                strings::MOTION_REDUCED,
-                strings::MOTION_REDUCED_HINT,
+                strings::MOTION_REDUCED.get(),
+                strings::MOTION_REDUCED_HINT.get(),
                 a.motion == Motion::Reduced,
                 Message::Motion(Motion::Reduced)
             ),
@@ -385,7 +467,17 @@ fn appearance(app: &App) -> Element<'_, Message> {
         .spacing(10),
     );
 
-    column![wallpaper, accent, glass, motion].spacing(16).into()
+    column![
+        performance,
+        style,
+        wallpaper,
+        accent,
+        glass,
+        motion,
+        language
+    ]
+    .spacing(16)
+    .into()
 }
 
 fn swatch_color(accent: Accent) -> iced::Color {
@@ -404,28 +496,29 @@ fn accent_label(accent: Accent) -> &'static str {
         Accent::Rose => strings::ACCENT_ROSE,
         Accent::Amber => strings::ACCENT_AMBER,
     }
+    .get()
 }
 
 // ---------------------------------------------------------------------------
-// 2. Panel & notifications
+// Panel & notifications
 // ---------------------------------------------------------------------------
 
 fn panel(app: &App) -> Element<'_, Message> {
     let p = &app.config.panel;
     let (h24, seconds) = clock_flags(&p.clock_format);
     let clock = card(
-        strings::CLOCK,
+        strings::CLOCK.get(),
         column![
-            widgets::switch_row(strings::CLOCK_24H, h24, Message::Clock24),
-            widgets::switch_row(strings::CLOCK_SECONDS, seconds, Message::ClockSeconds),
-            widgets::switch_row(strings::CLOCK_DATE, p.show_date, Message::ShowDate),
+            widgets::switch_row(strings::CLOCK_24H.get(), h24, Message::Clock24),
+            widgets::switch_row(strings::CLOCK_SECONDS.get(), seconds, Message::ClockSeconds),
+            widgets::switch_row(strings::CLOCK_DATE.get(), p.show_date, Message::ShowDate),
         ]
         .spacing(12),
     );
 
     let modules =
         card(
-            strings::MODULES,
+            strings::MODULES.get(),
             column(Module::ALL.into_iter().map(|m| {
                 widgets::switch_row(m.label(), m.get(p), move |on| Message::Module(m, on))
             }))
@@ -434,11 +527,11 @@ fn panel(app: &App) -> Element<'_, Message> {
 
     let n = &app.config.notify;
     let dnd: Element<'_, Message> = match app.center {
-        Some(center) => widgets::switch_row(strings::DND, center.dnd, Message::Dnd),
+        Some(center) => widgets::switch_row(strings::DND.get(), center.dnd, Message::Dnd),
         None => row![
-            text(strings::DND).size(13),
+            text(strings::DND.get()).size(13),
             Space::new().width(Length::Fill),
-            text(strings::NOTIFY_OFFLINE)
+            text(strings::NOTIFY_OFFLINE.get())
                 .size(12)
                 .style(theme::text_color(palette::TEXT_DIM)),
         ]
@@ -447,7 +540,7 @@ fn panel(app: &App) -> Element<'_, Message> {
     };
     let secs = (n.default_timeout_ms as f32 / 1000.0).clamp(TOAST_SECS.0, TOAST_SECS.1);
     let notifications = card(
-        strings::NOTIFICATIONS,
+        strings::NOTIFICATIONS.get(),
         column![
             row![
                 icons::symbolic(
@@ -463,25 +556,25 @@ fn panel(app: &App) -> Element<'_, Message> {
             ]
             .spacing(10)
             .align_y(Alignment::Center),
-            hint(strings::DND_HINT),
+            hint(strings::DND_HINT.get()),
             slider_line(
-                strings::TOAST_DURATION,
+                strings::TOAST_DURATION.get(),
                 format!("{secs:.0} s"),
                 slider(TOAST_SECS.0..=TOAST_SECS.1, secs, Message::ToastSecs)
                     .step(1.0_f32)
                     .on_release(Message::ToastRelease)
                     .style(theme::slider),
             ),
-            text(strings::POSITION).size(13),
+            text(strings::POSITION.get()).size(13),
             row![
                 choice(
-                    strings::TOP_RIGHT,
+                    strings::TOP_RIGHT.get(),
                     NotifyPosition::TopRight.as_str(),
                     n.position == NotifyPosition::TopRight,
                     Message::Position(NotifyPosition::TopRight)
                 ),
                 choice(
-                    strings::BOTTOM_RIGHT,
+                    strings::BOTTOM_RIGHT.get(),
                     NotifyPosition::BottomRight.as_str(),
                     n.position == NotifyPosition::BottomRight,
                     Message::Position(NotifyPosition::BottomRight)
@@ -496,7 +589,7 @@ fn panel(app: &App) -> Element<'_, Message> {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Dock
+// Dock
 // ---------------------------------------------------------------------------
 
 fn dock(app: &App) -> Element<'_, Message> {
@@ -504,10 +597,10 @@ fn dock(app: &App) -> Element<'_, Message> {
     let d = &app.config.dock;
     let size = f32::from(d.icon_size).clamp(ICON_SIZES.0, ICON_SIZES.1);
     let look = card(
-        strings::DOCK_LOOK,
+        strings::DOCK_LOOK.get(),
         column![
             slider_line(
-                strings::ICON_SIZE,
+                strings::ICON_SIZE.get(),
                 format!("{size:.0} px"),
                 slider(ICON_SIZES.0..=ICON_SIZES.1, size, Message::IconSize)
                     .step(1.0_f32)
@@ -515,12 +608,16 @@ fn dock(app: &App) -> Element<'_, Message> {
                     .style(theme::slider),
             ),
             widgets::switch_row(
-                strings::MAGNIFICATION,
+                strings::MAGNIFICATION.get(),
                 d.magnification,
                 Message::Magnification
             ),
-            widgets::switch_row(strings::INTELLI_HIDE, d.intelli_hide, Message::IntelliHide),
-            hint(strings::INTELLI_HIDE_HINT),
+            widgets::switch_row(
+                strings::INTELLI_HIDE.get(),
+                d.intelli_hide,
+                Message::IntelliHide
+            ),
+            hint(strings::INTELLI_HIDE_HINT.get()),
         ]
         .spacing(12),
     );
@@ -536,7 +633,7 @@ fn dock(app: &App) -> Element<'_, Message> {
         let detail = if entry.is_some() {
             id.clone()
         } else {
-            format!("{id} · {}", strings::NOT_INSTALLED)
+            format!("{id} · {}", strings::NOT_INSTALLED.get())
         };
         container(
             row![
@@ -573,31 +670,26 @@ fn dock(app: &App) -> Element<'_, Message> {
         .into()
     });
     let pinned: Element<'_, Message> = if app.pins.is_empty() {
-        hint(strings::NO_PINS)
+        hint(strings::NO_PINS.get())
     } else {
         column(rows).spacing(6).into()
     };
 
-    column![look, card(strings::PINNED, pinned)]
+    column![look, card(strings::PINNED.get(), pinned)]
         .spacing(16)
         .into()
 }
 
 // ---------------------------------------------------------------------------
-// 4. Display & input
+// Display & night light
 // ---------------------------------------------------------------------------
 
 fn display(app: &App) -> Element<'_, Message> {
     let outputs: Element<'_, Message> = match &app.outputs {
-        None => hint(strings::LOADING),
-        Some(Err(err)) => hint(err.as_str()),
+        None => hint(strings::LOADING.get()),
+        Some(Err(err)) => hint(strings::error(err)),
         Some(Ok(outputs)) => {
-            let persistence = if app.has_kanshi {
-                strings::DISPLAY_HINT
-            } else {
-                strings::DISPLAY_HINT_NO_KANSHI
-            };
-            let mut col = column![hint(persistence)].spacing(16);
+            let mut col = column![hint(strings::DISPLAY_HINT.get())].spacing(16);
             for o in outputs {
                 let title = if o.description.is_empty() {
                     o.name.clone()
@@ -605,7 +697,10 @@ fn display(app: &App) -> Element<'_, Message> {
                     format!("{} — {}", o.name, truncate(&o.description, 48))
                 };
                 let Some(choice) = app.output_choice.get(&o.name).copied() else {
-                    col = col.push(column![text(title).font(SEMIBOLD), hint(strings::DISABLED)]);
+                    col = col.push(column![
+                        text(title).font(SEMIBOLD),
+                        hint(strings::DISABLED.get())
+                    ]);
                     continue;
                 };
                 let resolutions = o.resolutions().into_iter().take(8).map(|(w, h)| {
@@ -620,7 +715,11 @@ fn display(app: &App) -> Element<'_, Message> {
                     .into_iter()
                     .map(|m| {
                         chip(
-                            format!("{} Hz", m.hz()),
+                            match m.hz() {
+                                // Virtual outputs have no refresh rate.
+                                0 => "—".to_string(),
+                                hz => format!("{hz} Hz"),
+                            },
                             choice.hz == m.hz(),
                             Message::OutputRefresh(o.name.clone(), m.hz()),
                         )
@@ -646,9 +745,9 @@ fn display(app: &App) -> Element<'_, Message> {
                     });
                 let apply = button(
                     text(if busy {
-                        strings::APPLYING
+                        strings::APPLYING.get()
                     } else {
-                        strings::APPLY
+                        strings::APPLY.get()
                     })
                     .font(SEMIBOLD),
                 )
@@ -661,11 +760,11 @@ fn display(app: &App) -> Element<'_, Message> {
                 col = col.push(
                     column![
                         text(title).font(SEMIBOLD),
-                        text(strings::RESOLUTION).size(12),
+                        text(strings::RESOLUTION.get()).size(12),
                         row(resolutions).spacing(6).wrap().vertical_spacing(6),
-                        text(strings::REFRESH).size(12),
+                        text(strings::REFRESH.get()).size(12),
                         row(rates).spacing(6).wrap().vertical_spacing(6),
-                        text(strings::SCALE).size(12),
+                        text(strings::SCALE.get()).size(12),
                         row(scales).spacing(6),
                         apply,
                     ]
@@ -676,49 +775,152 @@ fn display(app: &App) -> Element<'_, Message> {
         }
     };
 
+    column![
+        card(strings::DISPLAYS.get(), outputs),
+        night_light_card(app)
+    ]
+    .spacing(16)
+    .into()
+}
+
+fn night_light_card(app: &App) -> Element<'_, Message> {
+    let title = strings::NIGHT_LIGHT.get();
+    if !app.has_wlsunset {
+        return card(title, hint(strings::NO_WLSUNSET.get()));
+    }
+    let night = app.night;
+    let set = |night: NightLight| Message::System(SystemMessage::Night(night));
+    let mut col = column![widgets::switch_row(title, night.enabled, move |enabled| {
+        set(NightLight { enabled, ..night })
+    })]
+    .spacing(12);
+    if night.enabled {
+        let (lo, hi) = night_light::TEMPERATURE;
+        let temperature = slider(
+            f32::from(lo)..=f32::from(hi),
+            f32::from(night.temperature),
+            move |v: f32| {
+                Message::System(SystemMessage::NightPreview(NightLight {
+                    temperature: v as u16,
+                    ..night
+                }))
+            },
+        )
+        .step(100.0_f32)
+        .on_release(Message::System(SystemMessage::NightApply))
+        .style(theme::slider);
+        col = col
+            .push(slider_line(
+                strings::NIGHT_TEMPERATURE.get(),
+                format!("{} K", night.temperature),
+                temperature,
+            ))
+            .push(
+                row![
+                    choice(
+                        strings::NIGHT_SUNSET.get(),
+                        strings::NIGHT_SUNSET_HINT.get(),
+                        !night.all_day,
+                        set(NightLight {
+                            all_day: false,
+                            ..night
+                        })
+                    ),
+                    choice(
+                        strings::NIGHT_ALL_DAY.get(),
+                        strings::NIGHT_ALL_DAY_HINT.get(),
+                        night.all_day,
+                        set(NightLight {
+                            all_day: true,
+                            ..night
+                        })
+                    ),
+                ]
+                .spacing(10),
+            );
+    }
+    card(title, col)
+}
+
+// ---------------------------------------------------------------------------
+// Mouse & keyboard
+// ---------------------------------------------------------------------------
+
+fn input(app: &App) -> Element<'_, Message> {
     let keyboard = card(
-        strings::KEYBOARD,
+        strings::KEYBOARD.get(),
         row![
             choice(
-                strings::LAYOUT_TR,
-                strings::LAYOUT_TR_HINT,
-                app.layout == Layout::Turkish,
+                strings::LAYOUT_TR.get(),
+                "tr",
+                app.layout == Some(Layout::Turkish),
                 Message::Layout(Layout::Turkish)
             ),
             choice(
-                strings::LAYOUT_US,
-                strings::LAYOUT_US_HINT,
-                app.layout == Layout::Us,
+                strings::LAYOUT_US.get(),
+                "us",
+                app.layout == Some(Layout::Us),
                 Message::Layout(Layout::Us)
             ),
         ]
         .spacing(10),
     );
 
-    let speed = app.libinput.pointer_speed;
-    let pointer = card(
-        strings::POINTER,
+    let p = app.libinput;
+    let speed = |value: f32, with: fn(Libinput, f32) -> Libinput| {
+        slider_line(
+            strings::POINTER_SPEED.get(),
+            format!("{value:+.1}"),
+            slider(-1.0..=1.0, value, move |v| {
+                Message::PointerPreview(with(p, v))
+            })
+            .step(0.1_f32)
+            .on_release(Message::PointerSave)
+            .style(theme::slider),
+        )
+    };
+    let mouse = card(
+        strings::MOUSE.get(),
         column![
+            speed(p.mouse_speed, |p, mouse_speed| Libinput {
+                mouse_speed,
+                ..p
+            }),
             widgets::switch_row(
-                strings::NATURAL_SCROLL,
-                app.libinput.natural_scroll,
-                Message::NaturalScroll
-            ),
-            slider_line(
-                strings::POINTER_SPEED,
-                format!("{speed:+.1}"),
-                slider(-1.0..=1.0, speed, Message::PointerSpeed)
-                    .step(0.1_f32)
-                    .on_release(Message::PointerRelease)
-                    .style(theme::slider),
+                strings::NATURAL_SCROLL.get(),
+                p.mouse_natural_scroll,
+                move |mouse_natural_scroll| Message::Pointer(Libinput {
+                    mouse_natural_scroll,
+                    ..p
+                })
             ),
         ]
         .spacing(12),
     );
-
-    column![card(strings::DISPLAYS, outputs), keyboard, pointer]
-        .spacing(16)
-        .into()
+    let touchpad = card(
+        strings::TOUCHPAD.get(),
+        column![
+            speed(p.touchpad_speed, |p, touchpad_speed| Libinput {
+                touchpad_speed,
+                ..p
+            }),
+            widgets::switch_row(
+                strings::NATURAL_SCROLL.get(),
+                p.touchpad_natural_scroll,
+                move |touchpad_natural_scroll| Message::Pointer(Libinput {
+                    touchpad_natural_scroll,
+                    ..p
+                })
+            ),
+            widgets::switch_row(
+                strings::TAP_TO_CLICK.get(),
+                p.tap_to_click,
+                move |tap_to_click| Message::Pointer(Libinput { tap_to_click, ..p })
+            ),
+        ]
+        .spacing(12),
+    );
+    column![keyboard, mouse, touchpad].spacing(16).into()
 }
 
 /// Comparable mode + scale (to enable "Apply" only on a change).
@@ -730,22 +932,25 @@ struct OutputChoiceKey {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Network & Bluetooth
+// Shortcuts
 // ---------------------------------------------------------------------------
 
 fn shortcuts(app: &App) -> Element<'_, Message> {
     if app.keybinds.is_empty() {
-        return card(strings::PAGE_SHORTCUTS, hint(strings::SHORTCUTS_EMPTY));
+        return card(
+            strings::PAGE_SHORTCUTS.get(),
+            hint(strings::SHORTCUTS_EMPTY.get()),
+        );
     }
-    let mut col = column![hint(strings::SHORTCUTS_HINT)].spacing(6);
+    let mut col = column![hint(strings::SHORTCUTS_HINT.get())].spacing(6);
     for (i, k) in app.keybinds.iter().enumerate() {
         let editing = app.key_edit.as_ref().filter(|(at, _)| *at == i);
         let line: Element<'_, Message> = if let Some((_, typed)) = editing {
             let valid = koon_core::keybinds::valid_key(typed.trim());
             row![
                 column![
-                    text(k.action.as_str()).size(13),
-                    hint(strings::SHORTCUTS_KEY_HINT)
+                    text(strings::action(&k.action)).size(13),
+                    hint(strings::SHORTCUTS_KEY_HINT.get())
                 ]
                 .width(Length::Fill),
                 text_input(&k.key, typed)
@@ -753,10 +958,10 @@ fn shortcuts(app: &App) -> Element<'_, Message> {
                     .on_submit(Message::KeySave)
                     .padding([6, 10])
                     .size(13)
-                    .width(Length::Fixed(160.0))
+                    .width(Length::Fixed(230.0))
                     .style(theme::password_input(!valid)),
-                small_button(strings::SAVE, valid.then_some(Message::KeySave)),
-                small_button(strings::CANCEL, Some(Message::KeyCancel)),
+                small_button(strings::SAVE.get(), valid.then_some(Message::KeySave)),
+                small_button(strings::CANCEL.get(), Some(Message::KeyCancel)),
             ]
             .spacing(8)
             .align_y(Alignment::Center)
@@ -771,12 +976,14 @@ fn shortcuts(app: &App) -> Element<'_, Message> {
             .spacing(8)
             .align_y(Alignment::Center);
             if k.on_release {
-                keys = keys.push(hint(strings::ON_RELEASE));
+                keys = keys.push(hint(strings::ON_RELEASE.get()));
             }
             row![
-                text(k.action.as_str()).size(13).width(Length::Fill),
+                text(strings::action(&k.action))
+                    .size(13)
+                    .width(Length::Fill),
                 keys,
-                small_button(strings::EDIT, Some(Message::KeyEdit(i))),
+                small_button(strings::EDIT.get(), Some(Message::KeyEdit(i))),
             ]
             .spacing(12)
             .align_y(Alignment::Center)
@@ -784,28 +991,83 @@ fn shortcuts(app: &App) -> Element<'_, Message> {
         };
         col = col.push(container(line).padding([6, 4]));
     }
-    card(strings::PAGE_SHORTCUTS, col)
+    card(strings::PAGE_SHORTCUTS.get(), col)
 }
 
+// ---------------------------------------------------------------------------
+// Network & Bluetooth
+// ---------------------------------------------------------------------------
+
 fn network(app: &App) -> Element<'_, Message> {
-    column![wifi(app), bluetooth(app)].spacing(16).into()
+    column![wifi(app), links(app), bluetooth(app)]
+        .spacing(16)
+        .into()
+}
+
+/// Wired and Wi-Fi adapters with their addresses.
+fn links(app: &App) -> Element<'_, Message> {
+    let title = strings::CONNECTIONS.get();
+    if app.net.status.is_none() {
+        return card(title, hint(strings::LOADING.get()));
+    }
+    if app.net.links.is_empty() {
+        return card(title, hint(strings::NO_LINKS.get()));
+    }
+    let mut col = column![].spacing(14);
+    for link in &app.net.links {
+        let (icon, kind) = if link.wifi {
+            (symbolic::WIFI, strings::WIFI)
+        } else {
+            (symbolic::ETHERNET, strings::ETHERNET)
+        };
+        let (color, state) = if link.connected {
+            (palette::accent(), strings::CONNECTED)
+        } else {
+            (palette::TEXT_MUTED, strings::NOT_CONNECTED)
+        };
+        let mut rows = column![
+            row![
+                icons::symbolic(icon, 15.0, color),
+                text(format!("{} ({})", kind.get(), link.interface))
+                    .size(13)
+                    .font(SEMIBOLD)
+                    .width(Length::Fill),
+                hint(state.get()),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(6);
+        for (label, value) in [
+            (strings::IP, link.addresses.join(", ")),
+            (strings::GATEWAY.get(), link.gateway.clone()),
+            (strings::DNS, link.dns.join(", ")),
+            (strings::MAC, link.mac.clone()),
+        ] {
+            if !value.is_empty() {
+                rows = rows.push(info_row(label, value));
+            }
+        }
+        col = col.push(rows);
+    }
+    card(title, col)
 }
 
 fn wifi(app: &App) -> Element<'_, Message> {
     let net = &app.net;
     if !net.has_wifi {
-        return card(strings::WIFI, hint(strings::NO_WIFI));
+        return card(strings::WIFI.get(), hint(strings::NO_WIFI.get()));
     }
     let enabled = net.wifi_enabled.unwrap_or(false);
     let status = match &net.status {
-        None => strings::LOADING.to_string(),
+        None => strings::LOADING.get().to_string(),
         Some(NetworkStatus::Disconnected | NetworkStatus::Unknown) => {
-            strings::NOT_CONNECTED.to_string()
+            strings::NOT_CONNECTED.get().to_string()
         }
-        Some(s) => format!("{} {}", strings::CONNECTED_TO, s.label()),
+        Some(s) => format!("{} {}", strings::CONNECTED_TO.get(), s.label()),
     };
     let mut col = column![
-        widgets::switch_row(strings::WIFI, enabled, Message::WifiToggle),
+        widgets::switch_row(strings::WIFI.get(), enabled, Message::WifiToggle),
         muted(status),
     ]
     .spacing(12);
@@ -813,14 +1075,14 @@ fn wifi(app: &App) -> Element<'_, Message> {
     if enabled {
         col = col.push(
             row![
-                text(strings::NETWORKS).size(13).font(SEMIBOLD),
+                text(strings::NETWORKS.get()).size(13).font(SEMIBOLD),
                 Space::new().width(Length::Fill),
-                small_button(strings::SCAN, Some(Message::WifiScan)),
+                small_button(strings::SCAN.get(), Some(Message::WifiScan)),
             ]
             .align_y(Alignment::Center),
         );
         if app.access_points.is_empty() {
-            col = col.push(hint(strings::NO_NETWORKS));
+            col = col.push(hint(strings::NO_NETWORKS.get()));
         }
         for ap in app.access_points.iter().take(MAX_NETWORKS) {
             let selected = app.selected_ap.as_deref() == Some(ap.ssid.as_str());
@@ -849,7 +1111,7 @@ fn wifi(app: &App) -> Element<'_, Message> {
             if ap.active {
                 line = line.push(icons::symbolic(symbolic::CHECK, 14.0, palette::accent()));
             }
-            col = col.push(
+            let mut entry = row![
                 button(line)
                     .width(Length::Fill)
                     .padding([8, 12])
@@ -857,10 +1119,19 @@ fn wifi(app: &App) -> Element<'_, Message> {
                     .on_press_maybe(
                         (!ap.active && !app.wifi_busy).then(|| Message::ApPick(ap.ssid.clone())),
                     ),
-            );
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            if ap.known {
+                entry = entry.push(small_button(
+                    strings::FORGET.get(),
+                    (!app.wifi_busy).then(|| Message::WifiForget(ap.ssid.clone())),
+                ));
+            }
+            col = col.push(entry);
             let needs_password = ap.secured && !ap.known;
             if selected && needs_password {
-                let mut input = text_input(strings::PASSWORD, &app.password)
+                let mut input = text_input(strings::PASSWORD.get(), &app.password)
                     .secure(true)
                     .on_input(Message::Password)
                     .padding([8, 10])
@@ -874,9 +1145,9 @@ fn wifi(app: &App) -> Element<'_, Message> {
                         input,
                         button(
                             text(if app.wifi_busy {
-                                strings::CONNECTING
+                                strings::CONNECTING.get()
                             } else {
-                                strings::CONNECT
+                                strings::CONNECT.get()
                             })
                             .font(SEMIBOLD)
                         )
@@ -888,54 +1159,54 @@ fn wifi(app: &App) -> Element<'_, Message> {
                     .align_y(Alignment::Center),
                 );
             } else if selected && app.wifi_busy {
-                col = col.push(hint(strings::CONNECTING));
+                col = col.push(hint(strings::CONNECTING.get()));
             }
             if selected && let Some(err) = &app.wifi_error {
                 col = col.push(
-                    text(truncate(err, 160))
+                    text(truncate(&strings::error(err), 160))
                         .size(12)
                         .style(theme::text_color(palette::DANGER)),
                 );
             }
         }
     }
-    card(strings::WIFI, col)
+    card(strings::WIFI.get(), col)
 }
 
 fn bluetooth(app: &App) -> Element<'_, Message> {
     let bt = &app.net.bluetooth;
     if bt.adapter.is_none() {
-        return card(strings::BLUETOOTH, hint(strings::NO_BLUETOOTH));
+        return card(strings::BLUETOOTH.get(), hint(strings::NO_BLUETOOTH.get()));
     }
     let mut col = column![widgets::switch_row(
-        strings::BLUETOOTH,
+        strings::BLUETOOTH.get(),
         bt.powered,
         Message::BtPower
     )]
     .spacing(12);
     if !bt.powered {
-        return card(strings::BLUETOOTH, col);
+        return card(strings::BLUETOOTH.get(), col);
     }
 
-    col = col.push(text(strings::MY_DEVICES).size(13).font(SEMIBOLD));
+    col = col.push(text(strings::MY_DEVICES.get()).size(13).font(SEMIBOLD));
     if bt.devices.is_empty() {
-        col = col.push(hint(strings::NO_DEVICES));
+        col = col.push(hint(strings::NO_DEVICES.get()));
     }
     for dev in &bt.devices {
         let busy = app.bt_busy.contains(&dev.path);
         let state = if dev.connected {
-            strings::CONNECTED
+            strings::CONNECTED.get()
         } else {
-            strings::PAIRED
+            strings::PAIRED.get()
         };
         let mut detail = state.to_string();
         if let Some(b) = dev.battery {
             detail = format!("{detail} · {b}%");
         }
         let (label, action) = if dev.connected {
-            (strings::DISCONNECT, BtAction::Disconnect)
+            (strings::DISCONNECT.get(), BtAction::Disconnect)
         } else {
-            (strings::CONNECT, BtAction::Connect)
+            (strings::CONNECT.get(), BtAction::Connect)
         };
         col = col.push(device_row(
             &dev.name,
@@ -947,7 +1218,7 @@ fn bluetooth(app: &App) -> Element<'_, Message> {
                     (!busy).then(|| Message::BtDevice(dev.path.clone(), action)),
                 ),
                 small_button(
-                    strings::FORGET,
+                    strings::FORGET.get(),
                     (!busy).then(|| Message::BtDevice(dev.path.clone(), BtAction::Forget)),
                 ),
             ],
@@ -956,13 +1227,13 @@ fn bluetooth(app: &App) -> Element<'_, Message> {
 
     col = col.push(
         row![
-            text(strings::AVAILABLE).size(13).font(SEMIBOLD),
+            text(strings::AVAILABLE.get()).size(13).font(SEMIBOLD),
             Space::new().width(Length::Fill),
             small_button(
                 if app.bt_scanning {
-                    strings::SEARCHING
+                    strings::SEARCHING.get()
                 } else {
-                    strings::SEARCH_DEVICES
+                    strings::SEARCH_DEVICES.get()
                 },
                 (!app.bt_scanning).then_some(Message::BtScan)
             ),
@@ -977,12 +1248,12 @@ fn bluetooth(app: &App) -> Element<'_, Message> {
             detail,
             false,
             vec![small_button(
-                strings::PAIR,
+                strings::PAIR.get(),
                 (!busy).then(|| Message::BtDevice(dev.path.clone(), BtAction::Pair)),
             )],
         ));
     }
-    card(strings::BLUETOOTH, col)
+    card(strings::BLUETOOTH.get(), col)
 }
 
 fn device_row<'a>(
@@ -1022,7 +1293,7 @@ fn device_row<'a>(
 }
 
 // ---------------------------------------------------------------------------
-// 6. About
+// About
 // ---------------------------------------------------------------------------
 
 fn about(app: &App) -> Element<'_, Message> {
@@ -1054,30 +1325,42 @@ fn about(app: &App) -> Element<'_, Message> {
     .width(Length::Fill)
     .style(theme::glass_card);
 
-    let hardware: Element<'_, Message> = match &app.sys {
-        None => hint(strings::LOADING),
+    let (software, hardware): (Element<'_, Message>, Element<'_, Message>) = match &app.sys {
+        None => (hint(strings::LOADING.get()), hint(strings::LOADING.get())),
         Some(s) => {
+            let mut software = vec![info_row(strings::OS.get(), s.os.clone())];
+            if let Some(version) = &s.image_version {
+                software.push(info_row(strings::IMAGE_VERSION.get(), version.clone()));
+            }
+            software.push(info_row("koon-shell", env!("CARGO_PKG_VERSION").into()));
+            software.push(info_row(
+                "Wayfire",
+                s.wayfire
+                    .clone()
+                    .unwrap_or_else(|| strings::NOT_INSTALLED.get().into()),
+            ));
+            software.push(info_row(strings::KERNEL.get(), s.kernel.clone()));
+            software.push(info_row(strings::HOSTNAME.get(), s.hostname.clone()));
+
             let cpu = if s.threads > 0 {
-                format!("{} ({} threads)", s.cpu, s.threads)
+                format!("{} ({} {})", s.cpu, s.threads, strings::THREADS.get())
             } else {
                 s.cpu.clone()
             };
-            let mut rows = vec![
-                info_row(strings::OS, s.os.clone()),
-                info_row(strings::KERNEL, s.kernel.clone()),
-                info_row(strings::HOSTNAME, s.hostname.clone()),
-                info_row(strings::CPU, cpu),
-            ];
+            let mut hardware = vec![info_row(strings::CPU.get(), cpu)];
             for gpu in &s.gpus {
-                rows.push(info_row(strings::GPU, gpu.clone()));
+                hardware.push(info_row(strings::GPU.get(), gpu.clone()));
             }
-            rows.push(info_row(strings::MEMORY, s.memory_label()));
-            column(rows).spacing(8).into()
+            hardware.push(info_row(strings::MEMORY.get(), s.memory_label()));
+            (
+                column(software).spacing(8).into(),
+                column(hardware).spacing(8).into(),
+            )
         }
     };
 
     let mut secure_boot = column![
-        text(strings::SECURE_BOOT_BODY)
+        text(strings::SECURE_BOOT_BODY.get())
             .size(13)
             .style(theme::text_color(palette::TEXT_MUTED)),
         row![
@@ -1086,7 +1369,7 @@ fn about(app: &App) -> Element<'_, Message> {
                 .style(theme::pill),
             container(
                 row![
-                    text(strings::MOK_PASSWORD_LABEL).size(12),
+                    text(strings::PASSWORD.get()).size(12),
                     text(strings::MOK_PASSWORD)
                         .font(Font::MONOSPACE)
                         .size(13)
@@ -1103,7 +1386,7 @@ fn about(app: &App) -> Element<'_, Message> {
         button(
             row![
                 icons::symbolic(symbolic::LOCK, 14.0, palette::BASE),
-                text(strings::ENROLL).font(SEMIBOLD)
+                text(strings::ENROLL.get()).font(SEMIBOLD)
             ]
             .spacing(8)
             .align_y(Alignment::Center)
@@ -1114,7 +1397,7 @@ fn about(app: &App) -> Element<'_, Message> {
     ]
     .spacing(12);
     if !app.has_ujust {
-        secure_boot = secure_boot.push(hint(strings::NO_UJUST));
+        secure_boot = secure_boot.push(hint(strings::NO_UJUST.get()));
     }
 
     let link = |icon: &'static [u8], label: &'static str, url: &'static str| {
@@ -1140,9 +1423,10 @@ fn about(app: &App) -> Element<'_, Message> {
 
     column![
         header,
-        card(strings::HARDWARE, hardware),
-        card(strings::SECURE_BOOT, secure_boot),
-        card(strings::PROJECT, links),
+        card(strings::SOFTWARE.get(), software),
+        card(strings::HARDWARE.get(), hardware),
+        card(strings::SECURE_BOOT.get(), secure_boot),
+        card(strings::PROJECT.get(), links),
     ]
     .spacing(16)
     .into()

@@ -1,10 +1,15 @@
 //! Monitors via `wlr-randr` (wlr-output-management, which Wayfire speaks).
 //!
 //! [`outputs`] parses `wlr-randr --json`; [`apply`] sets one output's mode
-//! and scale for the running session. Wayfire keeps no output store for them,
-//! so [`crate::kanshi::apply`] also saves the layout as a `kanshi` profile.
+//! and scale and saves them to `[output:NAME]` of `wayfire.ini`. Wayfire
+//! reads that section at login, on hotplug and after every edit of the file,
+//! so a change made with `wlr-randr` alone would be lost at the next edit.
+
+use std::io;
 
 use serde::Deserialize;
+
+use crate::wayfire;
 
 /// One video mode of an output.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -30,9 +35,9 @@ impl Mode {
         self.refresh.round() as u32
     }
 
-    /// `1920x1080@60.000Hz`, as `wlr-randr --mode` and `kanshi` take it.
+    /// `1920x1080@60.000Hz`, as `wlr-randr --mode` takes it.
     /// Virtual and nested outputs report no refresh rate; it is left out.
-    pub(crate) fn arg(&self) -> String {
+    fn arg(&self) -> String {
         let size = format!("{}x{}", self.width, self.height);
         if self.refresh > 0.0 {
             format!("{size}@{:.3}Hz", self.refresh)
@@ -40,13 +45,16 @@ impl Mode {
             size
         }
     }
-}
 
-/// Top-left corner of an output in the global layout.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-pub struct Position {
-    pub x: i32,
-    pub y: i32,
+    /// `1920x1080@60000` (mHz), as `wayfire.ini` takes it.
+    fn ini(&self) -> String {
+        let size = format!("{}x{}", self.width, self.height);
+        if self.refresh > 0.0 {
+            format!("{size}@{:.0}", self.refresh * 1000.0)
+        } else {
+            size
+        }
+    }
 }
 
 /// A connected monitor.
@@ -61,12 +69,6 @@ pub struct Output {
     pub modes: Vec<Mode>,
     #[serde(default = "one")]
     pub scale: f64,
-    /// Absent for disabled outputs.
-    #[serde(default)]
-    pub position: Position,
-    /// `normal`, `90`, `flipped-180`, …
-    #[serde(default)]
-    pub transform: String,
 }
 
 fn one() -> f64 {
@@ -138,8 +140,32 @@ pub async fn outputs() -> Result<Vec<Output>, String> {
     parse(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Set `output` to `mode` at `scale`.
+/// `ini` with the mode and scale of `output` saved. The other options of its
+/// section (position, transform, …) are the user's and stay.
+fn saved(ini: &str, output: &str, mode: Mode, scale: f64) -> io::Result<String> {
+    if output.is_empty() || output.contains([']', '#', '\\']) || output.contains(char::is_control) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("unsupported output name {output:?}"),
+        ));
+    }
+    let section = format!("output:{output}");
+    let ini = wayfire::set(ini, &section, "mode", &mode.ini());
+    Ok(wayfire::set(&ini, &section, "scale", &scale.to_string()))
+}
+
+/// Set `output` to `mode` at `scale` now (`wlr-randr` reports a refused
+/// mode), then save it for the next login.
 pub async fn apply(output: &str, mode: Mode, scale: f64) -> Result<(), String> {
+    set_now(output, mode, scale).await?;
+    let output = output.to_owned();
+    tokio::task::spawn_blocking(move || wayfire::edit(|ini| saved(ini, &output, mode, scale)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Applied, but not saved: {e}"))
+}
+
+async fn set_now(output: &str, mode: Mode, scale: f64) -> Result<(), String> {
     let out = tokio::process::Command::new("wlr-randr")
         .args(["--output", output, "--mode", &mode.arg(), "--scale"])
         .arg(format!("{scale:.2}"))
@@ -177,8 +203,6 @@ mod tests {
         assert_eq!(o.name, "eDP-1");
         assert!(o.enabled);
         assert_eq!(o.scale, 1.25);
-        assert_eq!(o.position, Position { x: 0, y: 0 });
-        assert_eq!(o.transform, "normal");
         assert_eq!(o.current_mode().unwrap().hz(), 60);
         assert_eq!(o.resolutions(), vec![(2560, 1600), (1920, 1200)]);
         let hz: Vec<u32> = o.modes_for(2560, 1600).iter().map(Mode::hz).collect();
@@ -187,5 +211,29 @@ mod tests {
         let mut unrated = o.current_mode().unwrap();
         unrated.refresh = 0.0;
         assert_eq!(unrated.arg(), "2560x1600");
+        assert_eq!(unrated.ini(), "2560x1600");
+    }
+
+    #[test]
+    fn saves_mode_and_scale_in_the_output_section() {
+        let mode = Mode {
+            width: 1920,
+            height: 1080,
+            refresh: 59.951,
+            preferred: false,
+            current: true,
+        };
+        let ini = "[idle]\ndpms_timeout = 900\n\n[output:DP-1]\nmode = auto\nposition = 0,0\n";
+        let one = saved(ini, "DP-1", mode, 1.25).unwrap();
+        assert_eq!(
+            one,
+            "[idle]\ndpms_timeout = 900\n\n[output:DP-1]\nmode = 1920x1080@59951\n\
+             position = 0,0\nscale = 1.25\n"
+        );
+        let two = saved(&one, "HDMI-A-1", mode, 1.0).unwrap();
+        assert!(two.starts_with(&one), "{two}");
+        assert!(two.ends_with("[output:HDMI-A-1]\nmode = 1920x1080@59951\nscale = 1\n"));
+        assert_eq!(saved(&two, "DP-1", mode, 1.25).unwrap(), two);
+        assert!(saved(ini, "a]\n[core", mode, 1.0).is_err());
     }
 }

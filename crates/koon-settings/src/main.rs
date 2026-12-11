@@ -1,36 +1,42 @@
 //! koon-settings: the Kōon settings app.
 //!
-//! A regular xdg window (app id `koon-settings`) with a sidebar of six
-//! pages:
+//! A regular xdg window (app id `koon-settings`) with a sidebar of eleven
+//! pages (`--page <id>`):
 //!
-//! 1. **Appearance**: wallpaper (thumbnails of the system and user
-//!    wallpaper folders, a file chooser or a typed path), accent colour,
-//!    glass opacity and animation mode.
-//! 2. **Panel & Notifications**: clock format, top-bar modules, Do Not
-//!    Disturb (live, over `org.koon.Notify`), popup duration and corner.
-//! 3. **Dock**: icon size, wave magnification, intelli-hide and the pinned
-//!    apps (reorder / remove).
-//! 4. **Display & Input**: per-monitor mode and scale (`wlr-randr`),
-//!    keyboard layout, natural scrolling and pointer speed (Wayfire's
-//!    `[input]`, applied at once).
-//! 5. **Network & Bluetooth**: Wi-Fi and Bluetooth switches and devices.
-//! 6. **About**: Kōon OS / koon-shell version, hardware summary, Secure
-//!    Boot key enrolment and project links.
+//! * `network`: Wi-Fi, adapter addresses (NetworkManager) and Bluetooth
+//!   (BlueZ), over the D-Bus services `nmcli` and `bluetoothctl` talk to.
+//! * `display`: per-monitor mode and scale (`wlr-randr`, saved in
+//!   `wayfire.ini`)
+//!   and the night light (`wlsunset`).
+//! * `sound`: output and input device, volume, mute (`wpctl`) and the
+//!   PipeWire buffer size.
+//! * `power`: power profile (TuneD or power-profiles-daemon), brightness and
+//!   the screen-off timeout (Wayfire's `[idle]`).
+//! * `input`: keyboard layout, mouse and touchpad (Wayfire's `[input]`).
+//! * `appearance`: performance mode, wallpaper, light / dark apps, accent,
+//!   glass opacity, animations and the language.
+//! * `panel`: clock, top-bar modules, Do Not Disturb (live, over
+//!   `org.koon.Notify`), popup duration and corner.
+//! * `dock`: icon size, wave magnification, intelli-hide and pinned apps.
+//! * `startup`: apps started by the session's `autostart` script.
+//! * `shortcuts`: the bindings of `wayfire.ini`.
+//! * `about`: versions, hardware, Secure Boot key enrolment, project links.
 //!
 //! Shell settings are written to `~/.config/koon/shell.toml` with
 //! [`config::save_patch`] (comments survive), then
 //! `org.koon.Shell.ReloadConfig` is broadcast so the running panel, dock
 //! and notification centre apply them without a new login. Dock pins go to
 //! the dock's own pins file. Every system call is async; nothing blocks
-//! `update()`.
+//! `update()`. A page loads its data when it is opened ([`App::enter`]), so
+//! the window starts fast on slow machines.
 //!
 //! Single instance: a second `koon-settings` asks the open window (IPC
-//! socket `settings`) to come to the front and exits. `koon-settings
-//! --page <id>` opens (or switches the open window to) one page:
-//! `appearance`, `panel`, `dock`, `display`, `network` or `about`.
+//! socket `settings`) to come to the front (on the page it was given) and
+//! exits.
 
 mod pages;
 mod strings;
+mod system;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -42,16 +48,19 @@ use iced::{Element, Size, Subscription, Task, window};
 use koon_core::anim::{self, Tween, spring};
 use koon_core::config::{self, Accent, Config, ConfigEdit, Motion, NotifyPosition};
 use koon_core::dbus::bluetooth::{self, BluetoothState};
-use koon_core::dbus::network::{self, AccessPoint, NetworkStatus};
+use koon_core::dbus::network::{self, AccessPoint, Link, NetworkStatus};
 use koon_core::dbus::notify_center::{self, CenterState};
 use koon_core::desktop::{self, DesktopEntry};
 use koon_core::display::{self, Output};
 use koon_core::icons::{IconHandle, symbolic};
 use koon_core::keybinds::{self, Keybind};
-use koon_core::setup::{self, Libinput};
+use koon_core::night_light::{self, NightLight};
+use koon_core::setup::{self, Input, Libinput};
 use koon_core::sysinfo::{self, SystemInfo};
 use koon_core::theme;
-use koon_core::{dock_pins, ipc, kanshi, launch};
+use koon_core::{autostart, dock_pins, ipc, launch, perf};
+
+use system::{Level, Power, Sound, SystemMessage};
 
 const IPC_NAME: &str = "settings";
 const APP_ID: &str = "koon-settings";
@@ -63,8 +72,10 @@ const KOFI_URL: &str = "https://ko-fi.com/egehansimarikk";
 const KREOSUS_URL: &str = "https://kreosus.com/egehansimarikk";
 /// Bluetooth discovery runs this long per "Search for devices".
 const SCAN_WINDOW: Duration = Duration::from_secs(30);
-/// Network page refresh while it is shown.
-const NET_REFRESH: Duration = Duration::from_secs(3);
+/// Refresh of the Network, Sound and Power pages while they are shown.
+const REFRESH: Duration = Duration::from_secs(3);
+/// Wi-Fi scan results arrive a few seconds after the request.
+const WIFI_SCAN: Duration = Duration::from_secs(4);
 /// Pin-list icon size.
 const PIN_ICON: u16 = 28;
 /// Popup duration slider range (seconds).
@@ -73,6 +84,8 @@ const TOAST_SECS: (f32, f32) = (3.0, 10.0);
 const ICON_SIZES: (f32, f32) = (36.0, 64.0);
 
 fn main() -> iced::Result {
+    // The wallpaper previews decode full-size images.
+    perf::release_big_buffers();
     koon_core::init_logging();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -92,12 +105,16 @@ fn main() -> iced::Result {
         return Ok(());
     }
 
+    strings::init();
+    let config = Config::load();
+    // Multisampling is wasted work on the GPUs the performance mode is for.
+    let antialiasing = !config.appearance.performance_mode;
     let result = iced::application(
-        move || App::new(page.unwrap_or(Page::Appearance)),
+        move || App::new(page.unwrap_or(Page::Network), config.clone()),
         App::update,
         App::view,
     )
-    .title(strings::WINDOW_TITLE)
+    .title(|_: &App| strings::WINDOW_TITLE.get().to_string())
     .theme(|_: &App| theme::theme())
     .style(theme::window_surface)
     .subscription(App::subscription)
@@ -112,7 +129,7 @@ fn main() -> iced::Result {
         },
         ..Default::default()
     })
-    .antialiasing(true)
+    .antialiasing(antialiasing)
     .run();
     ipc::cleanup(IPC_NAME);
     result
@@ -120,47 +137,64 @@ fn main() -> iced::Result {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    Network,
+    Display,
+    Sound,
+    Power,
+    Input,
     Appearance,
     Panel,
     Dock,
-    Display,
+    Startup,
     Shortcuts,
-    Network,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [
+    pub const ALL: [Page; 11] = [
+        Page::Network,
+        Page::Display,
+        Page::Sound,
+        Page::Power,
+        Page::Input,
         Page::Appearance,
         Page::Panel,
         Page::Dock,
-        Page::Display,
+        Page::Startup,
         Page::Shortcuts,
-        Page::Network,
         Page::About,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
+            Page::Network => strings::PAGE_NETWORK,
+            Page::Display => strings::PAGE_DISPLAY,
+            Page::Sound => strings::PAGE_SOUND,
+            Page::Power => strings::PAGE_POWER,
+            Page::Input => strings::PAGE_INPUT,
             Page::Appearance => strings::PAGE_APPEARANCE,
             Page::Panel => strings::PAGE_PANEL,
             Page::Dock => strings::PAGE_DOCK,
-            Page::Display => strings::PAGE_DISPLAY,
+            Page::Startup => strings::PAGE_STARTUP,
             Page::Shortcuts => strings::PAGE_SHORTCUTS,
-            Page::Network => strings::PAGE_NETWORK,
             Page::About => strings::PAGE_ABOUT,
         }
+        .get()
     }
 
     /// Command-line / IPC id.
     pub fn id(self) -> &'static str {
         match self {
+            Page::Network => "network",
+            Page::Display => "display",
+            Page::Sound => "sound",
+            Page::Power => "power",
+            Page::Input => "input",
             Page::Appearance => "appearance",
             Page::Panel => "panel",
             Page::Dock => "dock",
-            Page::Display => "display",
+            Page::Startup => "startup",
             Page::Shortcuts => "shortcuts",
-            Page::Network => "network",
             Page::About => "about",
         }
     }
@@ -171,12 +205,16 @@ impl Page {
 
     pub fn icon(self) -> &'static [u8] {
         match self {
+            Page::Network => symbolic::WIFI,
+            Page::Display => symbolic::DISPLAY,
+            Page::Sound => symbolic::VOLUME,
+            Page::Power => symbolic::POWER,
+            Page::Input => symbolic::MOUSE,
             Page::Appearance => symbolic::PALETTE,
             Page::Panel => symbolic::BELL,
             Page::Dock => symbolic::APPS,
-            Page::Display => symbolic::DISPLAY,
+            Page::Startup => symbolic::PLAY,
             Page::Shortcuts => symbolic::KEYBOARD,
-            Page::Network => symbolic::WIFI,
             Page::About => symbolic::INFO,
         }
     }
@@ -209,6 +247,7 @@ impl Module {
             Module::Network => strings::MODULE_NETWORK,
             Module::Volume => strings::MODULE_VOLUME,
         }
+        .get()
     }
 
     fn key(self) -> &'static str {
@@ -304,20 +343,24 @@ pub struct NetSnapshot {
     pub has_wifi: bool,
     pub status: Option<NetworkStatus>,
     pub bluetooth: BluetoothState,
+    /// Wired and Wi-Fi adapters with their addresses.
+    pub links: Vec<Link>,
 }
 
 async fn fetch_net() -> NetSnapshot {
-    let (wifi_enabled, has_wifi, status, bluetooth) = futures::join!(
+    let (wifi_enabled, has_wifi, status, bluetooth, links) = futures::join!(
         network::wifi_enabled(),
         network::has_wifi_device(),
         network::status(),
         bluetooth::state(),
+        network::links(),
     );
     NetSnapshot {
         wifi_enabled,
         has_wifi,
         status: Some(status),
         bluetooth,
+        links,
     }
 }
 
@@ -334,6 +377,10 @@ pub enum BtAction {
 pub enum Message {
     /// The wallpaper accent changed ([`koon_core::accent`]).
     WallAccent(u32),
+    /// Light mode turned on or off ([`koon_core::perf`]).
+    Light(bool),
+    /// Sound, Power and Startup pages, night light.
+    System(SystemMessage),
     Page(Page),
     Frame(Instant),
     Ipc(String),
@@ -358,6 +405,10 @@ pub enum Message {
     Glass(f32),
     GlassRelease,
     Motion(Motion),
+    PerformanceMode(bool),
+    DarkLoaded(Option<bool>),
+    Dark(bool),
+    Language(bool),
 
     // Panel & notifications
     Clock24(bool),
@@ -380,7 +431,7 @@ pub enum Message {
     PinRemove(usize),
     PinsSaved(Result<(), String>),
 
-    // Display & input
+    // Display, mouse & keyboard
     Outputs(Result<Vec<Output>, String>),
     OutputResolution(String, (u32, u32)),
     OutputRefresh(String, u32),
@@ -389,10 +440,11 @@ pub enum Message {
     OutputApplied(Result<(), String>),
     Layout(Layout),
     LayoutSaved(Result<PathBuf, String>),
-    LibinputLoaded(Libinput),
-    NaturalScroll(bool),
-    PointerSpeed(f32),
-    PointerRelease,
+    InputLoaded(Input),
+    /// Change the shown pointer settings without saving (slider drag).
+    PointerPreview(Libinput),
+    Pointer(Libinput),
+    PointerSave,
 
     // Shortcuts
     KeybindsLoaded(Vec<Keybind>),
@@ -400,6 +452,7 @@ pub enum Message {
     KeyInput(String),
     KeyCancel,
     KeySave,
+    KeySaved(Result<(), String>),
 
     // Network & Bluetooth
     NetRefresh,
@@ -410,6 +463,8 @@ pub enum Message {
     ApPick(String),
     Password(String),
     WifiConnect,
+    WifiForget(String),
+    WifiForgotten(Result<(), String>),
     WifiResult(Result<(), String>),
     BtPower(bool),
     BtScan,
@@ -440,12 +495,20 @@ pub struct App {
     pub status: Status,
     pub terminal: String,
 
+    /// Light mode is on, whatever the reason.
+    pub light: bool,
+
     pub wallpapers: Vec<Wallpaper>,
     pub wallpapers_loaded: bool,
+    /// A thumbnail is being decoded.
+    pub decoding: bool,
     pub wallpaper: Option<PathBuf>,
     pub wallpaper_input: String,
     /// `zenity` or `kdialog`, whichever is installed.
     pub file_chooser: Option<&'static str>,
+
+    /// Apps prefer their dark style; `None` without `gsettings`.
+    pub dark: Option<bool>,
 
     pub center: Option<CenterState>,
 
@@ -456,9 +519,10 @@ pub struct App {
     pub outputs: Option<Result<Vec<Output>, String>>,
     pub output_choice: HashMap<String, OutputChoice>,
     pub applying_output: Option<String>,
-    /// `kanshi` is installed, so a saved layout is restored.
-    pub has_kanshi: bool,
-    pub layout: Layout,
+    pub night: NightLight,
+    pub has_wlsunset: bool,
+    /// `None` for a layout that is not offered here.
+    pub layout: Option<Layout>,
     pub libinput: Libinput,
 
     pub keybinds: Vec<Keybind>,
@@ -477,29 +541,43 @@ pub struct App {
     pub bt_scan: u64,
     pub bt_scanning: bool,
 
+    pub sound: Sound,
+    pub sound_loaded: bool,
+    pub power: Power,
+    pub power_loaded: bool,
+    /// Levels being applied right now.
+    pub levels_busy: Vec<Level>,
+    /// Bumped with every sound or power change, to drop older snapshots.
+    pub revision: u64,
+
+    pub startup: Vec<autostart::App>,
+    pub startup_query: String,
+
     pub sys: Option<SystemInfo>,
     pub has_ujust: bool,
 }
 
 impl App {
-    fn new(page: Page) -> (Self, Task<Message>) {
-        let config = Config::load();
+    fn new(page: Page, config: Config) -> (Self, Task<Message>) {
         theme::apply(&config.appearance);
         koon_core::accent::init();
         let pins = dock_pins::load().unwrap_or_else(|| config.dock.pinned.clone());
-        let app = App {
+        let mut app = App {
             page,
             page_in: Tween::spring(1.0, spring::SMOOTH),
             terminal: config.terminal.clone(),
             config,
             status: Status::Idle,
+            light: false,
             wallpapers: Vec::new(),
             wallpapers_loaded: false,
+            decoding: false,
             wallpaper: std::env::var_os(setup::WALLPAPER).map(PathBuf::from),
             wallpaper_input: String::new(),
             file_chooser: ["zenity", "kdialog"]
                 .into_iter()
                 .find(|c| launch::find_in_path(c).is_some()),
+            dark: None,
             center: None,
             entries: Arc::default(),
             pin_icons: HashMap::new(),
@@ -507,8 +585,9 @@ impl App {
             outputs: None,
             output_choice: HashMap::new(),
             applying_output: None,
-            has_kanshi: kanshi::installed(),
-            layout: Layout::Us,
+            night: NightLight::default(),
+            has_wlsunset: night_light::installed(),
+            layout: None,
             libinput: Libinput::default(),
             keybinds: Vec::new(),
             key_edit: None,
@@ -521,25 +600,74 @@ impl App {
             bt_busy: Vec::new(),
             bt_scan: 0,
             bt_scanning: false,
+            sound: Sound::default(),
+            sound_loaded: false,
+            power: Power::default(),
+            power_loaded: false,
+            levels_busy: Vec::new(),
+            revision: 0,
+            startup: Vec::new(),
+            startup_query: String::new(),
             sys: None,
             has_ujust: launch::find_in_path("ujust").is_some(),
         };
-        let enter = match page {
-            Page::Network => Task::done(Message::WifiScan),
-            _ => Task::none(),
-        };
-        let tasks = Task::batch([
-            enter,
-            Task::perform(setup::read_environment(), Message::EnvLoaded),
-            Task::perform(setup::list_wallpapers(), Message::WallpapersListed),
-            Task::perform(load_entries(), Message::EntriesLoaded),
-            Task::perform(display::outputs(), Message::Outputs),
-            Task::perform(setup::read_libinput(), Message::LibinputLoaded),
-            Task::perform(keybinds::read(), Message::KeybindsLoaded),
-            Task::perform(fetch_net(), |n| Message::Net(Box::new(n))),
-            Task::perform(sysinfo::gather(), |s| Message::SysInfo(Box::new(s))),
-        ]);
-        (app, tasks)
+        let enter = app.enter(page);
+        (app, enter)
+    }
+
+    /// Load what `page` shows. Data that can't change behind our back is
+    /// loaded only once.
+    fn enter(&mut self, page: Page) -> Task<Message> {
+        let system = |m| Task::done(Message::System(m));
+        match page {
+            Page::Network => Task::batch([
+                Task::done(Message::NetRefresh),
+                Task::done(Message::WifiScan),
+            ]),
+            Page::Display => Task::batch([
+                Task::perform(display::outputs(), Message::Outputs),
+                Task::perform(night_light::read(), |n| {
+                    Message::System(SystemMessage::NightLoaded(n))
+                }),
+            ]),
+            Page::Sound => system(SystemMessage::SoundRefresh),
+            Page::Power => system(SystemMessage::PowerRefresh),
+            Page::Input => Task::perform(setup::read_input(), Message::InputLoaded),
+            Page::Appearance => {
+                let wallpapers = if self.wallpapers_loaded {
+                    self.next_thumbnail()
+                } else {
+                    Task::batch([
+                        Task::perform(setup::read_environment(), Message::EnvLoaded),
+                        Task::perform(setup::list_wallpapers(), Message::WallpapersListed),
+                    ])
+                };
+                Task::batch([
+                    wallpapers,
+                    Task::perform(setup::prefers_dark(), Message::DarkLoaded),
+                ])
+            }
+            Page::Dock => self.load_entries(),
+            Page::Startup => Task::batch([
+                self.load_entries(),
+                Task::perform(autostart::read(), |apps| {
+                    Message::System(SystemMessage::StartupLoaded(apps))
+                }),
+            ]),
+            Page::Shortcuts => Task::perform(keybinds::read(), Message::KeybindsLoaded),
+            Page::About if self.sys.is_none() => {
+                Task::perform(sysinfo::gather(), |s| Message::SysInfo(Box::new(s)))
+            }
+            Page::About | Page::Panel => Task::none(),
+        }
+    }
+
+    fn load_entries(&self) -> Task<Message> {
+        if self.entries.is_empty() {
+            Task::perform(load_entries(), Message::EntriesLoaded)
+        } else {
+            Task::none()
+        }
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -547,11 +675,20 @@ impl App {
             Subscription::run_with(IPC_NAME, ipc::listen).map(Message::Ipc),
             Subscription::run(notify_center::stream).map(Message::Center),
             Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
+            Subscription::run(perf::stream).map(Message::Light),
             window::close_requests().map(Message::CloseRequested),
             anim::frames(self.page_in.is_animating(), Message::Frame),
         ];
-        if self.page == Page::Network {
-            subs.push(iced::time::every(NET_REFRESH).map(|_| Message::NetRefresh));
+        let every = || iced::time::every(REFRESH);
+        match self.page {
+            Page::Network => subs.push(every().map(|_| Message::NetRefresh)),
+            Page::Sound => {
+                subs.push(every().map(|_| Message::System(SystemMessage::SoundRefresh)));
+            }
+            Page::Power => {
+                subs.push(every().map(|_| Message::System(SystemMessage::PowerRefresh)));
+            }
+            _ => {}
         }
         Subscription::batch(subs)
     }
@@ -599,11 +736,16 @@ impl App {
         }
     }
 
-    /// Decode the next missing wallpaper thumbnail (one at a time, so a
-    /// folder of 4K images never decodes all at once).
-    fn next_thumbnail(&self) -> Task<Message> {
+    /// Decode the next missing wallpaper thumbnail (one at a time and only
+    /// while the page is shown, so a folder of 4K images never keeps a slow
+    /// CPU busy in the background).
+    fn next_thumbnail(&mut self) -> Task<Message> {
+        if self.decoding || self.page != Page::Appearance {
+            return Task::none();
+        }
         match self.wallpapers.iter().find(|w| w.thumb.is_none()) {
             Some(w) => {
+                self.decoding = true;
                 let path = w.path.clone();
                 Task::perform(decode_thumbnail(path), |(p, h)| Message::Thumbnail(p, h))
             }
@@ -622,6 +764,12 @@ impl App {
                 theme::set_wall_accent(rgb);
                 Task::none()
             }
+            Message::Light(on) => {
+                anim::set_light(on);
+                self.light = on;
+                Task::none()
+            }
+            Message::System(message) => self.update_system(message),
             Message::Page(page) => {
                 if page == self.page {
                     return Task::none();
@@ -632,17 +780,15 @@ impl App {
                     Task::none()
                 };
                 self.page = page;
-                self.page_in.restart(0.0, 1.0);
-                let enter = match page {
-                    Page::Network => Task::batch([
-                        Task::done(Message::NetRefresh),
-                        Task::done(Message::WifiScan),
-                    ]),
-                    Page::Display => Task::perform(display::outputs(), Message::Outputs),
-                    Page::Shortcuts => Task::perform(keybinds::read(), Message::KeybindsLoaded),
-                    _ => Task::none(),
-                };
-                Task::batch([leave, enter])
+                if !anim::light() {
+                    self.page_in.restart(0.0, 1.0);
+                }
+                let enter = self.enter(page);
+                let top = iced::widget::operation::snap_to(
+                    pages::PAGE_SCROLL,
+                    iced::widget::scrollable::RelativeOffset::START,
+                );
+                Task::batch([leave, enter, top])
             }
             Message::Frame(now) => {
                 self.page_in.tick(now);
@@ -686,13 +832,6 @@ impl App {
                 if let Some(path) = env.get(setup::WALLPAPER).filter(|p| !p.is_empty()) {
                     self.wallpaper = Some(PathBuf::from(path));
                 }
-                if let Some(layout) = env.get(setup::XKB_LAYOUT).and_then(|v| Layout::from_xkb(v)) {
-                    self.layout = layout;
-                } else if let Some(layout) =
-                    Layout::from_xkb(&koon_core::keyboard::layout_label().to_ascii_lowercase())
-                {
-                    self.layout = layout;
-                }
                 Task::none()
             }
             Message::WallpapersListed(paths) => {
@@ -704,6 +843,7 @@ impl App {
                 self.next_thumbnail()
             }
             Message::Thumbnail(path, handle) => {
+                self.decoding = false;
                 match handle {
                     Some(h) => {
                         if let Some(w) = self.wallpapers.iter_mut().find(|w| w.path == path) {
@@ -738,7 +878,11 @@ impl App {
             Message::WallpaperPathSubmit => {
                 let path = PathBuf::from(self.wallpaper_input.trim());
                 if !setup::is_image(&path) {
-                    self.failed(format!("{} is not a PNG or JPEG image", path.display()));
+                    self.failed(format!(
+                        "{}: {}",
+                        path.display(),
+                        strings::NOT_AN_IMAGE.get()
+                    ));
                     return Task::none();
                 }
                 Task::done(Message::PickWallpaper(path))
@@ -778,6 +922,42 @@ impl App {
                     "motion",
                     motion.as_str(),
                 )])
+            }
+            Message::PerformanceMode(on) => {
+                self.config.appearance.performance_mode = on;
+                let edit = ConfigEdit::new("appearance", "performance_mode", on);
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || config::save_patch(&[edit]))
+                            .await
+                            .map_err(|e| e.to_string())??;
+                        // koon-panel does this too when it gets the signal;
+                        // here it also works without a running panel.
+                        perf::sync_compositor().await?;
+                        koon_core::dbus::shell::emit_reload().await
+                    },
+                    Message::Saved,
+                )
+            }
+            Message::DarkLoaded(dark) => {
+                self.dark = dark;
+                Task::none()
+            }
+            Message::Dark(dark) => {
+                self.dark = Some(dark);
+                Task::perform(setup::set_prefers_dark(dark), Message::Saved)
+            }
+            Message::Language(turkish) => {
+                strings::set_turkish(turkish);
+                let locale = if turkish {
+                    "tr_TR.UTF-8"
+                } else {
+                    "en_US.UTF-8"
+                };
+                let vars = vec![(setup::LANG.to_string(), locale.to_string())];
+                Task::perform(setup::write_environment(vars), |r| {
+                    Message::Saved(r.map(|_| ()))
+                })
             }
 
             // -------------------------------------------------------------
@@ -884,7 +1064,7 @@ impl App {
             },
 
             // -------------------------------------------------------------
-            // Display & input
+            // Display, mouse & keyboard
             // -------------------------------------------------------------
             Message::Outputs(result) => {
                 if let Ok(outputs) = &result {
@@ -960,7 +1140,7 @@ impl App {
                 };
                 self.applying_output = Some(name.clone());
                 Task::perform(
-                    async move { kanshi::apply(&name, mode, choice.scale).await },
+                    async move { display::apply(&name, mode, choice.scale).await },
                     Message::OutputApplied,
                 )
             }
@@ -973,7 +1153,7 @@ impl App {
                 Task::perform(display::outputs(), Message::Outputs)
             }
             Message::Layout(layout) => {
-                self.layout = layout;
+                self.layout = Some(layout);
                 let vars = vec![(setup::XKB_LAYOUT.to_string(), layout.xkb().to_string())];
                 Task::perform(setup::write_environment(vars), Message::LayoutSaved)
             }
@@ -984,19 +1164,23 @@ impl App {
                 }
                 Task::none()
             }
-            Message::LibinputLoaded(settings) => {
+            Message::InputLoaded(input) => {
+                self.libinput = input.pointer;
+                let layout = input
+                    .layout
+                    .unwrap_or_else(|| koon_core::keyboard::layout_label().to_ascii_lowercase());
+                self.layout = Layout::from_xkb(&layout);
+                Task::none()
+            }
+            Message::PointerPreview(settings) => {
                 self.libinput = settings;
                 Task::none()
             }
-            Message::NaturalScroll(on) => {
-                self.libinput.natural_scroll = on;
-                Task::perform(setup::set_libinput(self.libinput), Message::Saved)
+            Message::Pointer(settings) => {
+                self.libinput = settings;
+                Task::done(Message::PointerSave)
             }
-            Message::PointerSpeed(speed) => {
-                self.libinput.pointer_speed = speed.clamp(-1.0, 1.0);
-                Task::none()
-            }
-            Message::PointerRelease => {
+            Message::PointerSave => {
                 Task::perform(setup::set_libinput(self.libinput), Message::Saved)
             }
 
@@ -1022,16 +1206,25 @@ impl App {
                 Task::none()
             }
             Message::KeySave => {
-                let Some((i, key)) = self.key_edit.take() else {
+                let Some((i, key)) = &self.key_edit else {
                     return Task::none();
                 };
                 let key = key.trim().to_string();
-                if self.keybinds.get(i).is_some_and(|k| k.key == key) {
+                if self.keybinds.get(*i).is_some_and(|k| k.key == key) {
+                    self.key_edit = None;
                     return Task::none();
                 }
-                let save = Task::perform(keybinds::set_key(i, key), Message::Saved);
-                let reload = Task::perform(keybinds::read(), Message::KeybindsLoaded);
-                save.chain(reload)
+                Task::perform(keybinds::set_key(*i, key), Message::KeySaved)
+            }
+            // A refused key stays in the field, to be corrected.
+            Message::KeySaved(result) => {
+                let reload = if result.is_ok() {
+                    self.key_edit = None;
+                    Task::perform(keybinds::read(), Message::KeybindsLoaded)
+                } else {
+                    Task::none()
+                };
+                Task::batch([Task::done(Message::Saved(result)), reload])
             }
 
             // -------------------------------------------------------------
@@ -1047,13 +1240,31 @@ impl App {
                 Task::perform(network::set_wifi_enabled(on), Message::Done)
                     .chain(Task::done(Message::NetRefresh))
             }
-            Message::WifiScan => Task::perform(
-                async {
-                    network::request_scan().await;
-                    network::access_points().await
-                },
-                Message::AccessPoints,
+            // The known networks at once, then the result of the scan.
+            Message::WifiScan => Task::batch([
+                Task::perform(network::access_points(), Message::AccessPoints),
+                Task::perform(
+                    async {
+                        network::request_scan().await;
+                        tokio::time::sleep(WIFI_SCAN).await;
+                        network::access_points().await
+                    },
+                    Message::AccessPoints,
+                ),
+            ]),
+            Message::WifiForget(ssid) => Task::perform(
+                async move { network::forget(&ssid).await },
+                Message::WifiForgotten,
             ),
+            Message::WifiForgotten(result) => {
+                if let Err(err) = result {
+                    self.failed(err);
+                }
+                Task::batch([
+                    Task::done(Message::NetRefresh),
+                    Task::perform(network::access_points(), Message::AccessPoints),
+                ])
+            }
             Message::AccessPoints(aps) => {
                 self.access_points = aps;
                 Task::none()
@@ -1308,7 +1519,7 @@ async fn choose_file(tool: &'static str) -> Option<PathBuf> {
             cmd.args([
                 "--file-selection",
                 "--title",
-                strings::WALLPAPER,
+                strings::WALLPAPER.get(),
                 "--file-filter",
                 "Images | *.png *.jpg *.jpeg *.PNG *.JPG *.JPEG",
             ]);

@@ -173,8 +173,10 @@ load_environment() {
         line="${line#"${line%%[![:space:]]*}"}"
         [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
         key="${line%%=*}"
-        [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && export "$key=${line#*=}"
+        # Not [A-Za-z]: in a Turkish locale that range has no I.
+        [[ "$key" =~ ^[[:alpha:]_][[:alnum:]_]*$ ]] && export "$key=${line#*=}"
     done <"$1"
+    return 0
 }
 
 if [[ -n "${KOON_WAYFIRE_DIR:-}" ]]; then

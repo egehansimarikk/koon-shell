@@ -40,6 +40,13 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 - **Session:** the desktop entry is now `koon-shell.desktop` (session id `koon-shell`). Log Out sends SIGTERM to Wayfire (`$KOON_WAYFIRE_PID`). The greeter runs in a kiosk Wayfire (`wayfire-greeter.ini`: only `autostart`, no bindings). Your old `~/.config/koon/labwc/environment` (language, wallpaper) is carried over on the first Wayfire login.
 - **Animations:** the launcher card and Quick Settings slide in over 130 ms (ease-out) at full opacity, so there is no ghosting. They close instantly and release keyboard and pointer focus at once. The launcher's selection highlight glides between rows. The dock keeps its hover magnification and launch bounce.
 - **Light mode:** under software rendering (llvmpipe/softpipe, `LIBGL_ALWAYS_SOFTWARE`, no GPU render node) or with the `power-saver` profile, the shell runs its animations on the fast reduced-motion clock and skips the dock's wave and bounce. The panel also switches Wayfire's blur and window animations off, and restores your values afterwards.
+- **Kōon Settings covers the whole system, in English and Turkish.** Eleven pages: `network`, `display`, `sound`, `power`, `input`, `appearance`, `panel`, `dock`, `startup`, `shortcuts`, `about` (ids for `--page`). The language follows `LANG` and can be changed on the Appearance page. A page loads its data only when you open it.
+  - **Power profiles on old laptops:** when TuneD runs, the three profiles are offered even without `/sys/firmware/acpi/platform_profile` (`throughput-performance`, `balanced`, `powersave`). The Power page also has the brightness and the idle time before the screen turns off.
+  - **Sound buffer:** automatic, 256, 512, 1024 (balanced) or 2048 samples (old hardware). It applies at once and stays after a restart. Output, input and microphone level are on the same page.
+  - **Performance / old hardware mode:** one switch on the Appearance page turns Wayfire's blur and window animations off, cuts fades to 1 ms and puts the shell in light mode. Switching it off restores your own values.
+  - **Also new:** night light (temperature, schedule), touchpad and tap-to-click, dark / light app style, startup apps, IP / gateway / DNS of each connection, forgetting a Wi-Fi network.
+- **Monitor settings without `kanshi`:** resolution and scale are saved in `wayfire.ini` ([details](#monitor-layout)).
+- **Fixed:** the session script stopped on start under a Turkish locale.
 - **Known gap:** Wayfire 0.11 has no `ext-workspace-v1`, so the workspace pills stay hidden.
 
 ## What's new in v0.1.6
@@ -153,7 +160,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | `koon-lock` | binary | Session lock screen (`ext-session-lock-v1`) with PAM authentication, one surface per monitor: clock, glass login card, status capsules, media card and a power bar that asks for a second click |
 | `koon-greeter` | binary | greetd login screen with user picker, session picker, layout indicator and power menu |
 | `koon-welcome` | binary | First-login welcome window (a regular window, not a layer surface): language and keyboard layout, shortcut guide, Secure Boot key enrolment, software-centre shortcuts |
-| `koon-settings` | binary | Kōon Settings (a regular window): appearance, panel & notifications, dock, display & input, shortcuts, network & Bluetooth, about. Changes apply live |
+| `koon-settings` | binary | Kōon Settings (a regular window): network & Bluetooth, display & night light, sound, power, mouse & keyboard, appearance, panel & notifications, dock, startup, shortcuts, about. English and Turkish; changes apply live |
 
 ### System integration
 
@@ -162,16 +169,20 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | Network status, Wi-Fi on/off, scanning, connecting | NetworkManager over the system bus (polkit authorises changes) |
 | Bluetooth power, discovery, pairing, paired devices, device battery | BlueZ (`org.bluez`) over the system bus |
 | Battery | UPower (`DisplayDevice`) |
-| Power profile | power-profiles-daemon (`org.freedesktop.UPower.PowerProfiles`, falling back to `net.hadess.PowerProfiles`) |
+| Power profile | power-profiles-daemon (`org.freedesktop.UPower.PowerProfiles`, falling back to `net.hadess.PowerProfiles`), else TuneD (`com.redhat.tuned`, then `tuned-adm`) |
 | Suspend, restart, shut down | systemd-logind (polkit) |
 | Volume, mute, output devices | PipeWire `wpctl`, falling back to PulseAudio `pactl`. PipeWire has no standard D-Bus volume API, so this part doesn't use D-Bus |
+| Sound buffer | `pw-metadata` sets PipeWire's quantum now; `~/.config/pipewire/pipewire.conf.d/99-koon-quantum.conf` keeps it |
+| Night light | `wlsunset`, started from `nightlight` in `[autostart]` of `wayfire.ini` |
+| Startup apps | a marked section at the end of `~/.config/koon/wayfire/autostart`; your own lines stay |
+| App style (dark / light) | `gsettings` (`org.gnome.desktop.interface`) |
 | Brightness | Read from `/sys/class/backlight`, written through logind `Session.SetBrightness`, with `brightnessctl` as fallback. The slider is hidden on machines without a backlight |
 | Media | MPRIS2 (`org.mpris.MediaPlayer2.*`) over the session bus |
 | Notifications | `koon-notify` owns `org.koon.Notify` (always) and `org.freedesktop.Notifications` (or waits in the queue for it). The panel and koon-settings use `org.koon.Notify` for Do Not Disturb, the count and the drawer |
 | Live config reload | `org.koon.Shell.ReloadConfig` signal on the session bus (sent by `koon-settings`), followed by the panel, dock and notification centre |
 | Wallpaper | `koon-settings` writes `KOON_WALLPAPER` to the session's `environment` file and restarts `swaybg` |
-| Monitors | `wlr-randr` (wlr-output-management) applies changes; `~/.config/kanshi/config` and `kanshi` keep them |
-| Natural scrolling, pointer speed | `koon-settings` edits `[input]` of `wayfire.ini` (Wayfire applies it at once) |
+| Monitors | `wlr-randr` (wlr-output-management) applies changes; `[output:NAME]` in `wayfire.ini` keeps them |
+| Pointer and touchpad speed, natural scrolling, tap-to-click | `koon-settings` edits `[input]` of `wayfire.ini` (Wayfire applies it at once) |
 | System tray | StatusNotifierItem: `koon-panel` owns `org.kde.StatusNotifierWatcher` on the session bus; menus come from `com.canonical.dbusmenu` |
 | Language, keyboard layout | `koon-welcome` (language and layout) and `koon-settings` (layout) write `LANG` / `XKB_DEFAULT_LAYOUT` to the session's `environment` file and the layout to `[input] xkb_layout` of `wayfire.ini` (live) |
 | Screen lock | `koon-lock`: `ext-session-lock-v1` + PAM service `koon-lock` |
@@ -207,22 +218,23 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | Mesa (Vulkan or GL) | GPU rendering. Without it, the software renderer (tiny-skia) is used | recommended |
 | `wireplumber` (`wpctl`) or `pulseaudio-utils` (`pactl`) | volume and output devices | recommended |
 | NetworkManager, UPower, systemd-logind | network, battery, power menu, brightness | recommended |
-| `bluez`, `power-profiles-daemon` | Bluetooth and power-mode tiles (hidden or shown as unavailable without them) | optional |
+| `bluez` | Bluetooth (hidden or shown as unavailable without it) | optional |
+| `tuned` or `power-profiles-daemon` | power profiles; `tuned` also covers machines without `platform_profile` | optional |
+| `pipewire` tools (`pw-metadata`) | sound buffer size in `koon-settings` | optional |
+| `gsettings` (glib) and the GNOME desktop schemas | dark / light app style in `koon-settings` | optional |
 | `greetd` | login screen (`koon-greeter`) | optional |
 | `swayidle` | lock after 10 minutes idle and before suspend (runs `koon-lock`) | optional |
-| `wlopm` | switch the outputs off after 15 minutes idle (`wlopm --off "*"`, back on with any input) | optional |
 | `swaybg` | wallpaper | optional |
 | `kitty` (or set `TERMINAL`) | terminal shortcut (`Super+Enter`), `Terminal=true` apps and the bundled Kōon colour config (`assets/kitty/kitty.conf`, copied to `~/.config/kitty/` on first login when missing; JetBrains Mono Nerd Font) | optional |
 | `nautilus` | file manager shortcut (`Super+E`; falls back to `xdg-open ~`) | optional |
 | `grim`, `slurp`, `satty` | `Print`: select a region, then annotate it in satty (without satty the region is saved to `~/Pictures/Screenshots`) | optional |
 | `cliphist`, `wl-clipboard`, and `fuzzel`, `wofi` or `bemenu` | clipboard history on `Super+V` when koon-clip is not installed (autostart runs `wl-paste --watch cliphist store`) | optional |
-| `wlsunset` | night light, started by the autostart (location via `KOON_LATITUDE` / `KOON_LONGITUDE`, default 37.7 / 29.1) | optional |
+| `wlsunset` | night light, set up in `koon-settings` (default location via `KOON_LATITUDE` / `KOON_LONGITUDE`, default 37.7 / 29.1) | optional |
 | [koon-apps](https://github.com/egehansimarikk/koon-apps) | screenshots, clipboard history, replay, panel badges, wallpaper accent ([details](#koon-apps-integration)) | optional |
 | `wl-clipboard` (`wl-copy`) | copying calculator results in the launcher | optional |
 | `brightnessctl` | brightness fallback if logind refuses | optional |
 | `ujust` (Universal Blue based images) | Secure Boot key enrolment in `koon-welcome` and `koon-settings` (the button is disabled without it) | optional |
 | `wlr-randr` | monitor resolution, refresh rate and scale in `koon-settings` | optional |
-| `kanshi` | restoring the monitor layout after a reboot or when a monitor is plugged in | optional |
 | `zenity` or `kdialog` | **Choose file…** for the wallpaper in `koon-settings` (a path can always be typed) | optional |
 | `pciutils` (`lspci`) | graphics card names on the About page (falls back to the vendor) | optional |
 | `bazaar`, `gnome-software` or `plasma-discover` | **Open software centre** in `koon-welcome` (otherwise only the Flathub link is shown) | optional |
@@ -341,11 +353,9 @@ Wayfire does not run XDG autostart, so the session's `autostart` starts `koon-cl
 
 ## Monitor layout
 
-**Apply** on the Display page changes the monitor at once with `wlr-randr`, then saves the whole active layout (mode, position, scale, transform, on/off) to `~/.config/kanshi/config` and reloads or starts `kanshi`. The session's `autostart` starts it at login. Without `kanshi` installed the file is still written.
+**Apply** on the Display page changes the monitor at once with `wlr-randr`, then saves `mode` and `scale` to its `[output:NAME]` section in `~/.config/koon/wayfire/wayfire.ini`. Wayfire reads that section at login and when the monitor is plugged in, so no extra daemon is needed. Other options there (`position`, `transform`, `vrr`) stay as you wrote them.
 
-Only the section between the `koon-settings` marker lines is rewritten, with one profile per set of connected monitors; your own profiles stay. That section sits at the top, so it wins over a hand-written profile for the same monitors.
-
-The default `~/.config/koon/wayfire/autostart` already starts it.
+**Upgrading from `kanshi`:** remove the `kanshi` line from your `~/.config/koon/wayfire/autostart`, otherwise an old profile can override the saved mode at login. Then press **Apply** once.
 
 ## Configuration
 
@@ -361,6 +371,7 @@ lock_command = "koon-lock"
 accent = "auto"                 # auto (wallpaper), sky, indigo, emerald, rose, amber
 glass_opacity = 0.82            # 0.50 – 0.95
 motion = "smooth"               # smooth, fast, reduced
+performance_mode = false        # old hardware: no blur, no window animations
 
 [panel]
 clock_format = "%H:%M"
@@ -480,7 +491,8 @@ modules:
         - NetworkManager
         - upower
         - bluez
-        - power-profiles-daemon
+        - tuned
+        - tuned-ppd
         - papirus-icon-theme
 
   - type: script
@@ -525,7 +537,6 @@ koon-shell/
 │   │   ├── config.rs             # shell.toml (load + comment-preserving edits)
 │   │   ├── state.rs              # Do Not Disturb across logins
 │   │   ├── display.rs            # monitors via wlr-randr
-│   │   ├── kanshi.rs             # saved monitor layouts (kanshi profiles)
 │   │   ├── sysinfo.rs            # OS / CPU / GPU / memory summary
 │   │   ├── ipc.rs                # Unix-socket IPC
 │   │   ├── audio.rs              # volume + output devices (wpctl / pactl)
@@ -539,7 +550,9 @@ koon-shell/
 │   │   ├── setup.rs              # session environment, wallpaper, pointer, welcome flag
 │   │   ├── wayfire.rs            # wayfire.ini editing, log out, light effects
 │   │   ├── keybinds.rs           # wayfire.ini shortcuts (list, rebind)
-│   │   ├── perf.rs               # light mode (software rendering, power-saver)
+│   │   ├── perf.rs               # light mode (software rendering, power-saver, performance mode)
+│   │   ├── night_light.rs        # wlsunset settings in wayfire.ini
+│   │   ├── autostart.rs          # startup apps in the autostart script
 │   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,shell,tray}.rs
 │   ├── koon-panel/src/{main,quick_settings,tray,osd,ctl}.rs
 │   ├── koon-dock/src/main.rs
@@ -548,7 +561,7 @@ koon-shell/
 │   ├── koon-lock/src/main.rs
 │   ├── koon-greeter/src/{main,greetd}.rs
 │   ├── koon-welcome/src/{main,strings}.rs
-│   └── koon-settings/src/{main,pages,strings}.rs
+│   └── koon-settings/src/{main,pages,strings,system}.rs, pages/{sound,power,startup}.rs
 ├── assets/
 │   ├── session/{start-koon-desktop,koon-shell.desktop,koon-welcome.desktop}
 │   ├── applications/koon-settings.desktop
@@ -569,8 +582,9 @@ koon-shell/
 - Notification and album art only load from local files. Images from `http(s)` URLs show a placeholder.
 - The greeter shows the keyboard layout but can't switch it yet. Set the layout with `XKB_DEFAULT_LAYOUT` or `localectl`.
 - The tray menu opens in the top-right corner, not under its icon, and submenus are shown inline (indented). XEmbed tray icons (old X11 apps) aren't supported.
-- UI text is in English, and dates follow the system locale.
-- Kōon Settings changes resolution, refresh rate and scale. Position, rotation and on/off are saved as they are, but have no controls yet.
+- UI text is in English (Kōon Settings is also in Turkish), and dates follow the system locale.
+- Bluetooth pairing has no PIN prompt yet: only devices that pair without a code work.
+- Kōon Settings changes resolution, refresh rate and scale. Position, rotation and on/off have no controls yet; set them in `[output:NAME]` of `wayfire.ini`.
 - While another notification daemon holds `org.freedesktop.Notifications` (e.g. plasmashell when testing nested in KDE), that daemon still shows the popups; koon-notify takes over when it leaves.
 - `Cargo.toml` temporarily pins `winit-core`/`winit-common`. `CLAUDE.md` explains why and when the pin can go.
 

@@ -28,11 +28,14 @@ crates/koon-core      lib: theme + widgets, anim (tweens, frames(), Transform
                       workspaces (ext-workspace-v1), dock pins (`dock_pins`,
                       ~/.config/koon-shell/dock-pins.json), `state` (DND in
                       ~/.local/state/koon-shell/dnd-state.json), `display`
-                      (wlr-randr), `kanshi` (saved layouts), `sysinfo`, `setup` (session env file,
-                      wallpaper, wayfire.ini [input], welcome flag),
+                      (wlr-randr + `[output:NAME]` in wayfire.ini), `sysinfo`,
+                      `setup` (session env file, wallpaper, wayfire.ini [input], welcome flag),
                       `wayfire` (config dir, ini editor, log out, light
                       effects), `keybinds` (wayfire.ini shortcuts),
-                      `perf` (light mode: software rendering/power-saver)
+                      `autostart` (startup apps in the autostart script),
+                      `night_light` (wlsunset, `[autostart] nightlight`),
+                      `perf` (light mode: software rendering/power-saver/
+                      `[appearance].performance_mode`)
 crates/koon-panel     bin (daemon): top bar (+ system tray strip) + Quick
                       Settings / tray-menu popovers + click catcher + OSD
                       surfaces; `--ctl <cmd>` IPC client
@@ -45,7 +48,9 @@ crates/koon-lock      bin: ext-session-lock-v1 lock screen, PAM auth
 crates/koon-greeter   bin: greetd greeter (full-screen Overlay layer surface)
 crates/koon-welcome   bin: first-login welcome window (language/keyboard,
                       shortcuts, Secure Boot MOK enrolment, app store)
-crates/koon-settings  bin: Kōon Settings (sidebar, six pages; `--page <id>`;
+crates/koon-settings  bin: Kōon Settings (sidebar, eleven pages, TR/EN
+                      `strings::Text`; `--page <id>`; sound/power/night/
+                      startup state in `system.rs`;
                       single instance via IPC socket `settings`)
 assets/session/       start-koon-desktop (session script), koon-shell.desktop,
                       koon-welcome.desktop
@@ -168,7 +173,10 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   `dbus::proxy` / `property` / `set_property` helpers rather than new
   connections.
 - Volume uses `wpctl`/`pactl` because PipeWire has no standard D-Bus volume API.
-- UI strings are English for now; keep them in one place per component
+- Power profiles: `dbus::power_profiles` merges power-profiles-daemon and
+  TuneD. With TuneD running all three profiles are always offered (old
+  laptops have no `platform_profile`); never D-Bus-activate PPD next to it.
+- UI strings are English for now (koon-settings: `Text(en, tr)`, both required); keep them in one place per component
   (a `strings` module).
 - Rust edition 2024, MSRV 1.88 (let-chains, `as_chunks`).
 - **Docs are bilingual:** `README.md` (English) and `README.tr.md` (Turkish)
@@ -177,9 +185,10 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 
 ## Gotchas
 
-- `~/.config/kanshi/config` may hold the user's own profiles:
-  `koon_core::kanshi` rewrites only its marked section. kanshi applies a
-  profile only when it names exactly the connected outputs.
+- Every edit of `wayfire.ini` makes Wayfire re-apply its output config, which
+  drops changes made only with `wlr-randr`. `display::apply` therefore also
+  writes `mode` / `scale` to `[output:NAME]`; no kanshi. swayidle only locks
+  (`koon-lock`); the screen-off time is `[idle] dpms_timeout`.
 - koon-apps (separate repo) is optional. `dbus::apps` keeps its own thin
   clients (no `koon-ipc` dependency); a service exists only while its app
   runs, `org.koon.Perf` has no setters, and koon-audio/koon-perf publish a
@@ -191,13 +200,14 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   koon-apps would register there.
 - Wayfire watches `wayfire.ini` and applies edits itself: there is no
   reconfigure command. Edit it only through `koon_core::wayfire` (`set` /
-  `update`, in place, never rename over it or the file watch is lost).
+  `update` / `edit`, flock-locked and in place, never rename over it or the file watch is lost).
   Validate plugin and option names against
   `/usr/share/wayfire/metadata/*.xml`; `keybinds::tests::shipped_config_is_valid`
   checks every shipped binding. Colours are RGBA floats (`#` starts a comment).
 - Light mode (`perf::stream`): every UI component subscribes and calls
-  `anim::set_light`; only the panel calls `wayfire::set_light_effects`
-  (saves the user's blur/animate values in the state dir, restores them).
+  `anim::set_light`. The panel and koon-settings' performance switch
+  (`perf::sync_compositor`) call `wayfire::set_light_effects`, which saves the
+  user's blur/animate values in the state dir and restores them.
   Use `anim::light()` to skip decorative motion, not functional transitions.
 - Full-screen/overlay surfaces (launcher, Quick Settings) never fade: they
   open with `anim::Entrance` (130 ms opaque slide) and close instantly in
@@ -243,6 +253,11 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   `notify_center::stream` (NameOwnerChanged + signals), not polling. DND
   persists in `state::dnd_path()`; `[notify].do_not_disturb` is only the
   first-start default.
+- `autostart` and the PipeWire quantum file: `koon_core::autostart` rewrites
+  only its marked section at the end of the script; `audio::set_quantum`
+  owns `pipewire.conf.d/99-koon-quantum.conf` and removes it on Automatic.
+- The session script runs under the user's locale: use `[[:alpha:]]`, not
+  `[A-Z]` (in `tr_TR` that range misses `I`, and `set -e` ends the session).
 - Media keys call `koon-panel --ctl …` (IPC socket `panel`); without a
   running panel the command is executed directly (no OSD).
 - `koon-lock` is single-instance via the IPC socket `lock`; it stays in the
