@@ -11,6 +11,7 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::Deserialize;
 
@@ -552,6 +553,9 @@ pub fn patch_document(src: &str, edits: &[ConfigEdit]) -> Result<String, String>
 /// so its documented defaults carry over. Blocking: call it from
 /// `tokio::task::spawn_blocking`.
 pub fn save_patch(edits: &[ConfigEdit]) -> Result<PathBuf, String> {
+    // Two changes in quick succession must not start from the same file.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let path = user_path();
     let src = match std::fs::read_to_string(&path) {
         Ok(src) => src,

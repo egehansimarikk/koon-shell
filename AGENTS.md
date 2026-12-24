@@ -192,11 +192,19 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 - Status sources are streams that yield only when what is shown changes:
   `clock::stream(Precision::of(format))` (timerfd), `audio::stream`
   (`pactl subscribe`, polls only without it), `dbus::network::stream` and
-  `dbus::battery::stream` (both on `dbus::watch`). Don't add a timer for any
-  of these. Volume parsing needs untranslated output: spawn through
+  `dbus::battery::stream` (both on `dbus::watch`), `dbus::mpris::stream`
+  (on `dbus::follow`). Don't add a timer for any of these. Volume parsing needs untranslated output: spawn through
   `audio::command`.
 - Bar items are `Panel::capsule`s, `metrics::TARGET_PANEL` (28 px) high;
   Quick Settings buttons are `metrics::TARGET` (36 px).
+- Password UX is shared by koon-lock, koon-greeter and koon-polkit-agent:
+  `widgets::password_entry` / `password_field`, `auth_status` (fixed height:
+  error, Caps Lock, info) and `metrics::DIALOG_WIDTH`. Lock and greeter also
+  share `login_card`, `system_pills` and `session_screen`. Caps Lock is read
+  with `keyboard::caps_lock` at start and on the key, never on a timer.
+- koon-settings: controls are `metrics::TARGET` high (`sized_button`,
+  `switch`, `field_padding` in `pages.rs`). Content that loads late must
+  reserve its space, so nothing moves under the pointer.
 - koon-lock: `#[to_session_message]`; unlock only via `Task::done(Message::UnLock)`
   after a successful PAM check. Never unlock on errors.
 - D-Bus: zbus **5** (kept at one major version with the rest of the tree);

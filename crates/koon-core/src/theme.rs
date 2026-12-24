@@ -232,6 +232,8 @@ pub mod metrics {
     pub const FONT_LG: f32 = 15.0;
     /// Launcher header, page titles.
     pub const FONT_XL: f32 = 20.0;
+    /// Clock of the lock screen and greeter.
+    pub const FONT_DISPLAY: f32 = 64.0;
 
     /// Smallest clickable area in the panel …
     pub const TARGET_PANEL: f32 = 28.0;
@@ -247,6 +249,8 @@ pub mod metrics {
     /// Notification popups: card width and gap to the panel and screen edge.
     pub const TOAST_WIDTH: u32 = 340;
     pub const TOAST_MARGIN: i32 = 12;
+    /// Authentication dialog and the login card of lock screen and greeter.
+    pub const DIALOG_WIDTH: f32 = 420.0;
     /// Width of Quick Settings and the notification drawer.
     pub const POPOVER_WIDTH: u32 = 380;
 }

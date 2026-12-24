@@ -39,10 +39,10 @@ use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
 use koon_core::anim::{self, Easing, Entrance, Shake, Tween};
 use koon_core::config::Config;
-use koon_core::icons::{self, symbolic};
+use koon_core::icons;
 use koon_core::keyboard as kb;
 use koon_core::pam::Secret;
-use koon_core::theme::{self, palette};
+use koon_core::theme::{self, metrics, palette};
 use koon_core::users::{self, UserAccount};
 use koon_core::widgets::{self, PasswordLook, SEMIBOLD, truncate};
 
@@ -51,12 +51,9 @@ use helper::HelperEvent;
 use request::{Category, Outcome, Reply, Request, elide_middle};
 
 /// Width of the dialog card.
-const CARD_WIDTH: f32 = 420.0;
 const CARD_PADDING: f32 = 20.0;
 /// Spinner speed in turns per second.
 const SPIN_SPEED: f32 = 1.1;
-/// The LED follows a Caps Lock press after this long.
-const CAPS_LED_DELAY: Duration = Duration::from_millis(60);
 /// Commands longer than this lose their middle.
 const TARGET_CHARS: usize = 132;
 
@@ -432,7 +429,7 @@ impl App {
                 }
                 Task::none()
             }
-            Message::CapsLock => read_caps(CAPS_LED_DELAY),
+            Message::CapsLock => read_caps(kb::CAPS_LED_DELAY),
             Message::Caps(caps) => {
                 if let Some(caps) = caps {
                     self.caps = caps;
@@ -676,46 +673,23 @@ impl App {
                 header,
                 summary(&d.request, category),
                 account_row(d),
-                column![field, self.status_line(d)].spacing(4),
+                column![
+                    field,
+                    widgets::auth_status(
+                        d.error.as_deref(),
+                        (self.caps && !d.echo()).then_some(strings::CAPS_LOCK),
+                        d.info.as_deref(),
+                    )
+                ]
+                .spacing(4),
                 buttons,
             ]
             .spacing(16),
         )
-        .width(Length::Fixed(CARD_WIDTH))
+        .width(Length::Fixed(metrics::DIALOG_WIDTH))
         .padding(CARD_PADDING)
         .style(theme::dialog_card)
         .into()
-    }
-
-    /// Error, hint or Caps Lock warning; its height is reserved so the card
-    /// doesn't jump.
-    fn status_line<'a>(&self, d: &'a Dialog) -> Element<'a, Message> {
-        let line = |icon, message: &'a str, color| {
-            row![
-                icons::symbolic(icon, 13.0, color),
-                text(truncate(message, 58))
-                    .size(12)
-                    .wrapping(text::Wrapping::None)
-                    .style(theme::text_color(color)),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center)
-            .into()
-        };
-        let content: Element<'a, Message> = if let Some(error) = &d.error {
-            line(symbolic::ALERT, error, palette::DANGER)
-        } else if self.caps && !d.echo() {
-            line(symbolic::ALERT, strings::CAPS_LOCK, palette::WARNING)
-        } else if let Some(info) = &d.info {
-            line(symbolic::INFO, info, palette::TEXT_SECONDARY)
-        } else {
-            Space::new().into()
-        };
-        container(content)
-            .height(Length::Fixed(20.0))
-            .align_y(Alignment::Center)
-            .padding([0, 4])
-            .into()
     }
 }
 
@@ -826,16 +800,7 @@ fn surface_settings() -> NewLayerShellSettings {
 }
 
 fn read_caps(delay: Duration) -> Task<Message> {
-    Task::perform(
-        async move {
-            tokio::time::sleep(delay).await;
-            tokio::task::spawn_blocking(kb::caps_lock_led)
-                .await
-                .ok()
-                .flatten()
-        },
-        Message::Caps,
-    )
+    Task::perform(kb::caps_lock(delay), Message::Caps)
 }
 
 // ---------------------------------------------------------------------------

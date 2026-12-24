@@ -2,15 +2,19 @@
 //!
 //! [`current`] picks the most relevant player (playing beats paused beats
 //! stopped) and reads its track metadata; [`command`] sends transport
-//! commands to it. Poll [`current`] from a subscription tick: players come
-//! and go, so nothing is cached between calls.
+//! commands to it; [`stream`] follows it. Players come and go, so nothing
+//! is cached between calls.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
+use futures::stream::{self, BoxStream};
+use futures::{Stream, StreamExt};
 use zbus::zvariant::{OwnedValue, Value};
+use zbus::{MatchRule, MessageStream};
 
-use super::{proxy, session_bus, static_path};
+use super::{follow, proxy, session_bus, static_path};
 
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PATH: &str = "/org/mpris/MediaPlayer2";
@@ -104,6 +108,32 @@ pub async fn current() -> Option<MediaInfo> {
         }
     }
     best
+}
+
+/// [`current`] now and whenever it changes.
+pub fn stream() -> impl Stream<Item = Option<MediaInfo>> {
+    // A track change comes as several signals.
+    let settle = Duration::from_millis(100);
+    follow("media players", changes(), settle, current, |a, b| a == b)
+}
+
+/// Players appearing, leaving and changing their properties.
+async fn changes() -> zbus::Result<BoxStream<'static, ()>> {
+    let conn = session_bus().await?;
+    let signal = || MatchRule::builder().msg_type(zbus::message::Type::Signal);
+    let players = signal()
+        .interface("org.freedesktop.DBus")?
+        .member("NameOwnerChanged")?
+        .arg0ns(ROOT)?
+        .build();
+    let properties = signal()
+        .interface("org.freedesktop.DBus.Properties")?
+        .member("PropertiesChanged")?
+        .path(PATH)?
+        .build();
+    let players = MessageStream::for_match_rule(players, conn, Some(8)).await?;
+    let properties = MessageStream::for_match_rule(properties, conn, Some(32)).await?;
+    Ok(stream::select(players, properties).map(|_| ()).boxed())
 }
 
 async fn query(player: &str) -> Option<MediaInfo> {

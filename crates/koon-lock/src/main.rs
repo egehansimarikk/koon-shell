@@ -9,7 +9,8 @@
 //! clock and the date at the top; glass status capsules (battery, keyboard layout,
 //! network) in the top-right corner; a centred glass card with the ringed
 //! avatar, the user's name and the password field (show/hide eye, spinner
-//! while PAM checks, Caps Lock warning); the now-playing card and a small
+//! while PAM checks, Caps Lock warning; the same field as in
+//! `koon-polkit-agent`); the now-playing card and a small
 //! power bar (Suspend / Restart / Power Off, each asking for a second
 //! click) at the bottom.
 //!
@@ -18,6 +19,8 @@
 //! password paints the field red, shakes the login card briefly and shows
 //! PAM's message; the right one unlocks. The card rises and scales in when
 //! the lock appears and the password field's focus ring fades in.
+//! Clock, battery, network and media are followed as events; nothing polls
+//! while the screen is locked.
 //! Running `koon-lock` while already locked does nothing.
 
 use std::f32::consts::TAU;
@@ -26,10 +29,11 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Locale};
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::{Space, column, container, row, stack, text};
+use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Event, Length, Subscription, Task, event};
 use iced_sessionlock::to_session_message;
 use koon_core::anim::{self, Easing, Shake, Tween, spring};
+use koon_core::clock::{self, Precision};
 use koon_core::config::{self, Config, LockConfig};
 use koon_core::dbus::battery::{self, Battery};
 use koon_core::dbus::mpris::{self, MediaCommand, MediaInfo};
@@ -38,9 +42,9 @@ use koon_core::dbus::session::{self, SessionAction};
 use koon_core::icons::symbolic;
 use koon_core::keyboard as kb;
 use koon_core::pam::{self, Secret};
-use koon_core::theme::{self, palette};
+use koon_core::theme::{self, metrics, palette};
 use koon_core::users::{self, UserAccount};
-use koon_core::widgets::{self, PasswordLook, truncate};
+use koon_core::widgets::{self, PasswordLook};
 
 mod readiness;
 
@@ -48,9 +52,6 @@ mod readiness;
 const CONFIRM_WINDOW: Duration = Duration::from_secs(4);
 /// Spinner speed in turns per second.
 const SPIN_SPEED: f32 = 1.1;
-/// Width of the login card.
-const CARD_WIDTH: f32 = widgets::PASSWORD_WIDTH + 48.0 + 64.0;
-
 /// UI strings.
 mod strings {
     pub const PASSWORD: &str = "Password";
@@ -62,8 +63,6 @@ mod strings {
     pub const CONFIRM_SUSPEND: &str = "Click again to sleep";
     pub const CONFIRM_REBOOT: &str = "Click again to restart";
     pub const CONFIRM_POWER_OFF: &str = "Click again to power off";
-    pub const OFFLINE: &str = "Offline";
-    pub const WIRED: &str = "Wired";
 }
 
 fn input_id() -> iced::widget::Id {
@@ -95,7 +94,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .subscription(Lock::subscription)
         .settings(iced_sessionlock::Settings {
-            default_text_size: 14.into(),
+            default_text_size: metrics::FONT_MD.into(),
             antialiasing: true,
             ..Default::default()
         })
@@ -108,12 +107,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 enum Message {
     /// The wallpaper accent changed ([`koon_core::accent`]).
     WallAccent(u32),
-    Tick,
+    Clock(DateTime<Local>),
     Frame(Instant),
     Password(String),
     Submit,
     AuthResult(Result<(), String>),
     Typed(Option<String>, bool),
+    /// The Caps Lock key was pressed.
+    CapsLock,
+    Caps(Option<bool>),
+    /// Light mode turned on or off ([`koon_core::perf`]).
+    Light(bool),
+    /// [`CONFIRM_WINDOW`] of a power button may be over.
+    Disarm,
     Escape,
     ToggleReveal,
     Battery(Option<Battery>),
@@ -138,6 +144,7 @@ struct Lock {
     checking: bool,
     error: Option<String>,
     caps: bool,
+    layout: String,
     battery: Option<Battery>,
     network: NetworkStatus,
     media: Option<MediaInfo>,
@@ -145,7 +152,6 @@ struct Lock {
     armed: Option<(SessionAction, Instant)>,
     /// Red tint of the armed power button (0..1).
     arm: Tween,
-    /// Ambient light, 0..1 (a slow sine).
     /// Spinner angle while PAM is checking.
     spin: f32,
     spin_start: Instant,
@@ -173,7 +179,8 @@ impl Lock {
             revealed: false,
             checking: false,
             error: (!pam::available()).then(|| strings::NO_PAM.to_string()),
-            caps: kb::caps_lock_led().unwrap_or(false),
+            caps: false,
+            layout: kb::layout_label(),
             battery: None,
             network: NetworkStatus::Unknown,
             media: None,
@@ -188,9 +195,7 @@ impl Lock {
         };
         let boot = Task::batch([
             iced::widget::operation::focus(input_id()),
-            Task::perform(battery::status(), Message::Battery),
-            Task::perform(network::status(), Message::Network),
-            Task::perform(mpris::current(), Message::Media),
+            Task::perform(kb::caps_lock(Duration::ZERO), Message::Caps),
         ]);
         (lock, boot)
     }
@@ -204,12 +209,23 @@ impl Lock {
         Subscription::batch([
             anim::frames(animating, Message::Frame),
             Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
-            iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
+            Subscription::run(koon_core::perf::stream).map(Message::Light),
+            Subscription::run_with(Precision::of(&self.config.clock_format), |p| {
+                clock::stream(*p)
+            })
+            .map(Message::Clock),
+            Subscription::run(battery::stream).map(Message::Battery),
+            Subscription::run(network::stream).map(Message::Network),
+            Subscription::run(mpris::stream).map(Message::Media),
             event::listen_with(|event, _status, _id| match event {
                 Event::Keyboard(keyboard::Event::KeyPressed {
                     key: Key::Named(Named::Escape),
                     ..
                 }) => Some(Message::Escape),
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: Key::Named(Named::CapsLock),
+                    ..
+                }) => Some(Message::CapsLock),
                 Event::Keyboard(keyboard::Event::KeyPressed {
                     text, modifiers, ..
                 }) => Some(Message::Typed(
@@ -232,28 +248,29 @@ impl Lock {
                 theme::set_wall_accent(rgb);
                 Task::none()
             }
-            Message::Tick => {
-                self.now = Local::now();
-                if let Some(caps) = kb::caps_lock_led() {
+            Message::Clock(now) => {
+                self.now = now;
+                Task::none()
+            }
+            Message::CapsLock => Task::perform(kb::caps_lock(kb::CAPS_LED_DELAY), Message::Caps),
+            Message::Caps(caps) => {
+                if let Some(caps) = caps {
                     self.caps = caps;
                 }
+                Task::none()
+            }
+            Message::Light(on) => {
+                anim::set_light(on);
+                Task::none()
+            }
+            Message::Disarm => {
                 if self
                     .armed
-                    .is_some_and(|(_, since)| since.elapsed() > CONFIRM_WINDOW)
+                    .is_some_and(|(_, since)| since.elapsed() >= CONFIRM_WINDOW)
                 {
                     self.disarm();
                 }
-                // Battery and network every 10 s, media every 2 s.
-                let secs = self.now.timestamp();
-                let mut tasks = Vec::new();
-                if secs % 10 == 0 {
-                    tasks.push(Task::perform(battery::status(), Message::Battery));
-                    tasks.push(Task::perform(network::status(), Message::Network));
-                }
-                if secs % 2 == 0 {
-                    tasks.push(Task::perform(mpris::current(), Message::Media));
-                }
-                Task::batch(tasks)
+                Task::none()
             }
             Message::Frame(now) => {
                 self.open.tick(now);
@@ -367,68 +384,57 @@ impl Lock {
                     }
                     self.armed = Some((action, Instant::now()));
                     self.arm.set(1.0);
-                    iced::widget::operation::focus(input_id())
+                    Task::batch([
+                        Task::perform(tokio::time::sleep(CONFIRM_WINDOW), |()| Message::Disarm),
+                        iced::widget::operation::focus(input_id()),
+                    ])
                 }
             }
             Message::Done(result) => {
                 if let Err(err) = result {
                     log::warn!("{err}");
                 }
-                Task::perform(mpris::current(), Message::Media)
+                Task::none()
             }
             Message::UnLock => Task::none(),
         }
     }
 
     fn view(&self, _id: iced::window::Id) -> Element<'_, Message> {
-        let clock = container(widgets::display_clock(
+        let clock = widgets::display_clock(
             &self.now,
             self.locale,
             &self.config.clock_format,
             &self.config.date_format,
-            80.0,
-        ))
-        .center_x(Length::Fill)
-        .padding(iced::padding::top(56));
+            metrics::FONT_DISPLAY,
+        );
 
         let o = self.open.value();
         let card = anim::transform(self.login_card())
             .scale(anim::lerp(0.96, 1.0, o))
-            .translate(self.shake.offset(), anim::lerp(18.0, 0.0, o));
-        let center = container(card).center(Length::Fill);
+            .translate(self.shake.offset(), anim::lerp(metrics::SPACE_4, 0.0, o));
 
-        let mut bottom = column![].spacing(18).align_x(Alignment::Center);
+        let mut bottom = column![]
+            .spacing(metrics::SPACE_4)
+            .align_x(Alignment::Center);
         if let Some(info) = &self.media {
             bottom = bottom.push(
                 container(widgets::media_card(info, Message::MediaCommand))
-                    .width(Length::Fixed(420.0)),
+                    .width(Length::Fixed(metrics::DIALOG_WIDTH)),
             );
         }
         bottom = bottom.push(self.power_bar());
-        let bottom = container(bottom)
-            .center_x(Length::Fill)
-            .padding(iced::padding::bottom(32));
 
-        let status = container(self.status_bar())
-            .width(Length::Fill)
-            .align_right(Length::Fill)
-            .padding(20);
-
-        widgets::backdrop(
+        widgets::session_screen(
             self.wallpaper.as_deref(),
-            stack![column![clock, center, bottom].height(Length::Fill), status],
+            clock,
+            card.into(),
+            bottom.into(),
+            widgets::system_pills(self.battery, self.layout.clone(), &self.network).into(),
         )
     }
 
     fn login_card(&self) -> Element<'_, Message> {
-        let (name, avatar) = match &self.user {
-            Some(u) => (
-                u.real_name.clone(),
-                widgets::avatar_ringed(u.avatar.as_deref(), u.initial(), 88.0),
-            ),
-            None => (String::new(), widgets::avatar_ringed(None, '?', 88.0)),
-        };
-
         let field = widgets::password_field(
             input_id(),
             if self.checking {
@@ -449,78 +455,16 @@ impl Lock {
             Some(Message::ToggleReveal),
         );
 
-        let mut col = column![
-            avatar,
-            Space::new().height(Length::Fixed(4.0)),
-            text(truncate(&name, 32)).size(19).font(widgets::SEMIBOLD),
-            Space::new().height(Length::Fixed(10.0)),
-            field,
-        ]
-        .spacing(6)
-        .align_x(Alignment::Center);
-
-        // Fixed-height status line so the card doesn't jump.
-        let status: Element<'_, Message> = match (&self.error, self.caps) {
-            (Some(err), _) => text(err.clone())
-                .size(13)
-                .style(theme::text_color(palette::DANGER))
-                .into(),
-            (None, true) => widgets::caps_lock_warning(strings::CAPS_LOCK),
-            (None, false) => Space::new().into(),
-        };
-        col = col.push(
-            container(status)
-                .height(Length::Fixed(30.0))
-                .center_y(Length::Fixed(30.0)),
+        let status = widgets::auth_status(
+            self.error.as_deref(),
+            self.caps.then_some(strings::CAPS_LOCK),
+            None,
         );
-        if self.error.is_some() && self.caps {
-            col = col.push(widgets::caps_lock_warning(strings::CAPS_LOCK));
-        }
-        container(col)
-            .width(Length::Fixed(CARD_WIDTH))
-            .padding(iced::Padding {
-                top: 30.0,
-                right: 32.0,
-                bottom: 18.0,
-                left: 32.0,
-            })
-            .style(theme::login_card)
-            .into()
-    }
-
-    fn status_bar(&self) -> Element<'_, Message> {
-        let mut items = row![].spacing(8).align_y(Alignment::Center);
-        if let Some(bat) = self.battery {
-            let icon = if bat.charging {
-                symbolic::BATTERY_CHARGING
-            } else {
-                symbolic::BATTERY
-            };
-            let color = match bat.percent {
-                _ if bat.charging => palette::SUCCESS,
-                0..=15 => palette::DANGER,
-                16..=30 => palette::WARNING,
-                _ => palette::TEXT,
-            };
-            items = items.push(widgets::glass_pill(
-                icon,
-                format!("{}%", bat.percent),
-                color,
-            ));
-        }
-        items = items.push(widgets::glass_pill(
-            symbolic::KEYBOARD,
-            kb::layout_label(),
-            palette::TEXT,
-        ));
-        if let Some((icon, label, color)) = network_look(&self.network) {
-            items = items.push(widgets::glass_pill(icon, label, color));
-        }
-        items.into()
+        widgets::login_card(self.user.as_ref(), None, field, status)
     }
 
     fn power_bar(&self) -> Element<'_, Message> {
-        let mut bar = row![].spacing(12).align_y(Alignment::Center);
+        let mut bar = row![].spacing(metrics::SPACE_3).align_y(Alignment::Center);
         for (action, icon, confirm) in [
             (
                 SessionAction::Suspend,
@@ -550,38 +494,16 @@ impl Lock {
     }
 }
 
-/// Icon, label and colour of the network capsule (`None`: no
-/// NetworkManager, nothing to say).
-fn network_look(status: &NetworkStatus) -> Option<(&'static [u8], String, iced::Color)> {
-    match status {
-        NetworkStatus::Wifi { ssid, .. } => {
-            Some((symbolic::WIFI, truncate(ssid, 18), palette::TEXT))
-        }
-        NetworkStatus::Wired { .. } => {
-            Some((symbolic::ETHERNET, strings::WIRED.into(), palette::TEXT))
-        }
-        NetworkStatus::Other { name } => {
-            Some((symbolic::ETHERNET, truncate(name, 18), palette::TEXT))
-        }
-        NetworkStatus::Disconnected => Some((
-            symbolic::OFFLINE,
-            strings::OFFLINE.into(),
-            palette::TEXT_SECONDARY,
-        )),
-        NetworkStatus::Unknown => None,
-    }
-}
-
-/// Entrance of the login card: a critically damped spring (~310 ms).
+/// Entrance of the login card: a critically damped spring (~200 ms).
 fn entrance() -> Tween {
     let mut t = Tween::spring(0.0, spring::SMOOTH);
     t.set(1.0);
     t
 }
 
-/// Focus ring fading in slightly after the card.
+/// Focus ring fading in with the card.
 fn glow_in() -> Tween {
-    let mut t = Tween::new(0.0, Duration::from_millis(420), Easing::Smooth);
+    let mut t = Tween::new(0.0, anim::SLOW, Easing::Smooth);
     t.set(1.0);
     t
 }
@@ -607,11 +529,5 @@ mod tests {
             friendly_error("Account locked due to 3 failed logins"),
             "Account locked due to 3 failed logins"
         );
-    }
-
-    #[test]
-    fn network_capsule_is_hidden_without_networkmanager() {
-        assert!(network_look(&NetworkStatus::Unknown).is_none());
-        assert!(network_look(&NetworkStatus::Disconnected).is_some());
     }
 }

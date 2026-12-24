@@ -6,18 +6,17 @@ use super::*;
 use crate::system::SystemMessage as M;
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    let mut list = column![hint(strings::STARTUP_HINT.get())].spacing(8);
+    let mut list = column![hint(strings::STARTUP_HINT.get())].spacing(metrics::SPACE_2);
     if app.startup.is_empty() {
         list = list.push(muted(strings::NO_STARTUP.get()));
     }
     for (i, entry) in app.startup.iter().enumerate() {
-        let mut name = column![text(truncate(&entry.name, 40)).size(13)]
-            .spacing(1)
-            .width(Length::Fill);
+        let mut name =
+            column![text(truncate(&entry.name, 40)).size(metrics::FONT_MD)].width(Length::Fill);
         if entry.command != entry.name {
             name = name.push(
                 text(truncate(&entry.command, 70))
-                    .size(11)
+                    .size(metrics::FONT_XS)
                     .style(theme::text_color(palette::TEXT_MUTED)),
             );
         }
@@ -25,24 +24,28 @@ pub fn view(app: &App) -> Element<'_, Message> {
             name,
             toggler(entry.enabled)
                 .on_toggle(move |on| Message::System(M::StartupToggle(i, on)))
-                .size(18)
+                .size(20)
                 .style(theme::toggler),
             icon_button(symbolic::TRASH, Some(Message::System(M::StartupRemove(i)))),
         ]
-        .spacing(10)
+        .spacing(metrics::SPACE_3)
         .align_y(Alignment::Center);
-        list = list.push(container(line).padding([6, 10]).style(theme::section));
+        list = list.push(
+            container(line)
+                .padding([metrics::SPACE_1, metrics::SPACE_3])
+                .style(theme::section),
+        );
     }
 
     let query = app.startup_query.trim();
     let mut add = column![
         text_input(strings::STARTUP_SEARCH.get(), &app.startup_query)
             .on_input(|q| Message::System(M::StartupQuery(q)))
-            .padding([8, 10])
-            .size(13)
+            .padding(field_padding())
+            .size(metrics::FONT_MD)
             .style(theme::password_input(false)),
     ]
-    .spacing(8);
+    .spacing(metrics::SPACE_2);
     for entry in app.startup_matches() {
         add = add.push(add_row(
             truncate(&entry.name, 40),
@@ -63,16 +66,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
         card(strings::PAGE_STARTUP.get(), list),
         card(strings::STARTUP_ADD.get(), add)
     ]
-    .spacing(16)
+    .spacing(metrics::SPACE_4)
     .into()
 }
 
 fn add_row<'a>(label: String, message: M) -> Element<'a, Message> {
     row![
-        text(label).size(13).width(Length::Fill),
+        text(label).size(metrics::FONT_MD).width(Length::Fill),
         small_button(strings::ADD.get(), Some(Message::System(message))),
     ]
-    .spacing(10)
+    .spacing(metrics::SPACE_3)
     .align_y(Alignment::Center)
     .into()
 }

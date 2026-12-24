@@ -46,6 +46,8 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 - **Panel artık yoklama yapmaz.** Saat, ses, ağ ve pil olaylarla izlenir (`timerfd`, `pactl subscribe`, NetworkManager ve UPower sinyalleri). Önceden her saniye yeniden çizilir ve 3 saniyede bir `wpctl` başlatırdı. `status_interval_secs` yalnızca `pactl` yokken geçerlidir.
 - **Wayfire'da daha az bulanıklık.** `wayfire.ini` yalnızca panelin, dock'un ve başlatıcının arkasını bulanıklaştırır; hiçbir pencere animasyonu 240 ms'den uzun değildir. Var olan `~/.config/koon/wayfire/wayfire.ini` kendi değerlerini korur; uymak için `[blur]` altında `blur_by_default = app_id is "koon-panel" | app_id is "koon-dock" | app_id is "koon-launcher"` yazın.
 - **Başlatıcı ve bildirimler yeniden çizildi.** Başlatıcı varsayılan olarak 600×480 (önceden 720×540; `[launcher]` ile hâlâ ayarlanır) ve ekranın üstünden %28 aşağıdadır. Bir sonuç, fareyle ancak işaretçi hareket edince seçilir. Bildirim baloncukları 340 px genişliğinde, metinleri kadar yüksek ve panelin 12 px altındadır; süre çubuğu kaldırıldı, bekleyen baloncuk artık saniyede on kez yeniden çizilmez. Çekmece içeriği kadar yüksektir.
+- **Tek parola formu.** Kilit ekranı, giriş ekranı ve kimlik doğrulama penceresi aynı 420 px kartı, parola alanını ve durum satırını (hata, Caps Lock, PAM soruları) kullanır. Saat 64 px'tir. Kilit ekranı saati, pili, ağı ve medya oynatıcılarını her saniye yoklamak yerine olaylarla izler.
+- **Kōon Ayarları:** bulanıklık için bir anahtar, kendi vurgu renginiz için bir alan, 36 px denetimler ve satırın herhangi bir yerine tıklayınca değişen anahtarlar. Görünüm, panel ve dock değişiklikleri çalışan kabuğa anında yansır; art arda yapılan değişiklikler artık birbirini ezmez. Görünüm sayfasında vurgu rengi, cam ve animasyonlar başta gelir; duvar kâğıdı önizlemeleri yüklenirken sayfa artık kaymaz.
 
 ## v0.1.11’deki yenilikler
 
@@ -219,7 +221,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | Parlaklık | `/sys/class/backlight`'tan okunur, logind `Session.SetBrightness` ile yazılır (yedek: `brightnessctl`). Arka ışığı olmayan makinelerde kaydırıcı gizlenir |
 | Medya | MPRIS2 (`org.mpris.MediaPlayer2.*`), oturum D-Bus'ı |
 | Bildirimler | `koon-notify`, `org.koon.Notify` adını her zaman alır; `org.freedesktop.Notifications` adını da alır ya da onun için sırada bekler. Panel ve koon-settings Rahatsız Etme, sayaç ve çekmece için `org.koon.Notify` kullanır |
-| Canlı yapılandırma yenileme | Oturum D-Bus'ında `org.koon.Shell.ReloadConfig` sinyali (`koon-settings` gönderir); panel, dock ve bildirim merkezi dinler |
+| Canlı yapılandırma yenileme | Oturum D-Bus'ında `org.koon.Shell.ReloadConfig` sinyali (`koon-settings` gönderir); panel, dock, başlatıcı ve bildirim merkezi dinler |
 | Duvar kağıdı | `koon-settings`, oturumun `environment` dosyasına `KOON_WALLPAPER` yazar ve `swaybg`'yi yeniden başlatır |
 | Monitörler | Değişiklikleri `wlr-randr` (wlr-output-management) uygular; `wayfire.ini` içindeki `[output:AD]` kalıcı kılar |
 | Fare ve dokunmatik yüzey hızı, doğal kaydırma, dokunarak tıklama | `koon-settings`, `wayfire.ini` dosyasının `[input]` bölümünü düzenler (Wayfire hemen uygular) |

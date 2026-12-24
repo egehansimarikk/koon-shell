@@ -31,6 +31,7 @@ use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
 use koon_core::anim::{self, Easing, Shake, Tween, spring};
+use koon_core::clock::{self, Precision};
 use koon_core::config::{self, Config, GreeterConfig};
 use koon_core::dbus::battery::{self, Battery};
 use koon_core::dbus::network::{self, NetworkStatus};
@@ -38,10 +39,12 @@ use koon_core::dbus::session::{self, SessionAction};
 use koon_core::icons::{self, symbolic};
 use koon_core::keyboard as kb;
 use koon_core::sessions::{self, Session};
-use koon_core::theme::{self, palette};
+use koon_core::theme::{self, metrics, palette};
 use koon_core::users::{self, UserAccount};
-use koon_core::widgets::{self, PasswordLook, SEMIBOLD, truncate};
+use koon_core::widgets::{self, PasswordLook, truncate};
 
+/// Width of the open session list.
+const SESSIONS_WIDTH: f32 = 360.0;
 /// Spinner speed in turns per second (greetd busy).
 const SPIN_SPEED: f32 = 1.1;
 
@@ -50,10 +53,12 @@ use greetd::Step;
 /// UI strings.
 mod strings {
     pub const PASSWORD: &str = "Password";
+    pub const ANSWER: &str = "Answer";
     pub const USERNAME: &str = "User name";
     pub const CAPS_LOCK: &str = "Caps Lock is on";
     pub const CHECKING: &str = "Logging in…";
     pub const SESSION: &str = "Session";
+    pub const NO_USERNAME: &str = "Enter a user name";
     pub const NO_SESSIONS: &str = "No Wayland sessions installed";
 }
 
@@ -87,7 +92,7 @@ fn main() -> Result<(), iced_layershell::Error> {
             start_mode: StartMode::Active,
             ..Default::default()
         },
-        default_text_size: 14.into(),
+        default_text_size: metrics::FONT_MD.into(),
         antialiasing: true,
         ..Default::default()
     })
@@ -99,9 +104,10 @@ type SharedClient = Arc<Mutex<Option<greetd::Client>>>;
 #[to_layer_message]
 #[derive(Debug, Clone)]
 enum Message {
-    Tick,
+    Clock(DateTime<Local>),
     Frame(Instant),
-    Status(Option<Battery>, NetworkStatus),
+    Battery(Option<Battery>),
+    Network(NetworkStatus),
     SelectUser(usize),
     Username(String),
     Input(String),
@@ -109,6 +115,9 @@ enum Message {
     Step(Result<Step, String>),
     Started(Result<(), String>),
     Typed(Option<String>, bool),
+    /// The Caps Lock key was pressed.
+    CapsLock,
+    Caps(Option<bool>),
     Escape,
     ToggleReveal,
     ToggleSessions,
@@ -194,7 +203,7 @@ impl Greeter {
             phase: Phase::Idle,
             error: None,
             notes: Vec::new(),
-            caps: kb::caps_lock_led().unwrap_or(false),
+            caps: false,
             layout: kb::layout_label(),
             battery: None,
             network: NetworkStatus::Unknown,
@@ -206,7 +215,7 @@ impl Greeter {
                 t
             },
             glow: {
-                let mut t = Tween::new(0.0, Duration::from_millis(420), Easing::Smooth);
+                let mut t = Tween::new(0.0, anim::SLOW, Easing::Smooth);
                 t.set(1.0);
                 t
             },
@@ -221,7 +230,7 @@ impl Greeter {
         }
         let boot = Task::batch([
             iced::widget::operation::focus(input_id()),
-            Task::perform(fetch_status(), |(b, n)| Message::Status(b, n)),
+            Task::perform(kb::caps_lock(Duration::ZERO), Message::Caps),
         ]);
         (greeter, boot)
     }
@@ -233,12 +242,21 @@ impl Greeter {
             || self.busy();
         Subscription::batch([
             anim::frames(animating, Message::Frame),
-            iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
+            Subscription::run_with(Precision::of(&self.config.clock_format), |p| {
+                clock::stream(*p)
+            })
+            .map(Message::Clock),
+            Subscription::run(battery::stream).map(Message::Battery),
+            Subscription::run(network::stream).map(Message::Network),
             event::listen_with(|event, _status, _id| match event {
                 Event::Keyboard(keyboard::Event::KeyPressed {
                     key: Key::Named(Named::Escape),
                     ..
                 }) => Some(Message::Escape),
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: Key::Named(Named::CapsLock),
+                    ..
+                }) => Some(Message::CapsLock),
                 Event::Keyboard(keyboard::Event::KeyPressed {
                     text, modifiers, ..
                 }) => Some(Message::Typed(
@@ -263,13 +281,14 @@ impl Greeter {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Tick => {
-                self.now = Local::now();
-                if let Some(caps) = kb::caps_lock_led() {
+            Message::Clock(now) => {
+                self.now = now;
+                Task::none()
+            }
+            Message::CapsLock => Task::perform(kb::caps_lock(kb::CAPS_LED_DELAY), Message::Caps),
+            Message::Caps(caps) => {
+                if let Some(caps) = caps {
                     self.caps = caps;
-                }
-                if self.now.timestamp() % 10 == 0 {
-                    return Task::perform(fetch_status(), |(b, n)| Message::Status(b, n));
                 }
                 Task::none()
             }
@@ -287,8 +306,11 @@ impl Greeter {
                 self.revealed = !self.revealed;
                 iced::widget::operation::focus(input_id())
             }
-            Message::Status(battery, network) => {
+            Message::Battery(battery) => {
                 self.battery = battery;
+                Task::none()
+            }
+            Message::Network(network) => {
                 self.network = network;
                 Task::none()
             }
@@ -419,7 +441,7 @@ impl Greeter {
             return Task::none();
         }
         let Some(user) = self.username() else {
-            self.error = Some("Enter a user name".into());
+            self.error = Some(strings::NO_USERNAME.into());
             return Task::none();
         };
         let answer = std::mem::take(&mut self.input);
@@ -485,148 +507,94 @@ impl Greeter {
     // -----------------------------------------------------------------------
 
     fn view(&self) -> Element<'_, Message> {
-        let top = row![Space::new().width(Length::Fill), self.status_bar()]
-            .padding(20)
-            .align_y(Alignment::Center);
-        let o = self.open.value();
-        let card = anim::transform(self.login_box())
-            .scale(anim::lerp(0.96, 1.0, o))
-            .translate(self.shake.offset(), anim::lerp(18.0, 0.0, o));
-        let center = container(card).center(Length::Fill);
-        let bottom = container(self.session_picker())
-            .center_x(Length::Fill)
-            .padding(iced::padding::bottom(36));
-        widgets::backdrop(
-            self.wallpaper.as_deref(),
-            column![top, center, bottom].height(Length::Fill),
-        )
-    }
-
-    fn login_box(&self) -> Element<'_, Message> {
-        let clock = widgets::clock_header(
+        let clock = widgets::display_clock(
             &self.now,
             self.locale,
             &self.config.clock_format,
             &self.config.date_format,
-            88.0,
+            metrics::FONT_DISPLAY,
         );
+        let o = self.open.value();
+        let card = anim::transform(self.login_card())
+            .scale(anim::lerp(0.96, 1.0, o))
+            .translate(self.shake.offset(), anim::lerp(metrics::SPACE_4, 0.0, o));
+        widgets::session_screen(
+            self.wallpaper.as_deref(),
+            clock,
+            card.into(),
+            self.session_picker(),
+            self.status_bar(),
+        )
+    }
 
-        let mut col = column![clock, Space::new().height(Length::Fixed(24.0))]
-            .spacing(8)
-            .align_x(Alignment::Center);
-
-        match self.users.get(self.user) {
-            Some(u) => {
-                col = col.push(widgets::avatar(u.avatar.as_deref(), u.initial(), 88.0));
-                col = col.push(text(u.real_name.clone()).size(18).font(SEMIBOLD));
-                if self.users.len() > 1 {
-                    col = col.push(self.user_strip());
-                }
-            }
-            None => {
-                col = col.push(widgets::avatar(None, '?', 88.0));
-                col = col.push(
-                    text_input(strings::USERNAME, &self.manual_user)
-                        .on_input(Message::Username)
-                        .padding([10, 14])
-                        .size(15)
-                        .width(Length::Fixed(widgets::PASSWORD_WIDTH))
-                        .style(theme::password_input(false)),
-                );
-            }
-        }
-
-        col = col.push(Space::new().height(Length::Fixed(4.0)));
-
-        let (placeholder, secret): (String, bool) = match &self.phase {
-            Phase::Prompt { message, secret } => (truncate(message, 40), *secret),
-            Phase::Busy | Phase::Idle => (strings::PASSWORD.into(), true),
+    fn login_card(&self) -> Element<'_, Message> {
+        let user = self.users.get(self.user);
+        let extra = match user {
+            Some(_) => (self.users.len() > 1).then(|| self.user_strip()),
+            None => Some(
+                text_input(strings::USERNAME, &self.manual_user)
+                    .on_input(Message::Username)
+                    .padding([10.0, metrics::SPACE_3])
+                    .size(metrics::FONT_LG)
+                    .width(Length::Fill)
+                    .style(theme::password_input(false))
+                    .into(),
+            ),
         };
-        if secret {
-            // The prompt question itself is shown on the status line below.
-            col = col.push(widgets::password_field(
-                input_id(),
-                match &self.phase {
-                    Phase::Busy => strings::CHECKING,
-                    _ => strings::PASSWORD,
-                },
-                &self.input,
-                PasswordLook {
-                    error: self.error.is_some(),
-                    busy: self.busy(),
-                    focus: self.glow.value(),
-                    revealed: self.revealed,
-                    spin: self.spin,
-                },
-                Message::Input,
-                Message::Submit,
-                Some(Message::ToggleReveal),
-            ));
-        } else {
-            col = col.push(
-                text_input(&placeholder, &self.input)
-                    .id(input_id())
-                    .on_input(Message::Input)
-                    .on_submit(Message::Submit)
-                    .padding([12, 16])
-                    .size(15)
-                    .width(Length::Fixed(widgets::PASSWORD_WIDTH + 48.0))
-                    .style(theme::password_input(self.error.is_some())),
-            );
-        }
-
-        // Status line: error > prompt question > PAM notes > Caps Lock.
-        let line: Element<'_, Message> = if let Some(err) = &self.error {
-            text(truncate(err, 80))
-                .size(13)
-                .color(palette::DANGER)
-                .into()
-        } else if let Phase::Prompt { message, .. } = &self.phase {
-            text(truncate(message, 80))
-                .size(13)
-                .color(palette::TEXT_SECONDARY)
-                .into()
-        } else if let Some(note) = self.notes.last() {
-            text(truncate(note, 80))
-                .size(13)
-                .color(palette::TEXT_SECONDARY)
-                .into()
-        } else if self.caps {
-            widgets::caps_lock_warning(strings::CAPS_LOCK)
-        } else {
-            Space::new().into()
+        // An extra question of PAM (a one-time code, a new password) is
+        // shown on the status line below the field.
+        let (question, secret) = match &self.phase {
+            Phase::Prompt { message, secret } => (Some(message.as_str()), *secret),
+            Phase::Busy | Phase::Idle => (None, true),
         };
-        col = col.push(
-            container(line)
-                .height(Length::Fixed(28.0))
-                .center_y(Length::Fixed(28.0)),
+        let field = widgets::password_field(
+            input_id(),
+            match &self.phase {
+                Phase::Busy => strings::CHECKING,
+                Phase::Prompt { secret: false, .. } => strings::ANSWER,
+                _ => strings::PASSWORD,
+            },
+            &self.input,
+            PasswordLook {
+                error: self.error.is_some(),
+                busy: self.busy(),
+                focus: self.glow.value(),
+                revealed: self.revealed || !secret,
+                spin: self.spin,
+            },
+            Message::Input,
+            Message::Submit,
+            secret.then_some(Message::ToggleReveal),
         );
-        if self.caps && (self.error.is_some() || !matches!(self.phase, Phase::Idle)) {
-            col = col.push(widgets::caps_lock_warning(strings::CAPS_LOCK));
-        }
-        col.into()
+        // Caps Lock doesn't hide a question that waits for an answer.
+        let status = widgets::auth_status(
+            self.error.as_deref(),
+            (self.caps && secret && question.is_none()).then_some(strings::CAPS_LOCK),
+            question.or(self.notes.last().map(String::as_str)),
+        );
+        widgets::login_card(user, extra, field, status)
     }
 
     /// Small avatars to switch between accounts.
     fn user_strip(&self) -> Element<'_, Message> {
-        let mut strip = row![].spacing(10).align_y(Alignment::Center);
+        let mut strip = row![].spacing(metrics::SPACE_2).align_y(Alignment::Center);
         for (i, u) in self.users.iter().enumerate().take(8) {
             strip = strip.push(
                 button(
                     column![
                         widgets::avatar(u.avatar.as_deref(), u.initial(), 32.0),
-                        text(truncate(&u.name, 10))
-                            .size(11)
-                            .color(if i == self.user {
+                        text(truncate(&u.name, 10)).size(metrics::FONT_XS).color(
+                            if i == self.user {
                                 palette::TEXT
                             } else {
                                 palette::TEXT_MUTED
-                            }),
+                            }
+                        ),
                     ]
-                    .spacing(4)
+                    .spacing(metrics::SPACE_1)
                     .align_x(Alignment::Center),
                 )
-                .padding([6, 8])
+                .padding(metrics::SPACE_2)
                 .style(theme::list_row(i == self.user))
                 .on_press(Message::SelectUser(i)),
             );
@@ -644,19 +612,23 @@ impl Greeter {
             symbolic::CHEVRON_RIGHT
         };
         let header = button(
-            row![
-                icons::symbolic(symbolic::SETTINGS, 14.0, palette::TEXT_SECONDARY),
-                text(strings::SESSION)
-                    .size(12)
-                    .color(palette::TEXT_SECONDARY),
-                text(current.name.clone()).size(13),
-                icons::symbolic(chevron, 12.0, palette::TEXT_SECONDARY),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
+            container(
+                row![
+                    icons::symbolic(symbolic::SETTINGS, 16.0, palette::TEXT_SECONDARY),
+                    text(strings::SESSION)
+                        .size(metrics::FONT_SM)
+                        .color(palette::TEXT_SECONDARY),
+                    text(current.name.clone()).size(metrics::FONT_MD),
+                    icons::symbolic(chevron, 14.0, palette::TEXT_SECONDARY),
+                ]
+                .spacing(metrics::SPACE_2)
+                .align_y(Alignment::Center),
+            )
+            .center_y(Length::Fill),
         )
-        .padding([8, 14])
-        .style(theme::round_button)
+        .height(Length::Fixed(metrics::TARGET))
+        .padding([0.0, metrics::SPACE_4])
+        .style(theme::glass_button(0.0))
         .on_press(Message::ToggleSessions);
 
         if !self.sessions_open {
@@ -674,85 +646,54 @@ impl Greeter {
                     row![
                         mark,
                         column![
-                            text(s.name.clone()).size(13),
+                            text(s.name.clone()).size(metrics::FONT_MD),
                             text(truncate(s.comment.as_deref().unwrap_or(&s.exec), 48))
-                                .size(11)
+                                .size(metrics::FONT_XS)
                                 .color(palette::TEXT_MUTED),
                         ]
                     ]
-                    .spacing(10)
+                    .spacing(metrics::SPACE_3)
                     .align_y(Alignment::Center),
                 )
                 .width(Length::Fill)
-                .padding([6, 10])
+                .padding([metrics::SPACE_1, metrics::SPACE_3])
                 .style(theme::list_row(i == self.session))
                 .on_press(Message::SelectSession(i)),
             );
         }
         let card = widgets::popover_card(
             scrollable(list)
+                .direction(widgets::thin_scrollbar())
                 .height(Length::Shrink)
                 .style(theme::thin_scrollable),
         )
-        .padding(8)
-        .width(Length::Fixed(360.0))
+        .padding(metrics::SPACE_1)
+        .width(Length::Fixed(SESSIONS_WIDTH))
         .max_height(320);
         column![card, header]
-            .spacing(10)
+            .spacing(metrics::SPACE_2)
             .align_x(Alignment::Center)
             .into()
     }
 
     fn status_bar(&self) -> Element<'_, Message> {
-        let mut items = row![].spacing(8).align_y(Alignment::Center);
-        let (net_icon, net_color) = match &self.network {
-            NetworkStatus::Wifi { .. } => (symbolic::WIFI, palette::TEXT),
-            NetworkStatus::Wired { .. } | NetworkStatus::Other { .. } => {
-                (symbolic::ETHERNET, palette::TEXT)
-            }
-            NetworkStatus::Disconnected => (symbolic::OFFLINE, palette::WARNING),
-            NetworkStatus::Unknown => (symbolic::OFFLINE, palette::TEXT_MUTED),
-        };
-        items = items.push(widgets::status_pill(
-            net_icon,
-            truncate(&self.network.label(), 20),
-            net_color,
-        ));
-        if let Some(bat) = self.battery {
-            let icon = if bat.charging {
-                symbolic::BATTERY_CHARGING
-            } else {
-                symbolic::BATTERY
-            };
-            items = items.push(widgets::status_pill(
-                icon,
-                format!("{}%", bat.percent),
-                palette::TEXT,
-            ));
-        }
-        items = items.push(widgets::status_pill(
-            symbolic::KEYBOARD,
-            self.layout.clone(),
-            palette::TEXT,
-        ));
+        let mut items = widgets::system_pills(self.battery, self.layout.clone(), &self.network);
         for (action, icon) in [
             (SessionAction::Suspend, symbolic::SUSPEND),
             (SessionAction::Reboot, symbolic::RESTART),
             (SessionAction::PowerOff, symbolic::POWER),
         ] {
             items = items.push(
-                button(icons::symbolic(icon, 15.0, palette::TEXT))
-                    .padding(8)
-                    .style(theme::round_button)
+                button(container(icons::symbolic(icon, 16.0, palette::TEXT)).center(Length::Fill))
+                    .width(Length::Fixed(metrics::TARGET))
+                    .height(Length::Fixed(metrics::TARGET))
+                    .padding(0)
+                    .style(theme::glass_button(0.0))
                     .on_press(Message::Power(action)),
             );
         }
         items.into()
     }
-}
-
-async fn fetch_status() -> (Option<Battery>, NetworkStatus) {
-    futures::join!(battery::status(), network::status())
 }
 
 /// Last user and session, remembered between logins (best effort: the

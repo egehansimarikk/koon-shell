@@ -19,9 +19,12 @@ use iced::widget::{
 use iced::{Alignment, ContentFit, Element, Font, Length, font, widget};
 
 use crate::anim;
+use crate::dbus::battery::Battery;
 use crate::dbus::mpris::{MediaCommand, MediaInfo, PlaybackStatus};
+use crate::dbus::network::NetworkStatus;
 use crate::icons::{self, symbolic};
 use crate::theme::{self, metrics, palette};
+use crate::users::UserAccount;
 
 type Paragraph = <iced::Renderer as core_text::Renderer>::Paragraph;
 
@@ -300,7 +303,7 @@ pub fn toggle_tile<'a, M: Clone + 'a>(
 /// Height of a [`slider_row`].
 pub const SLIDER_ROW_HEIGHT: f32 = 36.0;
 /// Height of its slider, and so of the handle.
-const SLIDER_HEIGHT: f32 = 24.0;
+pub const SLIDER_HEIGHT: f32 = 24.0;
 
 /// Animation state of a [`slider_row`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -379,30 +382,6 @@ pub fn progress<'a, M: 'a>(fraction: f32, girth: f32) -> Element<'a, M> {
         .girth(Length::Fixed(girth))
         .style(theme::progress)
         .into()
-}
-
-/// Big typographic clock with the localised date underneath.
-pub fn clock_header<'a, M: 'a>(
-    now: &DateTime<Local>,
-    locale: Locale,
-    time_format: &str,
-    date_format: &str,
-    time_size: f32,
-) -> Element<'a, M> {
-    column![
-        tabular(
-            &now.format(time_format).to_string(),
-            time_size,
-            SEMIBOLD,
-            palette::TEXT
-        ),
-        text(now.format_localized(date_format, locale).to_string())
-            .size((time_size / 4.5).max(14.0))
-            .style(theme::text_color(palette::TEXT_SECONDARY)),
-    ]
-    .spacing(0)
-    .align_x(Alignment::Center)
-    .into()
 }
 
 /// The picture at `path`, read once per process and decoded by content:
@@ -592,9 +571,6 @@ pub fn backdrop<'a, M: 'a>(
     }
 }
 
-/// Width of the password field on the lock screen and greeter.
-pub const PASSWORD_WIDTH: f32 = 320.0;
-
 /// Animation and state of a [`password_field`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PasswordLook {
@@ -611,7 +587,7 @@ pub struct PasswordLook {
 }
 
 /// Height of a [`password_entry`].
-pub const PASSWORD_HEIGHT: f32 = 42.0;
+pub const PASSWORD_HEIGHT: f32 = 40.0;
 
 /// The framed password input shared by the lock screen, the greeter and the
 /// polkit dialog: `look.focus` fades the frame into the accent, `look.error`
@@ -630,8 +606,8 @@ pub fn password_entry<'a, M: Clone + 'a>(
     let mut input = text_input(placeholder, value)
         .id(id)
         .secure(!look.revealed)
-        .padding([10, 14])
-        .size(15)
+        .padding([0.0, metrics::SPACE_3])
+        .size(metrics::FONT_LG)
         .width(Length::Fill)
         .style(theme::bare_input);
     if !look.busy {
@@ -647,16 +623,16 @@ pub fn password_entry<'a, M: Clone + 'a>(
         inner = inner.push(
             button(
                 container(icons::symbolic(eye, 16.0, palette::TEXT_SECONDARY))
-                    .center(Length::Fixed(36.0)),
+                    .center(Length::Fixed(metrics::TARGET)),
             )
             .padding(0)
             .style(theme::ghost_button)
             .on_press(on_reveal),
         );
-        inner = inner.push(Space::new().width(Length::Fixed(2.0)));
     }
+    // The eye button keeps the same 2 px to all three edges.
     container(inner)
-        .padding(1)
+        .padding(2)
         .height(Length::Fixed(PASSWORD_HEIGHT))
         .align_y(Alignment::Center)
         .style(theme::field_frame(look.focus, look.error))
@@ -682,7 +658,7 @@ pub fn password_field<'a, M: Clone + 'a>(
         on_submit.clone(),
         on_reveal,
     )
-    .width(Length::Fixed(PASSWORD_WIDTH));
+    .width(Length::Fill);
     let glyph = if look.busy {
         icons::symbolic_rotated(symbolic::SPINNER, 18.0, palette::accent(), look.spin)
     } else {
@@ -693,13 +669,13 @@ pub fn password_field<'a, M: Clone + 'a>(
         };
         icons::symbolic(symbolic::ARROW_RIGHT, 16.0, color)
     };
-    let submit = button(container(glyph).center(Length::Fixed(40.0)))
+    let submit = button(container(glyph).center(Length::Fixed(PASSWORD_HEIGHT)))
         .padding(0)
         .style(theme::round_accent_button)
         .on_press_maybe((!look.busy && !value.is_empty()).then_some(on_submit));
     row![field, submit]
-        .spacing(8)
-        .width(Length::Fixed(PASSWORD_WIDTH + 48.0))
+        .spacing(metrics::SPACE_2)
+        .width(Length::Fill)
         .align_y(Alignment::Center)
         .into()
 }
@@ -755,7 +731,7 @@ pub fn display_clock<'a, M: 'a>(
             palette::TEXT
         ),
         text(now.format_localized(date_format, locale).to_string())
-            .size((time_size / 4.6).max(14.0))
+            .size(metrics::FONT_LG)
             .style(theme::text_color(palette::TEXT_SECONDARY)),
     ]
     .spacing(2)
@@ -787,16 +763,17 @@ pub fn glass_pill<'a, M: 'a>(
 ) -> Element<'a, M> {
     container(
         row![
-            icons::symbolic(icon, 15.0, color),
+            icons::symbolic(icon, 16.0, color),
             text(label)
-                .size(13)
-                .font(SEMIBOLD)
+                .size(metrics::FONT_SM)
+                .font(MEDIUM)
                 .style(theme::text_color(color))
         ]
-        .spacing(8)
+        .spacing(metrics::SPACE_2)
         .align_y(Alignment::Center),
     )
-    .padding([6, 12])
+    .center_y(Length::Fixed(metrics::TARGET_PANEL))
+    .padding([0.0, metrics::SPACE_3])
     .style(theme::glass_pill)
     .into()
 }
@@ -826,8 +803,8 @@ pub fn glass_action<'a, M: Clone + 'a>(
     anim::press(
         button(
             container(content)
-                .center_y(Length::Fixed(40.0))
-                .padding([0, 12]),
+                .center_y(Length::Fixed(metrics::TARGET))
+                .padding([0.0, metrics::SPACE_3]),
         )
         .padding(0)
         .style(theme::glass_button(armed))
@@ -836,24 +813,169 @@ pub fn glass_action<'a, M: Clone + 'a>(
     .into()
 }
 
-/// "Caps Lock is on" warning chip.
-pub fn caps_lock_warning<'a, M: 'a>(label: &'a str) -> Element<'a, M> {
+/// The line below a password field: the error, else that Caps Lock is on,
+/// else `info`. An error keeps the Caps Lock note, its likely cause. The
+/// height is reserved, so nothing jumps.
+pub fn auth_status<'a, M: 'a>(
+    error: Option<&str>,
+    caps_lock: Option<&str>,
+    info: Option<&str>,
+) -> Element<'a, M> {
+    let (icon, message, color) = match (error, caps_lock, info) {
+        (Some(error), None, _) => (symbolic::ALERT, truncate(error, 58), palette::DANGER),
+        (Some(error), Some(caps), _) => (
+            symbolic::ALERT,
+            format!("{} · {caps}", truncate(error, 36)),
+            palette::DANGER,
+        ),
+        (None, Some(caps), _) => (symbolic::ALERT, caps.to_string(), palette::WARNING),
+        (None, None, Some(info)) => (symbolic::INFO, truncate(info, 58), palette::TEXT_SECONDARY),
+        (None, None, None) => {
+            return Space::new()
+                .height(Length::Fixed(AUTH_STATUS_HEIGHT))
+                .into();
+        }
+    };
     container(
         row![
-            icons::symbolic(symbolic::ALERT, 13.0, palette::WARNING),
-            text(label).size(12)
+            icons::symbolic(icon, 14.0, color),
+            text(message)
+                .size(metrics::FONT_SM)
+                .wrapping(text::Wrapping::None)
+                .style(theme::text_color(color)),
         ]
-        .spacing(8)
+        .spacing(metrics::SPACE_2)
         .align_y(Alignment::Center),
     )
-    .padding([4, 12])
-    .style(theme::warning_pill)
+    .height(Length::Fixed(AUTH_STATUS_HEIGHT))
+    .align_y(Alignment::Center)
+    .padding([0.0, metrics::SPACE_1])
     .into()
+}
+
+/// Height of [`auth_status`].
+pub const AUTH_STATUS_HEIGHT: f32 = 20.0;
+
+/// The centred card of the lock screen and greeter: who logs in, `extra`
+/// (other accounts), the password `field` and its [`auth_status`].
+pub fn login_card<'a, M: 'a>(
+    user: Option<&UserAccount>,
+    extra: Option<Element<'a, M>>,
+    field: impl Into<Element<'a, M>>,
+    status: Element<'a, M>,
+) -> Element<'a, M> {
+    const AVATAR: f32 = 80.0;
+    let mut content = column![match user {
+        Some(u) => avatar_ringed(u.avatar.as_deref(), u.initial(), AVATAR),
+        None => avatar_ringed(None, '?', AVATAR),
+    }]
+    .spacing(metrics::SPACE_4)
+    .align_x(Alignment::Center);
+    if let Some(u) = user {
+        content = content.push(
+            text(truncate(&u.real_name, 32))
+                .size(metrics::FONT_XL)
+                .font(SEMIBOLD),
+        );
+    }
+    if let Some(extra) = extra {
+        content = content.push(extra);
+    }
+    content = content.push(
+        column![field.into(), container(status).width(Length::Fill)].spacing(metrics::SPACE_1),
+    );
+    container(content)
+        .width(Length::Fixed(metrics::DIALOG_WIDTH))
+        .padding(iced::Padding {
+            top: metrics::SPACE_6,
+            right: metrics::SPACE_6,
+            bottom: metrics::SPACE_4,
+            left: metrics::SPACE_6,
+        })
+        .style(theme::login_card)
+        .into()
+}
+
+/// Battery, keyboard layout and network as [`glass_pill`]s (lock screen and
+/// greeter). Unknown ones are left out.
+pub fn system_pills<'a, M: 'a>(
+    battery: Option<Battery>,
+    layout: String,
+    network: &NetworkStatus,
+) -> widget::Row<'a, M> {
+    let mut pills = row![].spacing(metrics::SPACE_2).align_y(Alignment::Center);
+    if let Some(bat) = battery {
+        let color = match bat.percent {
+            _ if bat.charging => palette::SUCCESS,
+            0..=15 => palette::DANGER,
+            16..=30 => palette::WARNING,
+            _ => palette::TEXT,
+        };
+        pills = pills.push(glass_pill(
+            symbolic::battery(bat.percent, bat.charging),
+            format!("{}%", bat.percent),
+            color,
+        ));
+    }
+    pills = pills.push(glass_pill(symbolic::KEYBOARD, layout, palette::TEXT));
+    if let Some((icon, color)) = network_look(network) {
+        pills = pills.push(glass_pill(icon, truncate(&network.label(), 18), color));
+    }
+    pills
+}
+
+/// Icon and colour of the network pill (`None`: no NetworkManager, nothing
+/// to say).
+fn network_look(status: &NetworkStatus) -> Option<(&'static [u8], iced::Color)> {
+    match status {
+        NetworkStatus::Wifi { strength, .. } => Some((symbolic::wifi(*strength), palette::TEXT)),
+        NetworkStatus::Wired { .. } | NetworkStatus::Other { .. } => {
+            Some((symbolic::ETHERNET, palette::TEXT))
+        }
+        NetworkStatus::Disconnected => Some((symbolic::OFFLINE, palette::TEXT_SECONDARY)),
+        NetworkStatus::Unknown => None,
+    }
+}
+
+/// Lock screen and greeter: the clock at the top, the login card in the
+/// centre, `bottom` and the status pills in the top right corner, each in
+/// its own layer so that none moves another.
+pub fn session_screen<'a, M: 'a>(
+    wallpaper: Option<&Path>,
+    clock: Element<'a, M>,
+    card: Element<'a, M>,
+    bottom: Element<'a, M>,
+    status: Element<'a, M>,
+) -> Element<'a, M> {
+    backdrop(
+        wallpaper,
+        stack![
+            container(clock)
+                .center_x(Length::Fill)
+                .padding(iced::padding::top(56)),
+            container(card).center(Length::Fill),
+            container(bottom)
+                .center_x(Length::Fill)
+                .align_bottom(Length::Fill)
+                .padding(iced::padding::bottom(metrics::SPACE_6)),
+            container(status)
+                .align_right(Length::Fill)
+                .padding(metrics::SPACE_4),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_pill_is_hidden_without_networkmanager() {
+        assert!(network_look(&NetworkStatus::Unknown).is_none());
+        assert!(network_look(&NetworkStatus::Disconnected).is_some());
+    }
 
     #[test]
     fn text_is_cut_to_the_lines_there_are() {

@@ -46,6 +46,8 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 - **The panel no longer polls.** Clock, volume, network and battery are followed as events (`timerfd`, `pactl subscribe`, NetworkManager and UPower signals). It used to redraw every second and start `wpctl` every 3 seconds. `status_interval_secs` only matters without `pactl`.
 - **Less blur in Wayfire.** `wayfire.ini` blurs only behind the panel, dock and launcher, and no window animation is longer than 240 ms. An existing `~/.config/koon/wayfire/wayfire.ini` keeps its values; to follow, set `blur_by_default = app_id is "koon-panel" | app_id is "koon-dock" | app_id is "koon-launcher"` under `[blur]`.
 - **Launcher and notifications redrawn.** The launcher is 600×480 by default (was 720×540; `[launcher]` still sets it) and sits 28 % from the top. A result is only selected by the mouse once the pointer moves. Notification popups are 340 px wide and as tall as their text, 12 px below the panel; the timeout bar is gone, so a waiting popup no longer redraws ten times a second. The drawer is as tall as its content.
+- **One password form.** Lock screen, login screen and the authentication dialog share the same 420 px card, password field and status line (error, Caps Lock, questions from PAM). The clock is 64 px. The lock screen follows clock, battery, network and media players as events instead of polling every second.
+- **Kōon Settings:** a switch for the blur, a field for your own accent colour, 36 px controls, and switches that react to a click anywhere in their row. Appearance, panel and dock changes reach the running shell at once; changes made in quick succession no longer overwrite each other. Accent, glass and animations come first on the Appearance page, and wallpaper previews no longer move the page while they load.
 
 ## What's new in v0.1.11
 
@@ -219,7 +221,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | Brightness | Read from `/sys/class/backlight`, written through logind `Session.SetBrightness`, with `brightnessctl` as fallback. The slider is hidden on machines without a backlight |
 | Media | MPRIS2 (`org.mpris.MediaPlayer2.*`) over the session bus |
 | Notifications | `koon-notify` owns `org.koon.Notify` (always) and `org.freedesktop.Notifications` (or waits in the queue for it). The panel and koon-settings use `org.koon.Notify` for Do Not Disturb, the count and the drawer |
-| Live config reload | `org.koon.Shell.ReloadConfig` signal on the session bus (sent by `koon-settings`), followed by the panel, dock and notification centre |
+| Live config reload | `org.koon.Shell.ReloadConfig` signal on the session bus (sent by `koon-settings`), followed by the panel, dock, launcher and notification centre |
 | Wallpaper | `koon-settings` writes `KOON_WALLPAPER` to the session's `environment` file and restarts `swaybg` |
 | Monitors | `wlr-randr` (wlr-output-management) applies changes; `[output:NAME]` in `wayfire.ini` keeps them |
 | Pointer and touchpad speed, natural scrolling, tap-to-click | `koon-settings` edits `[input]` of `wayfire.ini` (Wayfire applies it at once) |

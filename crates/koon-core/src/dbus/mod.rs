@@ -123,11 +123,27 @@ where
     T: Clone + Send + 'static,
     F: Future<Output = T> + Send + 'static,
 {
+    follow(service, changes(service, path), settle, query, same)
+}
+
+/// [`watch`] with the `changes` to query after given as a stream; `what`
+/// names it in the log.
+pub(crate) fn follow<T, F>(
+    what: &'static str,
+    changes: impl Future<Output = zbus::Result<BoxStream<'static, ()>>> + Send + 'static,
+    settle: Duration,
+    query: fn() -> F,
+    same: fn(&T, &T) -> bool,
+) -> impl Stream<Item = T>
+where
+    T: Clone + Send + 'static,
+    F: Future<Output = T> + Send + 'static,
+{
     iced::stream::channel(4, async move |mut output| {
-        let mut changes = match changes(service, path).await {
+        let mut changes = match changes.await {
             Ok(changes) => changes,
             Err(err) => {
-                log::warn!("cannot follow {service}: {err}");
+                log::warn!("cannot follow {what}: {err}");
                 stream::empty().boxed()
             }
         };
