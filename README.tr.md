@@ -33,6 +33,16 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## v0.1.10’daki yenilikler
+
+Kōon OS Fedora imajına `polkit-kde` paketini ekleyin. Debian, Ubuntu veya PikaOS üzerinde `polkit-kde-agent-1` paketini kurun. Oturum açıldığında `koon-polkit-agent`, önce `pgrep` (procps) ile çalışan bir aracı olup olmadığını denetler. Ardından sırasıyla KDE, LXQt, GNOME ve MATE aracılarını arar. Her biri için `PATH` ve dağıtıma özgü dizinleri kontrol eder. Seçilen programı veya uyarıları görmek için `$XDG_RUNTIME_DIR/koon-desktop.log` (veya `$KOON_LOG`) dosyasında `[koon-polkit]` ifadesini arayın.
+
+**Mevcut kurulumlar** — `${XDG_CONFIG_HOME:-$HOME/.config}/koon/wayfire/wayfire.ini` dosyasının `[autostart]` bölümünde yalnızca eski `polkit = for a in ...` satırını aşağıdaki satırla değiştirin. Kendi aracınızı zaten başlatıyorsanız özel komutunuzu koruyun. Oturumu kapatıp yeniden açın.
+
+```ini
+polkit = exec "${KOON_POLKIT_AGENT:-koon-polkit-agent}"
+```
+
 ## v0.1.9’daki yenilikler
 
 Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem yapılmadığında, askıya almadan önce ve `loginctl lock-session` çağrıldığında `swayidle -w`, `koon-lock --wait-locked` komutunu çalıştırır. Komut yalnızca Wayfire kilidi onayladığında başarılı olur. Hata veya dört saniyelik zaman aşımı günlüğe kaydedilir ve komut sıfırdan farklı bir kodla çıkar. Logind bekleme süresi dolduğunda sistemi yine de askıya alabilir. Elle çalıştırılan `koon-lock`, kilit açılana kadar ön planda kalır.
@@ -233,6 +243,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | `gsettings` (glib) ve GNOME masaüstü şemaları | `koon-settings` içinde koyu / açık uygulama stili | isteğe bağlı |
 | `greetd` | giriş ekranı (`koon-greeter`) | isteğe bağlı |
 | `swayidle` | Boştayken, askıya almadan önce ve logind üzerinden `koon-lock --wait-locked` ile kilitleme | otomatik kilitleme için gerekli |
+| `polkit-kde` + `procps-ng` (Fedora) veya `polkit-kde-agent-1` + `procps` (Debian/Ubuntu) | Grafik arayüzde Polkit kimlik doğrulaması ve aracı tespiti | önerilir |
 | `swaybg` | duvar kâğıdı | isteğe bağlı |
 | `kitty` (veya `TERMINAL` değişkeni) | terminal kısayolu (`Super+Enter`), `Terminal=true` uygulamalar ve Kōon renklerindeki hazır yapılandırma (`assets/kitty/kitty.conf`; yoksa ilk girişte `~/.config/kitty/` altına kopyalanır; JetBrains Mono Nerd Font) | isteğe bağlı |
 | `nautilus` | dosya yöneticisi kısayolu (`Super+E`; yoksa `xdg-open ~`) | isteğe bağlı |
@@ -478,9 +489,9 @@ Betikten Rahatsız Etme: `busctl --user call org.koon.Notify /org/koon/Notify or
 Yeni sürüm yayınlamak için:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.9"
-git tag v0.1.9
-git push origin v0.1.9
+# Cargo.toml → [workspace.package] version = "0.1.10"
+git tag v0.1.10
+git push origin v0.1.10
 ```
 
 Kōon OS imajının `recipe.yml` dosyasında (BlueBuild) kullanım:
@@ -494,6 +505,8 @@ modules:
         - greetd
         - swaybg
         - swayidle
+        - polkit-kde
+        - procps-ng
         - kitty
         - nautilus
         - wireplumber
@@ -507,7 +520,7 @@ modules:
   - type: script
     snippets:
       # Tekrarlanabilir imajlar için "latest" yerine sabit bir etiket kullanın:
-      #   .../releases/download/v0.1.9/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.10/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz

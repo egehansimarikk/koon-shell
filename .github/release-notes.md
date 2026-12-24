@@ -1,14 +1,22 @@
-## Kōon Shell v0.1.9
+## Kōon Shell v0.1.10
 
-Install **`swayidle` with logind support** for automatic locking. After ten minutes idle, before suspend and on `loginctl lock-session`, `swayidle -w` runs `koon-lock --wait-locked`. It returns success only after compositor confirmation. Failure or a four-second timeout is logged and returns a nonzero status. Logind can still suspend when its delay expires. Manual `koon-lock` stays in the foreground until unlock.
+Include `polkit-kde` in the Kōon OS Fedora image. On Debian, Ubuntu or PikaOS, install `polkit-kde-agent-1`. At login, `koon-polkit-agent` checks for a running agent with `pgrep` (procps), then looks for KDE, LXQt, GNOME and MATE in that order. It checks `PATH` and distribution-specific directories for each agent. Look for `[koon-polkit]` in `$XDG_RUNTIME_DIR/koon-desktop.log` (or `$KOON_LOG`) for the selected executable or a warning.
 
-**Upgrade from v0.1.8** — In `${XDG_CONFIG_HOME:-$HOME/.config}/koon/wayfire/autostart`, replace only the block from `# Idle handling` through its closing `fi` with the block from `# Idle locking` through `fi` in `/usr/share/koon-shell/wayfire/autostart` (adjust the install prefix if needed). Keep your other entries and any custom timeout. Log out and back in.
+**Existing installations** — In `${XDG_CONFIG_HOME:-$HOME/.config}/koon/wayfire/wayfire.ini`, replace only the old `polkit = for a in ...` line under `[autostart]` with the line below. Keep any custom agent command instead if you already manage one. Log out and back in.
+
+```ini
+polkit = exec "${KOON_POLKIT_AGENT:-koon-polkit-agent}"
+```
 
 ### Türkçe özet
 
-Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem yapılmadığında, askıya almadan önce ve `loginctl lock-session` çağrıldığında `swayidle -w`, `koon-lock --wait-locked` komutunu çalıştırır. Komut yalnızca Wayfire kilidi onayladığında başarılı olur. Hata veya dört saniyelik zaman aşımı günlüğe kaydedilir ve komut sıfırdan farklı bir kodla çıkar. Logind bekleme süresi dolduğunda sistemi yine de askıya alabilir. Elle çalıştırılan `koon-lock`, kilit açılana kadar ön planda kalır.
+Kōon OS Fedora imajına `polkit-kde` paketini ekleyin. Debian, Ubuntu veya PikaOS üzerinde `polkit-kde-agent-1` paketini kurun. Oturum açıldığında `koon-polkit-agent`, önce `pgrep` (procps) ile çalışan bir aracı olup olmadığını denetler. Ardından sırasıyla KDE, LXQt, GNOME ve MATE aracılarını arar. Her biri için `PATH` ve dağıtıma özgü dizinleri kontrol eder. Seçilen programı veya uyarıları görmek için `$XDG_RUNTIME_DIR/koon-desktop.log` (veya `$KOON_LOG`) dosyasında `[koon-polkit]` ifadesini arayın.
 
-**v0.1.8’den yükseltme** — `${XDG_CONFIG_HOME:-$HOME/.config}/koon/wayfire/autostart` dosyasında yalnızca `# Idle handling` ile başlayıp `fi` ile biten bölümü, `/usr/share/koon-shell/wayfire/autostart` dosyasındaki `# Idle locking` ile başlayıp `fi` ile biten bölümle değiştirin (kurulum dizininiz farklıysa yolu uyarlayın). Diğer girdilerinizi ve özel zaman aşımı ayarınızı koruyun. Oturumu kapatıp yeniden açın.
+**Mevcut kurulumlar** — `${XDG_CONFIG_HOME:-$HOME/.config}/koon/wayfire/wayfire.ini` dosyasının `[autostart]` bölümünde yalnızca eski `polkit = for a in ...` satırını aşağıdaki satırla değiştirin. Kendi aracınızı zaten başlatıyorsanız özel komutunuzu koruyun. Oturumu kapatıp yeniden açın.
+
+```ini
+polkit = exec "${KOON_POLKIT_AGENT:-koon-polkit-agent}"
+```
 
 ### Install
 

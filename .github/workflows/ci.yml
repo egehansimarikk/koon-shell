@@ -62,6 +62,7 @@ jobs:
         run: |
           bash -n assets/session/start-koon-desktop scripts/install.sh
           sh -n assets/wayfire/autostart
+          sh -n assets/session/koon-polkit-agent
       - name: Validate INI and TOML
         # Plugin names, options and key codes of wayfire.ini are checked by
         # `cargo test` (keybinds::tests::shipped_config_is_valid); this only

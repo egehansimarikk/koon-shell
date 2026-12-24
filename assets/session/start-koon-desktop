@@ -230,6 +230,7 @@ fi
 log "config: $config_dir  share: $KOON_SHARE  log: $KOON_LOG"
 export KOON_WAYFIRE_CONFIG_DIR="$config_dir"
 export KOON_SESSION_SCRIPT="$self"
+export KOON_POLKIT_AGENT="$script_dir/koon-polkit-agent"
 # This shell becomes Wayfire below, so its PID is the compositor's.
 export KOON_WAYFIRE_PID=$$
 

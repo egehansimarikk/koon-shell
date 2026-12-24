@@ -33,6 +33,16 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## What's new in v0.1.10
+
+Include `polkit-kde` in the Kōon OS Fedora image. On Debian, Ubuntu or PikaOS, install `polkit-kde-agent-1`. At login, `koon-polkit-agent` checks for a running agent with `pgrep` (procps), then looks for KDE, LXQt, GNOME and MATE in that order. It checks `PATH` and distribution-specific directories for each agent. Look for `[koon-polkit]` in `$XDG_RUNTIME_DIR/koon-desktop.log` (or `$KOON_LOG`) for the selected executable or a warning.
+
+**Existing installations** — In `${XDG_CONFIG_HOME:-$HOME/.config}/koon/wayfire/wayfire.ini`, replace only the old `polkit = for a in ...` line under `[autostart]` with the line below. Keep any custom agent command instead if you already manage one. Log out and back in.
+
+```ini
+polkit = exec "${KOON_POLKIT_AGENT:-koon-polkit-agent}"
+```
+
 ## What's new in v0.1.9
 
 Install **`swayidle` with logind support** for automatic locking. After ten minutes idle, before suspend and on `loginctl lock-session`, `swayidle -w` runs `koon-lock --wait-locked`. It returns success only after compositor confirmation. Failure or a four-second timeout is logged and returns a nonzero status. Logind can still suspend when its delay expires. Manual `koon-lock` stays in the foreground until unlock.
@@ -233,6 +243,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | `gsettings` (glib) and the GNOME desktop schemas | dark / light app style in `koon-settings` | optional |
 | `greetd` | login screen (`koon-greeter`) | optional |
 | `swayidle` | Idle, pre-suspend and logind locking via `koon-lock --wait-locked` | required for automatic locking |
+| `polkit-kde` + `procps-ng` (Fedora) or `polkit-kde-agent-1` + `procps` (Debian/Ubuntu) | Graphical Polkit authentication and agent detection | recommended |
 | `swaybg` | wallpaper | optional |
 | `kitty` (or set `TERMINAL`) | terminal shortcut (`Super+Enter`), `Terminal=true` apps and the bundled Kōon colour config (`assets/kitty/kitty.conf`, copied to `~/.config/kitty/` on first login when missing; JetBrains Mono Nerd Font) | optional |
 | `nautilus` | file manager shortcut (`Super+E`; falls back to `xdg-open ~`) | optional |
@@ -478,9 +489,9 @@ Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests
 To release:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.9"
-git tag v0.1.9
-git push origin v0.1.9
+# Cargo.toml → [workspace.package] version = "0.1.10"
+git tag v0.1.10
+git push origin v0.1.10
 ```
 
 In the Kōon OS image's `recipe.yml` (BlueBuild):
@@ -494,6 +505,8 @@ modules:
         - greetd
         - swaybg
         - swayidle
+        - polkit-kde
+        - procps-ng
         - kitty
         - nautilus
         - wireplumber
@@ -507,7 +520,7 @@ modules:
   - type: script
     snippets:
       # Pin a tag instead of "latest" for reproducible images:
-      #   .../releases/download/v0.1.9/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.10/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz
