@@ -38,6 +38,9 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 - **Kōon'un kendi yönetici penceresi.** `koon-polkit-agent` artık Kōon tasarımlı bir polkit kimlik doğrulama aracısı: ne çalışacağını, hangi programın istediğini ve kimin onayladığını gösterir; parola alanında göster/gizle düğmesi, Enter/Esc desteği, açık hata iletileri, tek kullanımlık kod ve parmak izi yönlendirmeleri vardır. `polkit-kde` ve `procps` artık gerekmez; yalnızca tek aracı kurulu olsun diye `polkit-kde` paketini imajdan çıkarın. Var olan `wayfire.ini` içindeki `polkit =` satırı çalışmaya devam eder. Başka bir aracı kullanmak için `~/.config/koon/wayfire/environment` dosyasına `KOON_POLKIT_AGENT=/aracı/yolu` yazın.
 - AccountsService profil resimleri (uzantısı olmayan dosyalar) yeniden görünür.
 - Yeni ev dizinlerinde `~/Masaüstü`, `~/İndirilenler`… klasörleri oturum açılırken oluşturulur (`xdg-user-dirs-update`).
+- **Yeni görünüm.** Nötr koyu yüzeyler, tek vurgu rengi, parıltı yerine ince kenar çizgileri, daha kısa animasyonlar ve Inter yazı tipi (Inter kurulu değilse Cantarell ya da Noto Sans; seçim günlüğe yazılır). Vurgu renginin üzerindeki yazı her zaman okunur, görünmeyecek kadar koyu bir vurgu rengi açılır.
+- `shell.toml` içinde **yeni görünüm ayarları**: `accent` artık her `#rrggbb` değerini kabul eder, `blur = false` yalnızca bulanıklığı kapatır (yüzeyler neredeyse opak olur), `font` arayüz yazı tipini seçer. Varsayılan `glass_opacity` 0.78 oldu; duvar kâğıdı rengi yokken `auto`, `#38bdf8` yerine `#8ab4f8` kullanır. Kendi değerleriniz geçerliliğini korur.
+- Duvar kâğıdı vurgusu dosya değişikliği olaylarıyla izlenir; önceden her bileşen dosyayı 2 saniyede bir denetliyordu.
 
 ## v0.1.11’deki yenilikler
 
@@ -260,6 +263,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | `polkit` | yönetici pencereleri (`koon-polkit-agent`) | önerilir |
 | `xdg-user-dirs` | yeni ev dizininde standart klasörler | önerilir |
 | `swaybg` | duvar kâğıdı | isteğe bağlı |
+| Inter, JetBrains Mono | kabuğun yazı tipleri (Debian `fonts-inter`, `fonts-jetbrains-mono`; Fedora `rsms-inter-fonts`, `jetbrains-mono-fonts`); yoksa Cantarell, Noto Sans ya da DejaVu kullanılır |
 | `kitty` (veya `TERMINAL` değişkeni) | terminal kısayolu (`Super+Enter`), `Terminal=true` uygulamalar ve Kōon renklerindeki hazır yapılandırma (`assets/kitty/kitty.conf`; yoksa ilk girişte `~/.config/kitty/` altına kopyalanır; JetBrains Mono Nerd Font) | isteğe bağlı |
 | `nautilus` | dosya yöneticisi kısayolu (`Super+E`; yoksa `xdg-open ~`) | isteğe bağlı |
 | `grim`, `slurp`, `satty` | `Print`: alan seçilir, satty'de düzenlenir (satty yoksa alan `~/Pictures/Screenshots` içine kaydedilir) | isteğe bağlı |
@@ -405,8 +409,10 @@ terminal = "kitty"
 lock_command = "koon-lock"
 
 [appearance]
-accent = "auto"                 # auto (duvar kâğıdı), sky, indigo, emerald, rose, amber
-glass_opacity = 0.82            # 0.50 – 0.95
+accent = "auto"                 # auto (duvar kâğıdı), sky, indigo, emerald, rose, amber, "#rrggbb"
+glass_opacity = 0.78            # 0.50 – 0.95
+blur = true                     # bulanıklık; kapalıyken yüzeyler neredeyse opak
+font = ""                       # arayüz yazı tipi; boş = Inter
 motion = "smooth"               # smooth, fast, reduced
 performance_mode = false        # eski donanım: blur ve pencere animasyonu yok
 

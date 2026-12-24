@@ -8,19 +8,22 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use chrono::{DateTime, Local, Locale};
+use iced::advanced::text::{self as core_text, Paragraph as _};
 use iced::widget::{
-    Space, button, column, container, image, mouse_area, progress_bar, row, slider, stack, svg,
-    text, text_input, toggler,
+    Space, button, column, container, image, mouse_area, progress_bar, row, slider, stack, text,
+    text_input, toggler,
 };
-use iced::{Alignment, ContentFit, Element, Font, Length, font};
+use iced::{Alignment, ContentFit, Element, Font, Length, font, widget};
 
 use crate::anim;
 use crate::dbus::mpris::{MediaCommand, MediaInfo, PlaybackStatus};
 use crate::icons::{self, symbolic};
-use crate::theme::{self, palette};
+use crate::theme::{self, metrics, palette};
+
+type Paragraph = <iced::Renderer as core_text::Renderer>::Paragraph;
 
 /// Semibold variant of the default font.
 pub const SEMIBOLD: Font = Font {
@@ -28,9 +31,9 @@ pub const SEMIBOLD: Font = Font {
     ..Font::DEFAULT
 };
 
-/// Light variant of the default font (large clocks).
-pub const LIGHT: Font = Font {
-    weight: font::Weight::Light,
+/// Medium variant of the default font (small labels, panel items).
+pub const MEDIUM: Font = Font {
+    weight: font::Weight::Medium,
     ..Font::DEFAULT
 };
 
@@ -45,23 +48,101 @@ pub fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-/// Rounded glass card around `content` (popovers, toasts, lock-screen boxes).
-pub fn glass_card<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> container::Container<'a, M> {
-    container(content).style(theme::glass_card)
+/// Elevated card around `content` (popovers, menus, the drawer).
+pub fn popover_card<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> container::Container<'a, M> {
+    container(content).style(theme::popover_card)
 }
 
-/// Faint inner panel (groups rows inside a glass card).
+/// Faint inner panel (groups rows inside a card).
 pub fn section<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> container::Container<'a, M> {
-    container(content).padding(10).style(theme::section)
+    container(content)
+        .padding(metrics::SPACE_3)
+        .style(theme::section)
+}
+
+/// `s` with every digit in a cell of the same width, so clocks, percentages
+/// and timers don't jitter as their value changes. (Inter's digits are
+/// proportional and iced has no setting for the `tnum` font feature.)
+pub fn tabular<'a, M: 'a>(
+    s: &str,
+    size: f32,
+    font: Font,
+    color: iced::Color,
+) -> widget::Row<'a, M> {
+    let cell = digit_width(size, font);
+    let label = |s: String| {
+        text(s)
+            .size(size)
+            .font(font)
+            .wrapping(text::Wrapping::None)
+            .style(theme::text_color(color))
+    };
+    // Digits get a cell each; everything between them stays one run.
+    let mut out = row![].align_y(Alignment::Center);
+    let mut run = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            if !run.is_empty() {
+                out = out.push(label(std::mem::take(&mut run)));
+            }
+            out = out.push(
+                label(c.to_string())
+                    .width(Length::Fixed(cell))
+                    .align_x(Alignment::Center),
+            );
+        } else {
+            run.push(c);
+        }
+    }
+    if !run.is_empty() {
+        out = out.push(label(run));
+    }
+    out
+}
+
+/// Width of the widest digit, measured once per size and weight.
+fn digit_width(size: f32, font: Font) -> f32 {
+    static CACHE: Mutex<Vec<(u32, font::Weight, f32)>> = Mutex::new(Vec::new());
+    let key = (size.to_bits(), font.weight);
+    let Ok(mut cache) = CACHE.lock() else {
+        return size * 0.65;
+    };
+    if let Some(&(.., width)) = cache.iter().find(|(s, w, _)| (*s, *w) == key) {
+        return width;
+    }
+    let width = ('0'..='9')
+        .map(|digit| {
+            let mut buffer = [0; 4];
+            Paragraph::with_text(core_text::Text {
+                content: &*digit.encode_utf8(&mut buffer),
+                bounds: iced::Size::INFINITE,
+                size: size.into(),
+                line_height: core_text::LineHeight::default(),
+                font,
+                align_x: core_text::Alignment::Default,
+                align_y: iced::alignment::Vertical::Top,
+                shaping: core_text::Shaping::Basic,
+                wrapping: core_text::Wrapping::None,
+            })
+            .min_bounds()
+            .width
+        })
+        .fold(0.0, f32::max);
+    // Whole physical pixels at 100 % scaling keep the digits crisp.
+    let width = width.ceil();
+    cache.push((key.0, key.1, width));
+    width
 }
 
 /// Height of a [`toggle_tile`], for surfaces that size themselves.
-pub const TILE_HEIGHT: f32 = 60.0;
+pub const TILE_HEIGHT: f32 = 56.0;
+/// Round chip behind a tile's icon.
+const TILE_CHIP: f32 = 32.0;
 
 /// Animation state of a [`toggle_tile`], from the caller's tweens.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TileLook {
-    /// 0 = off, 1 = on (a ~180 ms tween, so colours cross-fade).
+    /// 0 = off, 1 = on (a ~140 ms tween, so colours cross-fade).
     pub active: f32,
     /// Hover of the main part, 0..1.
     pub hover: f32,
@@ -78,7 +159,7 @@ pub enum TilePart {
 
 /// Quick-toggle tile: icon, title and status line. Clicking the tile sends
 /// `on_toggle`; if `on_more` is given a chevron opens a detail view.
-/// `look` drives the on/off and hover glow; `on_hover(part, inside)` reports
+/// `look` drives the on/off and hover colours; `on_hover(part, inside)` reports
 /// the pointer entering and leaving each part. Pressing an interactive tile
 /// dips it to [`anim::PRESS_SCALE`].
 pub fn toggle_tile<'a, M: Clone + 'a>(
@@ -92,26 +173,30 @@ pub fn toggle_tile<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let interactive = on_toggle.is_some() || on_more.is_some();
     let labels = column![
-        text(title).size(13).font(SEMIBOLD),
+        text(title)
+            .size(metrics::FONT_MD)
+            .font(SEMIBOLD)
+            .wrapping(text::Wrapping::None),
         text(truncate(&status, 22))
-            .size(11)
-            .style(theme::text_color(palette::TEXT_MUTED))
+            .size(metrics::FONT_XS)
+            .style(theme::text_color(palette::TEXT_SECONDARY))
             .wrapping(text::Wrapping::None),
     ]
     .spacing(1);
+    let chip = container(icons::symbolic(icon, 16.0, theme::tile_icon(look.active)))
+        .center(Length::Fixed(TILE_CHIP))
+        .style(theme::tile_chip(look.active));
     let main = mouse_area(
         button(
-            row![
-                icons::symbolic(icon, 18.0, theme::tile_icon(look.active)),
-                labels
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
+            row![chip, container(labels).width(Length::Fill).clip(true)]
+                .spacing(metrics::SPACE_2)
+                .height(Length::Fill)
+                .align_y(Alignment::Center),
         )
         .width(Length::Fill)
         .height(Length::Fixed(TILE_HEIGHT))
-        .padding([8, 12])
-        .style(theme::tile_glow(look.active, look.hover))
+        .padding([0, 12])
+        .style(theme::tile_fade(look.active, look.hover))
         .on_press_maybe(on_toggle),
     )
     .on_enter(on_hover(TilePart::Main, true))
@@ -126,14 +211,14 @@ pub fn toggle_tile<'a, M: Clone + 'a>(
                     container(icons::symbolic(
                         symbolic::CHEVRON_RIGHT,
                         14.0,
-                        palette::TEXT_MUTED
+                        palette::TEXT_SECONDARY
                     ))
                     .center(Length::Fill)
                 )
-                .width(Length::Fixed(30.0))
+                .width(Length::Fixed(28.0))
                 .height(Length::Fixed(TILE_HEIGHT))
                 .padding(0)
-                .style(theme::tile_glow(look.active, look.more_hover))
+                .style(theme::tile_fade(look.active, look.more_hover))
                 .on_press(more),
             )
             .on_enter(on_hover(TilePart::More, true))
@@ -151,6 +236,8 @@ pub fn toggle_tile<'a, M: Clone + 'a>(
 
 /// Height of a [`slider_row`].
 pub const SLIDER_ROW_HEIGHT: f32 = 36.0;
+/// Height of its slider, and so of the handle.
+const SLIDER_HEIGHT: f32 = 24.0;
 
 /// Animation state of a [`slider_row`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -161,27 +248,23 @@ pub struct SliderLook {
     /// The level the label shows.
     pub percent: u8,
     pub dimmed: bool,
-    /// Pointer over the slider, 0..1: the thumb grows a little.
-    pub hover: f32,
 }
 
 /// Icon (optionally clickable, e.g. mute) + 0–100 slider + percentage.
-/// `on_hover(inside)` reports the pointer entering and leaving the slider.
 pub fn slider_row<'a, M: Clone + 'a>(
     icon: &'static [u8],
     look: SliderLook,
     on_icon: Option<M>,
     on_change: impl Fn(u8) -> M + 'a,
     on_release: M,
-    on_hover: impl Fn(bool) -> M,
 ) -> Element<'a, M> {
     let color = if look.dimmed {
-        palette::TEXT_DIM
+        palette::TEXT_MUTED
     } else {
         palette::TEXT
     };
     let icon = button(icons::symbolic(icon, 16.0, color))
-        .padding(6)
+        .padding((metrics::TARGET_PANEL - 16.0) / 2.0)
         .style(theme::ghost_button)
         .on_press_maybe(on_icon);
     let slider = slider(0.0..=100.0, look.value.clamp(0.0, 100.0), move |v: f32| {
@@ -189,18 +272,19 @@ pub fn slider_row<'a, M: Clone + 'a>(
     })
     .step(1.0_f32)
     .on_release(on_release)
-    .height(20)
-    .style(theme::slider_glow(look.hover));
+    .height(SLIDER_HEIGHT)
+    .style(theme::slider_dimmed(look.dimmed));
     row![
         icon,
-        mouse_area(slider)
-            .on_enter(on_hover(true))
-            .on_exit(on_hover(false)),
-        text(format!("{}%", look.percent))
-            .size(12)
-            .style(theme::text_color(palette::TEXT_MUTED))
-            .width(Length::Fixed(38.0))
-            .align_x(Alignment::End),
+        slider,
+        container(tabular(
+            &format!("{}%", look.percent),
+            metrics::FONT_SM,
+            MEDIUM,
+            palette::TEXT_SECONDARY
+        ))
+        .width(Length::Fixed(38.0))
+        .align_x(Alignment::End),
     ]
     .spacing(8)
     .height(Length::Fixed(SLIDER_ROW_HEIGHT))
@@ -215,11 +299,11 @@ pub fn switch_row<'a, M: Clone + 'a>(
     on_toggle: impl Fn(bool) -> M + 'a,
 ) -> Element<'a, M> {
     row![
-        text(label).size(13),
+        text(label).size(metrics::FONT_MD),
         Space::new().width(Length::Fill),
         toggler(on)
             .on_toggle(on_toggle)
-            .size(18)
+            .size(20)
             .style(theme::toggler),
     ]
     .align_y(Alignment::Center)
@@ -243,12 +327,15 @@ pub fn clock_header<'a, M: 'a>(
     time_size: f32,
 ) -> Element<'a, M> {
     column![
-        text(now.format(time_format).to_string())
-            .size(time_size)
-            .font(LIGHT),
+        tabular(
+            &now.format(time_format).to_string(),
+            time_size,
+            SEMIBOLD,
+            palette::TEXT
+        ),
         text(now.format_localized(date_format, locale).to_string())
             .size((time_size / 4.5).max(14.0))
-            .style(theme::text_color(palette::TEXT_MUTED)),
+            .style(theme::text_color(palette::TEXT_SECONDARY)),
     ]
     .spacing(0)
     .align_x(Alignment::Center)
@@ -319,7 +406,7 @@ pub fn media_card_faded<'a, M: Clone + 'a>(
             .width(Length::Fixed(ART))
             .height(Length::Fixed(ART))
             .content_fit(ContentFit::Cover)
-            .border_radius(theme::metrics::RADIUS)
+            .border_radius(theme::metrics::RADIUS_MD)
             .opacity(opacity.clamp(0.0, 1.0))
             .into(),
         None => container(icons::symbolic(symbolic::MUSIC, 22.0, palette::accent()))
@@ -344,7 +431,7 @@ pub fn media_card_faded<'a, M: Clone + 'a>(
             .wrapping(text::Wrapping::None),
         text(truncate(&subtitle, 34))
             .size(12)
-            .style(theme::text_color(palette::TEXT_MUTED))
+            .style(theme::text_color(palette::TEXT_SECONDARY))
             .wrapping(text::Wrapping::None),
     ]
     .spacing(2)
@@ -358,10 +445,10 @@ pub fn media_card_faded<'a, M: Clone + 'a>(
                 if enabled {
                     palette::TEXT
                 } else {
-                    palette::TEXT_DIM
+                    palette::TEXT_MUTED
                 },
             ))
-            .center(Length::Fixed(30.0)),
+            .center(Length::Fixed(32.0)),
         )
         .padding(0)
         .style(theme::round_button)
@@ -381,7 +468,7 @@ pub fn media_card_faded<'a, M: Clone + 'a>(
         control(play_icon, MediaCommand::PlayPause, true),
         control(symbolic::NEXT, MediaCommand::Next, info.can_go_next),
     ]
-    .spacing(6)
+    .spacing(8)
     .align_y(Alignment::Center);
 
     container(
@@ -407,10 +494,10 @@ pub fn status_pill<'a, M: 'a>(
             icons::symbolic(icon, 14.0, color),
             text(label).size(12).style(theme::text_color(color))
         ]
-        .spacing(6)
+        .spacing(8)
         .align_y(Alignment::Center),
     )
-    .padding([4, 10])
+    .padding([4, 12])
     .style(theme::pill)
     .into()
 }
@@ -419,8 +506,8 @@ pub fn status_pill<'a, M: 'a>(
 // Lock screen / greeter
 // ---------------------------------------------------------------------------
 
-/// Full-screen background: the wallpaper under a dark scrim, or the Kōon
-/// gradient. Always opaque.
+/// Full-screen background: the wallpaper under a dark scrim, or a gradient
+/// with a hint of the accent. Always opaque.
 pub fn backdrop<'a, M: 'a>(
     wallpaper: Option<&Path>,
     content: impl Into<Element<'a, M>>,
@@ -442,36 +529,6 @@ pub fn backdrop<'a, M: 'a>(
     }
 }
 
-/// Full-screen background like [`backdrop`], with a soft ambient light
-/// (sky and indigo) behind the centre. `breath` (0..1) makes the light
-/// swell and fade slightly.
-pub fn ambient_backdrop<'a, M: 'a>(
-    wallpaper: Option<&Path>,
-    breath: f32,
-    content: impl Into<Element<'a, M>>,
-) -> Element<'a, M> {
-    static GLOW: OnceLock<svg::Handle> = OnceLock::new();
-    let handle = GLOW
-        .get_or_init(|| svg::Handle::from_memory(theme::ambient_glow_svg().into_bytes()))
-        .clone();
-    let b = breath.clamp(0.0, 1.0);
-    let glow = anim::transform(
-        svg(handle)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .content_fit(ContentFit::Fill)
-            .opacity(anim::lerp(0.62, 1.0, b)),
-    )
-    .scale(anim::lerp(0.97, 1.04, b));
-    let layered = stack![
-        glow,
-        container(content).width(Length::Fill).height(Length::Fill)
-    ]
-    .width(Length::Fill)
-    .height(Length::Fill);
-    backdrop(wallpaper, layered)
-}
-
 /// Width of the password field on the lock screen and greeter.
 pub const PASSWORD_WIDTH: f32 = 320.0;
 
@@ -482,8 +539,8 @@ pub struct PasswordLook {
     pub error: bool,
     /// PAM / greetd is checking: input disabled, spinner in the button.
     pub busy: bool,
-    /// Accent focus ring, 0..1 (from an [`crate::anim::Tween`]).
-    pub glow: f32,
+    /// Accent focus frame, 0..1 (from an [`crate::anim::Tween`]).
+    pub focus: f32,
     /// Show the typed characters instead of dots.
     pub revealed: bool,
     /// Spinner angle in radians while `busy`.
@@ -494,7 +551,7 @@ pub struct PasswordLook {
 pub const PASSWORD_HEIGHT: f32 = 42.0;
 
 /// The framed password input shared by the lock screen, the greeter and the
-/// polkit dialog: `look.glow` fades in the accent focus ring, `look.error`
+/// polkit dialog: `look.focus` fades the frame into the accent, `look.error`
 /// paints it red, `look.busy` makes it read-only. With `on_reveal` an eye
 /// button inside the frame shows / hides the typed text. Set the width on
 /// the returned container.
@@ -513,7 +570,7 @@ pub fn password_entry<'a, M: Clone + 'a>(
         .padding([10, 14])
         .size(15)
         .width(Length::Fill)
-        .style(theme::password_input_bare);
+        .style(theme::bare_input);
     if !look.busy {
         input = input.on_input(on_input).on_submit(on_submit);
     }
@@ -526,7 +583,7 @@ pub fn password_entry<'a, M: Clone + 'a>(
         };
         inner = inner.push(
             button(
-                container(icons::symbolic(eye, 16.0, palette::TEXT_MUTED))
+                container(icons::symbolic(eye, 16.0, palette::TEXT_SECONDARY))
                     .center(Length::Fixed(36.0)),
             )
             .padding(0)
@@ -539,7 +596,7 @@ pub fn password_entry<'a, M: Clone + 'a>(
         .padding(1)
         .height(Length::Fixed(PASSWORD_HEIGHT))
         .align_y(Alignment::Center)
-        .style(theme::focus_glow(look.glow, look.error))
+        .style(theme::field_frame(look.focus, look.error))
 }
 
 /// [`password_entry`] with a round submit button. While `look.busy` (PAM /
@@ -566,11 +623,16 @@ pub fn password_field<'a, M: Clone + 'a>(
     let glyph = if look.busy {
         icons::symbolic_rotated(symbolic::SPINNER, 18.0, palette::accent(), look.spin)
     } else {
-        icons::symbolic(symbolic::ARROW_RIGHT, 16.0, palette::TEXT)
+        let color = if value.is_empty() {
+            palette::TEXT_MUTED
+        } else {
+            palette::accent_on()
+        };
+        icons::symbolic(symbolic::ARROW_RIGHT, 16.0, color)
     };
     let submit = button(container(glyph).center(Length::Fixed(40.0)))
         .padding(0)
-        .style(theme::round_button)
+        .style(theme::round_accent_button)
         .on_press_maybe((!look.busy && !value.is_empty()).then_some(on_submit));
     row![field, submit]
         .spacing(8)
@@ -613,21 +675,8 @@ pub fn dialog_button<'a, M: Clone + 'a>(
     }
 }
 
-/// `s` with a hair space between characters: light letter spacing for
-/// large display type (iced's text has no tracking setting).
-pub fn letter_spaced(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 4);
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 {
-            out.push('\u{200A}');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// The lock screen's display clock: large, light and slightly tracked
-/// time with the localised date in soft grey underneath.
+/// The lock screen's display clock: large time with the localised date
+/// underneath.
 pub fn display_clock<'a, M: 'a>(
     now: &DateTime<Local>,
     locale: Locale,
@@ -636,20 +685,22 @@ pub fn display_clock<'a, M: 'a>(
     time_size: f32,
 ) -> Element<'a, M> {
     column![
-        text(letter_spaced(&now.format(time_format).to_string()))
-            .size(time_size)
-            .font(LIGHT),
+        tabular(
+            &now.format(time_format).to_string(),
+            time_size,
+            SEMIBOLD,
+            palette::TEXT
+        ),
         text(now.format_localized(date_format, locale).to_string())
             .size((time_size / 4.6).max(14.0))
-            .style(theme::text_color(palette::TEXT_MUTED)),
+            .style(theme::text_color(palette::TEXT_SECONDARY)),
     ]
     .spacing(2)
     .align_x(Alignment::Center)
     .into()
 }
 
-/// [`avatar`] inside a thin accent ring; without a picture the initial
-/// sits on a sky-to-indigo badge.
+/// [`avatar`] inside a thin accent ring.
 pub fn avatar_ringed<'a, M: 'a>(path: Option<&Path>, initial: char, size: f32) -> Element<'a, M> {
     let inner: Element<'a, M> = match path {
         Some(_) => avatar(path, initial, size),
@@ -659,13 +710,13 @@ pub fn avatar_ringed<'a, M: 'a>(path: Option<&Path>, initial: char, size: f32) -
                 .font(SEMIBOLD),
         )
         .center(Length::Fixed(size))
-        .style(theme::avatar_badge(size))
+        .style(theme::avatar_frame(size))
         .into(),
     };
     container(inner).padding(4).style(theme::avatar_ring).into()
 }
 
-/// [`status_pill`] in readable glass with a bright edge (lock screen).
+/// [`status_pill`] directly on the wallpaper (lock screen).
 pub fn glass_pill<'a, M: 'a>(
     icon: &'static [u8],
     label: String,
@@ -679,10 +730,10 @@ pub fn glass_pill<'a, M: 'a>(
                 .font(SEMIBOLD)
                 .style(theme::text_color(color))
         ]
-        .spacing(7)
+        .spacing(8)
         .align_y(Alignment::Center),
     )
-    .padding([6, 13])
+    .padding([6, 12])
     .style(theme::glass_pill)
     .into()
 }
@@ -729,10 +780,10 @@ pub fn caps_lock_warning<'a, M: 'a>(label: &'a str) -> Element<'a, M> {
             icons::symbolic(symbolic::ALERT, 13.0, palette::WARNING),
             text(label).size(12)
         ]
-        .spacing(6)
+        .spacing(8)
         .align_y(Alignment::Center),
     )
-    .padding([4, 10])
+    .padding([4, 12])
     .style(theme::warning_pill)
     .into()
 }
@@ -745,14 +796,5 @@ mod tests {
     fn truncates_by_chars() {
         assert_eq!(truncate("Kōon", 10), "Kōon");
         assert_eq!(truncate("Şımarık Egehan", 8), "Şımarık…");
-    }
-
-    #[test]
-    fn letter_spacing_puts_hair_spaces_between_chars() {
-        assert_eq!(
-            letter_spaced("12:05"),
-            "1\u{200A}2\u{200A}:\u{200A}0\u{200A}5"
-        );
-        assert_eq!(letter_spaced(""), "");
     }
 }

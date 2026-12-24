@@ -18,7 +18,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             name = name.push(
                 text(truncate(&entry.command, 70))
                     .size(11)
-                    .style(theme::text_color(palette::TEXT_DIM)),
+                    .style(theme::text_color(palette::TEXT_MUTED)),
             );
         }
         let line = row![

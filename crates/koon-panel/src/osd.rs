@@ -66,18 +66,18 @@ impl Panel {
             (OsdKind::Brightness, _) => symbolic::SUN,
         };
         let color = if muted {
-            palette::TEXT_DIM
+            palette::TEXT_MUTED
         } else {
             palette::TEXT
         };
         let fraction = if muted { 0.0 } else { f32::from(level) / 100.0 };
-        widgets::glass_card(
+        widgets::popover_card(
             row![
                 icons::symbolic(icon, 18.0, color),
                 widgets::progress(fraction, 6.0),
                 text(format!("{level}"))
                     .size(13)
-                    .color(palette::TEXT_MUTED)
+                    .color(palette::TEXT_SECONDARY)
                     .width(Length::Fixed(28.0))
                     .align_x(Alignment::End),
             ]

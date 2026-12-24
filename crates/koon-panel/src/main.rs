@@ -558,16 +558,7 @@ impl Panel {
                 anim::set_light(on);
                 // The panel is the one long-running component that owns the
                 // compositor side: blur and window animations off / back.
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            koon_core::wayfire::set_light_effects(on).map_err(|e| e.to_string())
-                        })
-                        .await
-                        .map_err(|e| e.to_string())?
-                    },
-                    Message::Done,
-                )
+                Task::perform(koon_core::perf::sync_compositor(), Message::Done)
             }
             Message::Center(center) => {
                 self.center = center;
@@ -766,7 +757,7 @@ impl Panel {
                 .now
                 .format_localized(&panel.date_format, self.locale)
                 .to_string();
-            center = center.push(text(date).color(palette::TEXT_MUTED));
+            center = center.push(text(date).color(palette::TEXT_SECONDARY));
         }
         let center = center.push(text(time).font(SEMIBOLD));
 
@@ -869,13 +860,12 @@ impl Panel {
         // Clamp to the row so a spring overshoot never resizes the bar.
         let x = self.pill_x.value().clamp(0.0, total.max(0.0));
         let w = self.pill_w.value().clamp(0.0, (total - x).max(0.0));
-        let glow = (w / PILL_MAX).clamp(0.0, 1.0);
         let accent = row![
             Space::new().width(Length::Fixed(x)),
             container(Space::new())
                 .width(Length::Fixed(w))
                 .height(Length::Fixed(PILL_HEIGHT))
-                .style(theme::workspace_indicator(glow)),
+                .style(theme::workspace_indicator),
         ]
         .height(Length::Fixed(PILL_HEIGHT));
 
@@ -894,7 +884,7 @@ impl Panel {
         let color = if active.is_some() {
             palette::TEXT
         } else {
-            palette::TEXT_DIM
+            palette::TEXT_MUTED
         };
         text(label)
             .color(color)
@@ -940,8 +930,10 @@ impl Panel {
             return None;
         }
         let content = row![
-            dot(palette::SKY),
-            text(self.updates.to_string()).size(11).color(palette::SKY)
+            dot(palette::accent()),
+            text(self.updates.to_string())
+                .size(11)
+                .color(palette::accent())
         ]
         .spacing(5)
         .align_y(Alignment::Center);
@@ -955,7 +947,7 @@ impl Panel {
         let color = if perf.action_required {
             palette::WARNING
         } else {
-            palette::TEXT_MUTED
+            palette::TEXT_SECONDARY
         };
         let icon = if perf.profile == Some(PowerProfile::PowerSaver) {
             symbolic::LEAF
@@ -988,7 +980,7 @@ impl Panel {
                 && let Some(vol) = status.volume
             {
                 let (icon, color) = if vol.muted {
-                    (symbolic::VOLUME_MUTED, palette::TEXT_DIM)
+                    (symbolic::VOLUME_MUTED, palette::TEXT_MUTED)
                 } else {
                     (symbolic::VOLUME, palette::TEXT)
                 };
@@ -1019,7 +1011,7 @@ impl Panel {
                     (symbolic::ETHERNET, palette::TEXT)
                 }
                 NetworkStatus::Disconnected => (symbolic::OFFLINE, palette::WARNING),
-                NetworkStatus::Unknown => (symbolic::OFFLINE, palette::TEXT_DIM),
+                NetworkStatus::Unknown => (symbolic::OFFLINE, palette::TEXT_MUTED),
             };
             let mut label = status.network.label();
             if let NetworkStatus::Wifi { strength, .. } = status.network {
@@ -1031,7 +1023,7 @@ impl Panel {
                         Module::Network,
                         row![
                             icons::symbolic(icon, ICON_SIZE, color),
-                            text(label).color(palette::TEXT_MUTED)
+                            text(label).color(palette::TEXT_SECONDARY)
                         ]
                         .spacing(5)
                         .align_y(Alignment::Center),

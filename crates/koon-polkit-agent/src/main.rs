@@ -632,7 +632,7 @@ impl App {
                 text(strings::title(category)).size(15).font(SEMIBOLD),
                 text(&d.request.message)
                     .size(13)
-                    .style(theme::text_color(palette::TEXT_MUTED)),
+                    .style(theme::text_color(palette::TEXT_SECONDARY)),
             ]
             .spacing(4)
             .width(Length::Fill),
@@ -646,7 +646,7 @@ impl App {
             PasswordLook {
                 error: d.error.is_some(),
                 busy: d.checking,
-                glow: self.glow.value(),
+                focus: self.glow.value(),
                 revealed: d.revealed || d.echo(),
                 spin: self.spin,
             },
@@ -707,7 +707,7 @@ impl App {
         } else if self.caps && !d.echo() {
             line(symbolic::ALERT, strings::CAPS_LOCK, palette::WARNING)
         } else if let Some(info) = &d.info {
-            line(symbolic::INFO, info, palette::TEXT_MUTED)
+            line(symbolic::INFO, info, palette::TEXT_SECONDARY)
         } else {
             Space::new().into()
         };
@@ -735,13 +735,13 @@ fn summary<'a>(request: &'a Request, category: Category) -> Element<'a, Message>
             text(label)
                 .size(12)
                 .width(Length::Fixed(88.0))
-                .style(theme::text_color(palette::TEXT_DIM)),
+                .style(theme::text_color(palette::TEXT_MUTED)),
             text(value)
                 .size(12)
                 .font(font)
                 .width(Length::Fill)
                 .wrapping(text::Wrapping::WordOrGlyph)
-                .style(theme::text_color(palette::TEXT_MUTED)),
+                .style(theme::text_color(palette::TEXT_SECONDARY)),
         ]
         .spacing(8)
     };
@@ -793,7 +793,7 @@ fn account_row(d: &Dialog) -> Element<'_, Message> {
                 .font(SEMIBOLD),
             text(subtitle)
                 .size(12)
-                .style(theme::text_color(palette::TEXT_DIM)),
+                .style(theme::text_color(palette::TEXT_MUTED)),
         ]
         .spacing(2)
         .width(Length::Fill),

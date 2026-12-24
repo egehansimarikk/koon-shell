@@ -95,11 +95,18 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 
 - **Colours and widget styles come from `koon_core::theme` only.** Never
   hard-code a colour in a binary crate (accent presets live in
-  `palette::accent_preset`). The accent and glass are user settings, so use
-  `palette::accent()` / `accent_soft()` / `glass()` / `glass_strong()`
-  (functions, read at draw time), never a cached copy. If you change the
-  palette, update the colours in `assets/wayfire/wayfire.ini` too (its
-  header lists the mapping; decorations keep the default palette).
+  `palette::accent_preset`). The names follow `DESIGN.md`: `surface_base()`
+  for the blurred shell surfaces, `surface_elevated()` for popovers, toasts
+  and dialogs, `INTERACTIVE`/`HOVER`/`PRESSED`, `BORDER`, `TEXT` /
+  `TEXT_SECONDARY` / `TEXT_MUTED`, `accent()` and `accent_on()` for what is
+  drawn on it; spacing, radii and font sizes are in `theme::metrics`. The
+  accent, opacity and blur are user settings: call the functions at draw
+  time, never cache them. If you change the palette, update the colours in
+  `assets/wayfire/wayfire.ini` and `assets/kitty/kitty.conf` too.
+- Text uses `Font::DEFAULT` / `widgets::{MEDIUM, SEMIBOLD}` /
+  `Font::MONOSPACE`; `koon_core::fonts` (called by `theme::apply`) maps them
+  to Inter and JetBrains Mono. Numbers that change in place go through
+  `widgets::tabular` (iced can't enable `tnum`).
 - **Live config:** every component calls `theme::apply(&config.appearance)`
   after `Config::load()`. Long-running ones (panel, dock, notify) also
   subscribe to `dbus::shell::reload_stream` and on `ReloadConfig` reload
@@ -142,7 +149,7 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   subscription stops when everything has settled (0 % idle CPU). Scale /
   translate with `anim::transform` (draw-time only, layout unchanged; scale
   origin via `.origin(x, y)`); fade by passing an opacity into a
-  `theme::*_faded` style or `anim::fade`, or fade a whole subtree with
+  `anim::fade`, or fade a whole subtree with
   `anim::opacity(content, o)`. Inside such a group colours must come from
   group-aware theme styles: use `.style(theme::text_color(c))`, not
   `text(..).color(c)`; images need an explicit `.opacity(o)`
@@ -198,7 +205,7 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   runs, `org.koon.Perf` has no setters, and koon-audio/koon-perf publish a
   placeholder before their first query (empty sink name / GPU `Unknown`).
 - Accent: `[appearance].accent = "auto"` follows `accent::stream` (koon-wall
-  signal + `theme.json`); presets pin. Every UI component calls
+  signal + inotify on `theme.json`); presets and `#rrggbb` pin. Every UI component calls
   `accent::init()` next to `theme::apply` and subscribes to it.
 - Wayfire runs no XDG autostart; `assets/wayfire/autostart` starts what
   koon-apps would register there.
@@ -209,12 +216,13 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   `/usr/share/wayfire/metadata/*.xml`; `keybinds::tests::shipped_config_is_valid`
   checks every shipped binding. Colours are RGBA floats (`#` starts a comment).
 - Light mode (`perf::stream`): every UI component subscribes and calls
-  `anim::set_light`. The panel and koon-settings' performance switch
-  (`perf::sync_compositor`) call `wayfire::set_light_effects`, which saves the
-  user's blur/animate values in the state dir and restores them.
+  `anim::set_light`. The panel and koon-settings call
+  `perf::sync_compositor` (`wayfire::set_effects`), which saves the user's
+  blur/animate values in the state dir and restores them;
+  `[appearance].blur = false` switches only the blur off.
   Use `anim::light()` to skip decorative motion, not functional transitions.
 - Full-screen/overlay surfaces (launcher, Quick Settings) never fade: they
-  open with `anim::Entrance` (130 ms opaque slide) and close instantly in
+  open with `anim::Entrance` (180 ms opaque slide) and close instantly in
   the same update, so nothing translucent ghosts and focus is released.
 - `Cargo.toml` pins `winit-core`/`winit-common` to `=0.31.0-beta.2`:
   `iced_exdevtools 0.19.1` doesn't compile against beta.4. Remove the pins

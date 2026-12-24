@@ -10,8 +10,9 @@
 //!   verbatim. Wayfire watches the file and applies changes by itself, so
 //!   there is no reload command.
 //! * Ending the session ([`exit_session`]): SIGTERM to the compositor.
-//! * The light-effects switch ([`set_light_effects`]) used under software
-//!   rendering, the power-saver profile and the performance mode.
+//! * The compositor effects switch ([`set_effects`]): blur
+//!   (`[appearance].blur`) and, under software rendering, the power-saver
+//!   profile and the performance mode, every animation.
 //!
 //! Several processes write the file (Kōon Settings, koon-welcome, koon-panel),
 //! so every write goes through [`edit`], which locks it.
@@ -247,10 +248,19 @@ fn running_under_wayfire() -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Light effects
+// Effects
 // ---------------------------------------------------------------------------
 
-/// Options switched off while light effects are on, and their light value.
+/// The compositor effects that are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Effects {
+    pub blur: bool,
+    pub animations: bool,
+}
+
+/// Options that switch an effect off, and their value then. The `blur`
+/// section belongs to [`Effects::blur`], the rest to
+/// [`Effects::animations`].
 pub const LIGHT_OVERRIDES: [(&str, &str, &str); 10] = [
     ("blur", "blur_by_default", "none"),
     ("animate", "open_animation", "none"),
@@ -267,21 +277,21 @@ pub const LIGHT_OVERRIDES: [(&str, &str, &str); 10] = [
     ("grid", "duration", "1ms linear"),
 ];
 
-/// Where the user's own values are kept while light effects are on.
+/// Where the user's own values are kept while an effect is off.
 pub fn light_state_path() -> PathBuf {
     crate::history::state_home().join("koon-shell/wayfire-light.ini")
 }
 
-/// Turn the compositor's blur and window animations off (`light`) or back
-/// to what they were. The user's values are saved to
-/// [`light_state_path`] on the way in and restored on the way out; a value
-/// the user changed in the meantime (no longer the light one) is kept.
-/// Blocking: call it from `spawn_blocking`.
-pub fn set_light_effects(light: bool) -> io::Result<()> {
+/// Switch the compositor's blur and animations off, or back to what they
+/// were. The user's values are saved to [`light_state_path`] on the way out
+/// and restored on the way back; a value the user changed in the meantime
+/// (no longer the "off" one) is kept. Does not touch the file when nothing
+/// changes. Blocking: call it from `spawn_blocking`.
+pub fn set_effects(effects: Effects) -> io::Result<()> {
     let state_path = light_state_path();
     let result = edit(|ini| {
         let saved = std::fs::read_to_string(&state_path).ok();
-        let (new, state) = light_patch(ini, saved.as_deref(), light);
+        let (new, state) = effects_patch(ini, saved.as_deref(), effects);
         match state {
             Some(state) => {
                 if let Some(dir) = state_path.parent() {
@@ -303,43 +313,43 @@ pub fn set_light_effects(light: bool) -> io::Result<()> {
     }
 }
 
-/// Pure part of [`set_light_effects`]: the new ini and the new state file
-/// (`None` = delete it). The state file is itself ini-formatted.
-pub fn light_patch(ini: &str, saved: Option<&str>, light: bool) -> (String, Option<String>) {
-    if light {
-        // Already light: keep the values saved the first time (options a
-        // newer version added to the list are saved now).
-        let mut state = saved.map(str::to_string).unwrap_or_default();
-        let mut out = ini.to_string();
-        for (section, key, value) in LIGHT_OVERRIDES {
-            let current = get(&out, section, key);
-            if current.as_deref() != Some(value) && get(&state, section, key).is_none() {
-                // Absent options are saved as empty and removed again later.
-                state = set(&state, section, key, current.as_deref().unwrap_or(""));
-            }
-            out = set(&out, section, key, value);
-        }
-        (out, Some(state))
-    } else {
-        let Some(saved) = saved else {
-            return (ini.to_string(), None);
+/// Pure part of [`set_effects`]: the new ini and the new state file (`None`
+/// = delete it). The state file is itself ini-formatted.
+pub fn effects_patch(ini: &str, saved: Option<&str>, effects: Effects) -> (String, Option<String>) {
+    let mut out = ini.to_string();
+    let mut state = saved.map(str::to_string).unwrap_or_default();
+    for (section, key, off_value) in LIGHT_OVERRIDES {
+        let on = if section == "blur" {
+            effects.blur
+        } else {
+            effects.animations
         };
-        let mut out = ini.to_string();
-        for e in entries(saved) {
-            let light_value = LIGHT_OVERRIDES
-                .iter()
-                .find(|(s, k, _)| *s == e.section && *k == e.key)
-                .map(|o| o.2);
-            if light_value.is_some() && get(&out, &e.section, &e.key).as_deref() == light_value {
-                out = if e.value.is_empty() {
-                    remove(&out, &e.section, &e.key)
-                } else {
-                    set(&out, &e.section, &e.key, &e.value)
-                };
+        let current = get(&out, section, key);
+        let is_off = current.as_deref() == Some(off_value);
+        match (on, get(&state, section, key)) {
+            (false, saved) => {
+                // Already off: keep the value saved the first time. Absent
+                // options are saved as empty and removed again later.
+                if !is_off && saved.is_none() {
+                    state = set(&state, section, key, current.as_deref().unwrap_or(""));
+                }
+                out = set(&out, section, key, off_value);
             }
+            (true, Some(saved)) => {
+                if is_off {
+                    out = if saved.is_empty() {
+                        remove(&out, section, key)
+                    } else {
+                        set(&out, section, key, &saved)
+                    };
+                }
+                state = remove(&state, section, key);
+            }
+            (true, None) => {}
         }
-        (out, None)
     }
+    let state = (!entries(&state).is_empty()).then_some(state);
+    (out, state)
 }
 
 /// `ini` without any `key` line in `[section]`, and without the section if
@@ -378,6 +388,14 @@ mod tests {
     const INI: &str = "# Kōon\n[core]\nplugins = \\\n  alpha \\\n  blur\nvwidth = 4\n\n\
                        [blur]\n# behind panels\nblur_by_default = type is \"toplevel\"\n\
                        method = kawase\n\n[command]\nbinding_terminal = <super> KEY_ENTER\n";
+    const ON: Effects = Effects {
+        blur: true,
+        animations: true,
+    };
+    const OFF: Effects = Effects {
+        blur: false,
+        animations: false,
+    };
     const ANIMATE: &str = "[animate]\nopen_animation = zoom\nclose_animation = zoom\n\
                            minimize_animation = squeezimize\n";
 
@@ -413,7 +431,7 @@ mod tests {
     fn light_effects_round_trip() {
         let ini = format!("{INI}\n{ANIMATE}");
         let ini = ini.as_str();
-        let (light, state) = light_patch(ini, None, true);
+        let (light, state) = effects_patch(ini, None, OFF);
         assert_eq!(
             get(&light, "blur", "blur_by_default").as_deref(),
             Some("none")
@@ -424,24 +442,48 @@ mod tests {
         );
         let state = state.unwrap();
         // Switching on twice keeps the first saved values.
-        let (again, state2) = light_patch(&light, Some(&state), true);
+        let (again, state2) = effects_patch(&light, Some(&state), OFF);
         assert_eq!(again, light);
         assert_eq!(state2.as_deref(), Some(state.as_str()));
-        let (back, gone) = light_patch(&light, Some(&state), false);
+        let (back, gone) = effects_patch(&light, Some(&state), ON);
         assert_eq!(back, ini);
         assert!(gone.is_none());
+    }
+
+    #[test]
+    fn blur_and_animations_are_independent() {
+        let ini = format!("{INI}\n{ANIMATE}");
+        let no_blur = Effects { blur: false, ..ON };
+        let (out, state) = effects_patch(&ini, None, no_blur);
+        assert_eq!(
+            get(&out, "blur", "blur_by_default").as_deref(),
+            Some("none")
+        );
+        assert_eq!(
+            get(&out, "animate", "open_animation").as_deref(),
+            Some("zoom")
+        );
+        // Light mode comes and goes on top of a switched-off blur.
+        let (light, state) = effects_patch(&out, state.as_deref(), OFF);
+        let (after, state) = effects_patch(&light, state.as_deref(), no_blur);
+        assert_eq!(after, out);
+        let (back, gone) = effects_patch(&after, state.as_deref(), ON);
+        assert_eq!(back, ini);
+        assert!(gone.is_none());
+        // Nothing to do, nothing changed.
+        assert_eq!(effects_patch(&ini, None, ON), (ini, None));
     }
 
     #[test]
     fn light_state_of_an_older_version_is_extended() {
         let ini = "[blur]\nblur_by_default = none\n[vswitch]\nduration = 250ms circle\n";
         let saved = "[blur]\nblur_by_default = all\n";
-        let (light, state) = light_patch(ini, Some(saved), true);
+        let (light, state) = effects_patch(ini, Some(saved), OFF);
         assert_eq!(
             get(&light, "vswitch", "duration").as_deref(),
             Some("80ms linear")
         );
-        let (back, _) = light_patch(&light, state.as_deref(), false);
+        let (back, _) = effects_patch(&light, state.as_deref(), ON);
         assert_eq!(
             get(&back, "blur", "blur_by_default").as_deref(),
             Some("all")
@@ -455,11 +497,11 @@ mod tests {
     #[test]
     fn shipped_config_survives_light_mode() {
         let ini = include_str!("../../../assets/wayfire/wayfire.ini");
-        let (light, state) = light_patch(ini, None, true);
+        let (light, state) = effects_patch(ini, None, OFF);
         for (section, key, value) in LIGHT_OVERRIDES {
             assert_eq!(get(&light, section, key).as_deref(), Some(value));
         }
-        let (back, _) = light_patch(&light, state.as_deref(), false);
+        let (back, _) = effects_patch(&light, state.as_deref(), ON);
         assert_eq!(back, ini);
     }
 
@@ -481,9 +523,9 @@ mod tests {
 
     #[test]
     fn light_off_keeps_user_changes() {
-        let (light, state) = light_patch(INI, None, true);
+        let (light, state) = effects_patch(INI, None, OFF);
         let edited = set(&light, "blur", "blur_by_default", "app_id is \"kitty\"");
-        let (back, _) = light_patch(&edited, state.as_deref(), false);
+        let (back, _) = effects_patch(&edited, state.as_deref(), ON);
         assert_eq!(
             get(&back, "blur", "blur_by_default").as_deref(),
             Some("app_id is \"kitty\"")

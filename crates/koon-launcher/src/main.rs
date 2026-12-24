@@ -861,7 +861,7 @@ impl Launcher {
         )
         .width(Length::Fixed(width))
         .height(Length::Fixed(height))
-        .style(theme::glass_card);
+        .style(theme::shell_card);
         // Opening: a short slide and scale at full opacity (a translucent
         // first or last frame of a full-screen overlay reads as ghosting).
         // Closing has no animation: the card vanishes with its surface.
@@ -897,7 +897,7 @@ impl Launcher {
             .on_input(Message::Query)
             .padding([10, 4])
             .size(18)
-            .style(theme::launcher_search);
+            .style(theme::bare_input);
 
         let badge = container(
             text(self.mode_label())
@@ -917,17 +917,21 @@ impl Launcher {
         .align_y(Alignment::Center);
         if !self.query.is_empty() {
             bar = bar.push(
-                button(icons::symbolic(symbolic::CLOSE, 12.0, palette::TEXT_MUTED))
-                    .padding(7)
-                    .style(theme::round_button)
-                    .on_press(Message::Clear),
+                button(icons::symbolic(
+                    symbolic::CLOSE,
+                    12.0,
+                    palette::TEXT_SECONDARY,
+                ))
+                .padding(7)
+                .style(theme::round_button)
+                .on_press(Message::Clear),
             );
         }
 
         // The field always has keyboard focus here, so it always glows.
         container(bar)
             .padding([2, 12])
-            .style(theme::focus_glow(1.0, false))
+            .style(theme::field_frame(1.0, false))
             .into()
     }
 
@@ -940,7 +944,11 @@ impl Launcher {
                     text(tab.label())
                         .size(12)
                         .font(SEMIBOLD)
-                        .color(anim::lerp_color(palette::TEXT_MUTED, palette::accent(), t)),
+                        .color(anim::lerp_color(
+                            palette::TEXT_SECONDARY,
+                            palette::accent(),
+                            t,
+                        )),
                 )
                 .padding([5, 12])
                 .style(theme::tab_pill(t))
@@ -957,7 +965,7 @@ impl Launcher {
             } else {
                 strings::NO_RESULTS
             };
-            return container(text(hint).color(palette::TEXT_DIM))
+            return container(text(hint).color(palette::TEXT_MUTED))
                 .center(Length::Fill)
                 .into();
         }
@@ -1009,7 +1017,7 @@ impl Launcher {
                             icons::symbolic(
                                 symbolic::APP_FALLBACK,
                                 f32::from(ICON_SIZE),
-                                palette::TEXT_MUTED,
+                                palette::TEXT_SECONDARY,
                             )
                         });
                     let subtitle = entry
@@ -1077,7 +1085,7 @@ impl Launcher {
                 .wrapping(text::Wrapping::None),
             text(truncate(&subtitle, 80))
                 .size(12)
-                .color(palette::TEXT_MUTED)
+                .color(palette::TEXT_SECONDARY)
                 .wrapping(text::Wrapping::None),
         ]
         .spacing(2)
@@ -1086,7 +1094,7 @@ impl Launcher {
         let trailing: Element<'a, Message> = if selected {
             kbd("Enter")
         } else {
-            container(text(badge).size(11).color(palette::TEXT_DIM))
+            container(text(badge).size(11).color(palette::TEXT_MUTED))
                 .padding([3, 9])
                 .style(theme::pill)
                 .into()
@@ -1112,11 +1120,11 @@ impl Launcher {
             for k in keys {
                 r = r.push(kbd(k));
             }
-            r.push(text(label).size(11).color(palette::TEXT_DIM))
+            r.push(text(label).size(11).color(palette::TEXT_MUTED))
         };
         let count = text(format!("{} {}", self.items.len(), strings::RESULTS))
             .size(11)
-            .color(palette::TEXT_DIM);
+            .color(palette::TEXT_MUTED);
         container(
             row![
                 hint(&["↑↓"], strings::NAVIGATE),
@@ -1140,7 +1148,7 @@ fn kbd(label: &str) -> Element<'_, Message> {
         text(label)
             .size(10)
             .font(SEMIBOLD)
-            .color(palette::TEXT_MUTED),
+            .color(palette::TEXT_SECONDARY),
     )
     .padding([1, 6])
     .style(theme::kbd)

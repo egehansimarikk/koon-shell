@@ -271,7 +271,7 @@ impl IconHandle {
             IconHandle::Fallback => symbolic(
                 symbolic::APP_FALLBACK,
                 size,
-                crate::anim::fade(crate::theme::palette::TEXT_MUTED, opacity),
+                crate::anim::fade(crate::theme::palette::TEXT_SECONDARY, opacity),
             ),
         }
     }
@@ -284,7 +284,7 @@ impl IconHandle {
             IconHandle::Fallback => symbolic(
                 symbolic::APP_FALLBACK,
                 size,
-                crate::theme::palette::TEXT_MUTED,
+                crate::theme::palette::TEXT_SECONDARY,
             ),
         }
     }

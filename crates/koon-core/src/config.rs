@@ -9,6 +9,7 @@
 //! `org.koon.Shell.ReloadConfig` ([`crate::dbus::shell`]) so the running
 //! panel, dock and notification centre call [`Config::load`] again.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -31,12 +32,12 @@ pub struct Config {
 }
 
 /// Accent colour: follow the wallpaper, or pin a preset (the colours live in
-/// `theme::palette`).
+/// `theme::palette`) or any `#rrggbb`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(try_from = "String")]
 pub enum Accent {
-    /// The `koon-wall` wallpaper accent ([`crate::accent`]), Kōon Sky
-    /// without one.
+    /// The `koon-wall` wallpaper accent ([`crate::accent`]), the neutral
+    /// fallback without one.
     #[default]
     Auto,
     Sky,
@@ -44,9 +45,12 @@ pub enum Accent {
     Emerald,
     Rose,
     Amber,
+    /// `0xRRGGBB`.
+    Custom(u32),
 }
 
 impl Accent {
+    /// Everything `koon-settings` offers as a swatch.
     pub const ALL: [Accent; 6] = [
         Accent::Auto,
         Accent::Sky,
@@ -57,15 +61,40 @@ impl Accent {
     ];
 
     /// The value written to `shell.toml`.
-    pub fn as_str(self) -> &'static str {
-        match self {
+    pub fn as_str(self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
             Accent::Auto => "auto",
             Accent::Sky => "sky",
             Accent::Indigo => "indigo",
             Accent::Emerald => "emerald",
             Accent::Rose => "rose",
             Accent::Amber => "amber",
-        }
+            Accent::Custom(rgb) => return Cow::Owned(format!("#{rgb:06x}")),
+        })
+    }
+}
+
+impl TryFrom<String> for Accent {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let value = value.trim();
+        Accent::ALL
+            .into_iter()
+            .find(|a| a.as_str() == value)
+            .or_else(|| {
+                value
+                    .starts_with('#')
+                    .then(|| crate::accent::parse_hex(value))
+                    .flatten()
+                    .map(Accent::Custom)
+            })
+            .ok_or_else(|| {
+                format!(
+                    "unknown accent \"{value}\": expected auto, sky, indigo, emerald, rose, \
+                     amber or #rrggbb"
+                )
+            })
     }
 }
 
@@ -98,8 +127,13 @@ impl Motion {
 #[serde(default)]
 pub struct AppearanceConfig {
     pub accent: Accent,
-    /// Opacity of glass surfaces (panel, popovers, dock, toasts), 0.50–0.95.
+    /// Opacity of the blurred surfaces (panel, dock, launcher, lock card),
+    /// 0.50–0.95.
     pub glass_opacity: f32,
+    /// Compositor blur. Without it those surfaces are nearly opaque.
+    pub blur: bool,
+    /// UI font family; empty = Inter ([`crate::fonts`]). Read at start-up.
+    pub font: String,
     pub motion: Motion,
     /// Performance mode for old hardware: always run in light mode
     /// ([`crate::perf`]).
@@ -111,6 +145,8 @@ impl Default for AppearanceConfig {
         Self {
             accent: Accent::Auto,
             glass_opacity: GLASS_OPACITY_DEFAULT,
+            blur: true,
+            font: String::new(),
             motion: Motion::Smooth,
             performance_mode: false,
         }
@@ -118,7 +154,7 @@ impl Default for AppearanceConfig {
 }
 
 /// Default and allowed range of `[appearance].glass_opacity`.
-pub const GLASS_OPACITY_DEFAULT: f32 = 0.82;
+pub const GLASS_OPACITY_DEFAULT: f32 = 0.78;
 pub const GLASS_OPACITY_RANGE: (f32, f32) = (0.50, 0.95);
 
 impl AppearanceConfig {
@@ -434,6 +470,12 @@ impl From<f64> for ConfigValue {
 impl From<&str> for ConfigValue {
     fn from(v: &str) -> Self {
         ConfigValue::Str(v.into())
+    }
+}
+
+impl From<Cow<'_, str>> for ConfigValue {
+    fn from(v: Cow<'_, str>) -> Self {
+        ConfigValue::Str(v.into_owned())
     }
 }
 

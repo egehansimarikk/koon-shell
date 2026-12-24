@@ -38,6 +38,9 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 - **Kōon's own administrator prompt.** `koon-polkit-agent` is now a polkit authentication agent with a Kōon dialog: what will run, which program asked and who authorises it, a password field with show/hide, Enter/Esc, clear errors, one-time codes and fingerprint hints. `polkit-kde` and `procps` are no longer needed; remove `polkit-kde` from the image so only one agent is installed. The `polkit =` line of an existing `wayfire.ini` keeps working. To keep another agent, set `KOON_POLKIT_AGENT=/path/to/agent` in `~/.config/koon/wayfire/environment`.
 - Avatars from AccountsService (files without an extension) are shown again.
 - New home directories get their `~/Desktop`, `~/Downloads`… folders at login (`xdg-user-dirs-update`).
+- **New look.** Neutral dark surfaces, one accent, hairlines instead of glows, shorter animations and the Inter font (Cantarell or Noto Sans when Inter isn't installed; the choice is logged). Text on the accent is always readable, and an accent too dark to see is lightened.
+- **More appearance settings** in `shell.toml`: `accent` also takes any `#rrggbb`, `blur = false` turns only the compositor blur off (surfaces then turn nearly opaque), `font` picks the UI font. The default `glass_opacity` is now 0.78, and `auto` without a wallpaper colour is `#8ab4f8` instead of `#38bdf8`. Your own values keep working.
+- The wallpaper accent is followed through file-change events; every component used to check the file every 2 seconds.
 
 ## What's new in v0.1.11
 
@@ -260,6 +263,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | `polkit` | administrator prompts (`koon-polkit-agent`) | recommended |
 | `xdg-user-dirs` | standard folders in a new home directory | recommended |
 | `swaybg` | wallpaper | optional |
+| Inter, JetBrains Mono | the shell's fonts (Debian `fonts-inter`, `fonts-jetbrains-mono`; Fedora `rsms-inter-fonts`, `jetbrains-mono-fonts`); without them Cantarell, Noto Sans or DejaVu is used |
 | `kitty` (or set `TERMINAL`) | terminal shortcut (`Super+Enter`), `Terminal=true` apps and the bundled Kōon colour config (`assets/kitty/kitty.conf`, copied to `~/.config/kitty/` on first login when missing; JetBrains Mono Nerd Font) | optional |
 | `nautilus` | file manager shortcut (`Super+E`; falls back to `xdg-open ~`) | optional |
 | `grim`, `slurp`, `satty` | `Print`: select a region, then annotate it in satty (without satty the region is saved to `~/Pictures/Screenshots`) | optional |
@@ -405,8 +409,10 @@ terminal = "kitty"
 lock_command = "koon-lock"
 
 [appearance]
-accent = "auto"                 # auto (wallpaper), sky, indigo, emerald, rose, amber
-glass_opacity = 0.82            # 0.50 – 0.95
+accent = "auto"                 # auto (wallpaper), sky, indigo, emerald, rose, amber, "#rrggbb"
+glass_opacity = 0.78            # 0.50 – 0.95
+blur = true                     # compositor blur; off = nearly opaque surfaces
+font = ""                       # UI font; empty = Inter
 motion = "smooth"               # smooth, fast, reduced
 performance_mode = false        # old hardware: no blur, no window animations
 

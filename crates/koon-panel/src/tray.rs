@@ -304,14 +304,14 @@ impl Panel {
             text(truncate(&menu.title, TITLE_MAX_CHARS))
                 .size(12)
                 .font(SEMIBOLD)
-                .style(theme::text_color(palette::TEXT_MUTED)),
+                .style(theme::text_color(palette::TEXT_SECONDARY)),
         )
         .height(Length::Fixed(HEADER_H))
         .padding([0, 10])
         .align_y(Alignment::Center);
 
         let list: Element<'_, Message> = if menu.entries.is_empty() {
-            container(text(strings::EMPTY_MENU).style(theme::text_color(palette::TEXT_DIM)))
+            container(text(strings::EMPTY_MENU).style(theme::text_color(palette::TEXT_MUTED)))
                 .height(Length::Fixed(ROW_H))
                 .padding([0, 10])
                 .align_y(Alignment::Center)
@@ -325,7 +325,7 @@ impl Panel {
         };
 
         self.tray_pop.view(
-            widgets::glass_card(column![header, list])
+            widgets::popover_card(column![header, list])
                 .padding(PAD)
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -351,7 +351,7 @@ fn entry_view(entry: &MenuEntry) -> Element<'_, Message> {
             text(entry.label.as_str())
                 .size(12)
                 .font(SEMIBOLD)
-                .style(theme::text_color(palette::TEXT_DIM)),
+                .style(theme::text_color(palette::TEXT_MUTED)),
         )
         .width(Length::Fill)
         .height(Length::Fixed(ROW_H))
@@ -366,7 +366,7 @@ fn entry_view(entry: &MenuEntry) -> Element<'_, Message> {
             let color = if entry.enabled {
                 palette::TEXT
             } else {
-                palette::TEXT_DIM
+                palette::TEXT_MUTED
             };
             let mut content = row![].spacing(8).align_y(Alignment::Center);
             match entry.toggle {

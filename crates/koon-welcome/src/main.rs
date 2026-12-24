@@ -30,7 +30,7 @@ use koon_core::config::Config;
 use koon_core::icons::{self, symbolic};
 use koon_core::setup;
 use koon_core::theme::{self, palette};
-use koon_core::widgets::{LIGHT, SEMIBOLD};
+use koon_core::widgets::SEMIBOLD;
 use koon_core::{ipc, launch};
 
 const IPC_NAME: &str = "welcome";
@@ -354,7 +354,7 @@ impl Welcome {
             let color = if selected {
                 palette::TEXT
             } else {
-                palette::TEXT_MUTED
+                palette::TEXT_SECONDARY
             };
             button(
                 row![
@@ -445,7 +445,7 @@ impl Welcome {
                 text(strings::SAVED).color(palette::SUCCESS),
                 text(path.display().to_string())
                     .size(12)
-                    .color(palette::TEXT_DIM),
+                    .color(palette::TEXT_MUTED),
             ]
             .spacing(2)
             .into(),
@@ -455,7 +455,7 @@ impl Welcome {
 
         scrollable(
             column![
-                text(strings::INTRO).color(palette::TEXT_MUTED),
+                text(strings::INTRO).color(palette::TEXT_SECONDARY),
                 label(strings::LANGUAGE),
                 languages,
                 label(strings::KEYBOARD),
@@ -480,7 +480,7 @@ impl Welcome {
             ]
             .spacing(10)
             .align_y(Alignment::Center),
-            text(strings::SECURE_BOOT_BODY).color(palette::TEXT_MUTED),
+            text(strings::SECURE_BOOT_BODY).color(palette::TEXT_SECONDARY),
             row![
                 container(text(SECURE_BOOT_COMMAND).font(Font::MONOSPACE).size(13))
                     .padding([4, 10])
@@ -505,7 +505,7 @@ impl Welcome {
         ]
         .spacing(10);
         if !self.has_ujust {
-            secure_boot = secure_boot.push(text(strings::NO_UJUST).color(palette::TEXT_DIM));
+            secure_boot = secure_boot.push(text(strings::NO_UJUST).color(palette::TEXT_MUTED));
         }
 
         let mut app_buttons = row![].spacing(8);
@@ -525,12 +525,12 @@ impl Welcome {
         );
         let apps = column![
             row![
-                icons::symbolic(symbolic::APPS, 20.0, palette::INDIGO),
+                icons::symbolic(symbolic::APPS, 20.0, palette::accent()),
                 text(strings::APPS).size(16).font(SEMIBOLD),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
-            text(strings::APPS_BODY).color(palette::TEXT_MUTED),
+            text(strings::APPS_BODY).color(palette::TEXT_SECONDARY),
             app_buttons,
         ]
         .spacing(10);
@@ -550,8 +550,8 @@ fn header<'a>() -> Element<'a, Message> {
     row![
         logo,
         column![
-            text(strings::HEADING).size(26).font(LIGHT),
-            text(strings::SUBHEADING).color(palette::TEXT_MUTED),
+            text(strings::HEADING).size(26).font(SEMIBOLD),
+            text(strings::SUBHEADING).color(palette::TEXT_SECONDARY),
         ]
         .spacing(2),
     ]
@@ -564,7 +564,7 @@ fn label<'a>(s: &'a str) -> Element<'a, Message> {
     text(s)
         .size(12)
         .font(SEMIBOLD)
-        .color(palette::TEXT_DIM)
+        .color(palette::TEXT_MUTED)
         .into()
 }
 
@@ -592,7 +592,7 @@ fn choice<'a>(
         row![
             column![
                 text(title).font(SEMIBOLD),
-                text(hint).size(12).color(palette::TEXT_DIM),
+                text(hint).size(12).color(palette::TEXT_MUTED),
             ]
             .spacing(2)
             .width(Length::Fill),
@@ -617,7 +617,7 @@ fn shortcuts_page<'a>() -> Element<'a, Message> {
     let (left, right) = strings::SHORTCUTS.split_at(half);
     scrollable(
         column![
-            text(strings::SHORTCUTS_INTRO).color(palette::TEXT_MUTED),
+            text(strings::SHORTCUTS_INTRO).color(palette::TEXT_SECONDARY),
             row![column_of(left), column_of(right)].spacing(16),
         ]
         .spacing(14),
@@ -630,7 +630,7 @@ fn shortcut_row<'a>(keys: &'a [&'a str], what: &'a str) -> Element<'a, Message> 
     let mut caps = row![].spacing(4).align_y(Alignment::Center);
     for (i, key) in keys.iter().enumerate() {
         if i > 0 {
-            caps = caps.push(text("+").size(12).color(palette::TEXT_DIM));
+            caps = caps.push(text("+").size(12).color(palette::TEXT_MUTED));
         }
         caps = caps.push(
             container(text(*key).size(12).font(SEMIBOLD))
@@ -640,7 +640,7 @@ fn shortcut_row<'a>(keys: &'a [&'a str], what: &'a str) -> Element<'a, Message> 
     }
     row![
         container(caps).width(Length::Fixed(170.0)),
-        text(what).color(palette::TEXT_MUTED),
+        text(what).color(palette::TEXT_SECONDARY),
     ]
     .spacing(10)
     .align_y(Alignment::Center)

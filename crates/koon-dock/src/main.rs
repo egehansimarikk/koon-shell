@@ -1121,7 +1121,7 @@ impl Dock {
                 .get(&item.key)
                 .map(|h| h.view(icon_size))
                 .unwrap_or_else(|| {
-                    icons::symbolic(symbolic::APP_FALLBACK, icon_size, palette::TEXT_MUTED)
+                    icons::symbolic(symbolic::APP_FALLBACK, icon_size, palette::TEXT_SECONDARY)
                 });
             let lifted = anim::transform(
                 button(icon)
@@ -1153,7 +1153,7 @@ impl Dock {
                     theme::dock_launcher_glyph(glow),
                 ))
                 .padding(f32::from(CELL_PADDING) + icon_size * 0.2)
-                .style(theme::dock_launcher(glow))
+                .style(theme::dock_cell(glow, 0.0))
                 .on_press(Message::OpenLauncher),
             )
             .on_enter(Message::AppsHover(true))
@@ -1165,16 +1165,7 @@ impl Dock {
         cells = cells.push(separator(icon_size, cell_h));
         cells = cells.push(apps);
 
-        // Inner light line along the top edge, under the icons.
-        let radius = metrics::RADIUS_LARGE + 4.0;
-        let top_light = container(
-            container(Space::new().width(Length::Fill).height(Length::Fixed(1.0)))
-                .style(theme::dock_top_light),
-        )
-        .width(Length::Fill)
-        .padding(Padding::ZERO.top(1.0).left(radius).right(radius));
-
-        let content = stack![container(cells).padding(CARD_PADDING)].push_under(top_light);
+        let content = container(cells).padding(CARD_PADDING);
         let card = container(content)
             .width(Length::Fixed(g.card_w))
             .height(Length::Fixed(g.card_h))
@@ -1184,7 +1175,7 @@ impl Dock {
         let card = mouse_area(card)
             .on_move(Message::CursorMoved)
             .on_exit(Message::CursorLeft);
-        container(card).style(theme::dock_depth).into()
+        card.into()
     }
 
     /// Floating name bubble centred over `tip_x`.
@@ -1244,7 +1235,11 @@ impl Dock {
                 .width(Length::Fill)
                 .height(Length::Fixed(MENU_ROW))
                 .padding([0, 10])
-                .style(theme::dock_menu_item(action == MenuAction::Close, o));
+                .style(if action == MenuAction::Close {
+                    theme::danger_button
+                } else {
+                    theme::ghost_button
+                });
             if !menu.closing {
                 entry = entry.on_press(Message::Menu(action));
             }
@@ -1254,8 +1249,8 @@ impl Dock {
             .padding(MENU_PADDING)
             .width(Length::Fixed(MENU_WIDTH))
             .height(Length::Fixed(menu_height(menu.actions.len())))
-            .style(theme::dock_menu(o));
-        let panel = anim::transform(panel)
+            .style(theme::popover_card);
+        let panel = anim::transform(anim::opacity(panel, o))
             .scale(anim::lerp(0.96, 1.0, o))
             .translate(0.0, anim::lerp(8.0, 0.0, o));
 

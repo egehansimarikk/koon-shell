@@ -496,10 +496,8 @@ impl Greeter {
         let bottom = container(self.session_picker())
             .center_x(Length::Fill)
             .padding(iced::padding::bottom(36));
-        // Same ambient light as the lock screen, held still (no redraws).
-        widgets::ambient_backdrop(
+        widgets::backdrop(
             self.wallpaper.as_deref(),
-            0.5,
             column![top, center, bottom].height(Length::Fill),
         )
     }
@@ -556,7 +554,7 @@ impl Greeter {
                 PasswordLook {
                     error: self.error.is_some(),
                     busy: self.busy(),
-                    glow: self.glow.value(),
+                    focus: self.glow.value(),
                     revealed: self.revealed,
                     spin: self.spin,
                 },
@@ -586,12 +584,12 @@ impl Greeter {
         } else if let Phase::Prompt { message, .. } = &self.phase {
             text(truncate(message, 80))
                 .size(13)
-                .color(palette::TEXT_MUTED)
+                .color(palette::TEXT_SECONDARY)
                 .into()
         } else if let Some(note) = self.notes.last() {
             text(truncate(note, 80))
                 .size(13)
-                .color(palette::TEXT_MUTED)
+                .color(palette::TEXT_SECONDARY)
                 .into()
         } else if self.caps {
             widgets::caps_lock_warning(strings::CAPS_LOCK)
@@ -622,7 +620,7 @@ impl Greeter {
                             .color(if i == self.user {
                                 palette::TEXT
                             } else {
-                                palette::TEXT_DIM
+                                palette::TEXT_MUTED
                             }),
                     ]
                     .spacing(4)
@@ -647,10 +645,12 @@ impl Greeter {
         };
         let header = button(
             row![
-                icons::symbolic(symbolic::SETTINGS, 14.0, palette::TEXT_MUTED),
-                text(strings::SESSION).size(12).color(palette::TEXT_MUTED),
+                icons::symbolic(symbolic::SETTINGS, 14.0, palette::TEXT_SECONDARY),
+                text(strings::SESSION)
+                    .size(12)
+                    .color(palette::TEXT_SECONDARY),
                 text(current.name.clone()).size(13),
-                icons::symbolic(chevron, 12.0, palette::TEXT_MUTED),
+                icons::symbolic(chevron, 12.0, palette::TEXT_SECONDARY),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -677,7 +677,7 @@ impl Greeter {
                             text(s.name.clone()).size(13),
                             text(truncate(s.comment.as_deref().unwrap_or(&s.exec), 48))
                                 .size(11)
-                                .color(palette::TEXT_DIM),
+                                .color(palette::TEXT_MUTED),
                         ]
                     ]
                     .spacing(10)
@@ -689,7 +689,7 @@ impl Greeter {
                 .on_press(Message::SelectSession(i)),
             );
         }
-        let card = widgets::glass_card(
+        let card = widgets::popover_card(
             scrollable(list)
                 .height(Length::Shrink)
                 .style(theme::thin_scrollable),
@@ -711,7 +711,7 @@ impl Greeter {
                 (symbolic::ETHERNET, palette::TEXT)
             }
             NetworkStatus::Disconnected => (symbolic::OFFLINE, palette::WARNING),
-            NetworkStatus::Unknown => (symbolic::OFFLINE, palette::TEXT_DIM),
+            NetworkStatus::Unknown => (symbolic::OFFLINE, palette::TEXT_MUTED),
         };
         items = items.push(widgets::status_pill(
             net_icon,

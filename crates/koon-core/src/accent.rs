@@ -3,30 +3,33 @@
 //! `koon-wall` saves its palette to `~/.config/koon/theme.json` and then
 //! broadcasts `org.koon.Wall.ThemeUpdated`. The shell uses only the accent
 //! colour, and only while `[appearance].accent` is `"auto"`
-//! ([`crate::theme::set_wall_accent`]). A missing or invalid file means Kōon
-//! Sky.
+//! ([`crate::theme::set_wall_accent`]). A missing or invalid file means the
+//! neutral fallback ([`DEFAULT_ACCENT`]).
 //!
 //! Components call [`init`] at start-up and follow [`stream`]. The stream
-//! listens for the signal and also polls the file's modification time, so a
-//! change is picked up without a session bus or a running `koon-wall`.
+//! listens for the signal and also watches the file (inotify, no polling),
+//! so a change is picked up without a session bus or a running `koon-wall`.
 
+use std::ffi::CString;
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
 
 use futures::{Stream, StreamExt, future, stream};
 use serde::Deserialize;
+use tokio::io::unix::AsyncFd;
 use zbus::zvariant::Type;
 use zbus::{MatchRule, MessageStream};
 
 use crate::dbus::session_bus;
 
-/// Kōon Sky (`#38bdf8`) as `0xRRGGBB`.
-pub const DEFAULT_ACCENT: u32 = 0x38bdf8;
+/// The neutral fallback accent (`#8ab4f8`) as `0xRRGGBB`.
+pub const DEFAULT_ACCENT: u32 = 0x8ab4f8;
 
 const OBJECT_PATH: &str = "/org/koon/Wall";
 const INTERFACE: &str = "org.koon.Wall";
 const SIGNAL: &str = "ThemeUpdated";
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Argument of `ThemeUpdated`, signature `(ssss)`.
 #[derive(Debug, Deserialize, Type)]
@@ -91,24 +94,92 @@ pub fn init() {
     crate::theme::set_wall_accent(load());
 }
 
-fn modified(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+/// An inotify watch on one directory.
+struct DirWatch {
+    fd: AsyncFd<OwnedFd>,
+}
+
+impl DirWatch {
+    /// Watch files being written, replaced or removed in `dir`. The
+    /// directory is watched rather than the file: writers rename a new file
+    /// over the old one, which would end a watch on the file itself.
+    fn new(dir: &Path) -> io::Result<Self> {
+        let path = CString::new(dir.as_os_str().as_bytes())?;
+        // SAFETY: plain flags; the result is checked before use.
+        let raw = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        if raw < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `raw` is a valid descriptor that nothing else owns.
+        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+        let mask = libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_DELETE | libc::IN_ONLYDIR;
+        // SAFETY: `fd` is open and `path` is NUL-terminated.
+        if unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `fd` owns an open descriptor and keeps it, unchanged, for
+        // as long as the `AsyncFd` that takes it.
+        let fd = unsafe { AsyncFd::register(fd) }.map_err(io::Error::from)?;
+        Ok(Self { fd })
+    }
+
+    /// Wait until something changed. Which file it was doesn't matter:
+    /// [`stream`] drops repeated colours.
+    async fn changed(&self) -> io::Result<()> {
+        let mut buffer = [0u8; 4096];
+        loop {
+            let mut guard = self.fd.readable().await?;
+            let read = guard.try_io(|fd| {
+                // SAFETY: the buffer outlives the call and its length is
+                // passed along.
+                let n = unsafe {
+                    libc::read(
+                        fd.get_ref().as_raw_fd(),
+                        buffer.as_mut_ptr().cast(),
+                        buffer.len(),
+                    )
+                };
+                if n < 0 {
+                    Err(io::Error::last_os_error())
+                } else {
+                    Ok(())
+                }
+            });
+            if let Ok(result) = read {
+                return result;
+            }
+        }
+    }
 }
 
 /// The accent from `theme.json`: once now, then after every change.
 fn file_updates(path: PathBuf) -> impl Stream<Item = u32> + Send {
-    stream::unfold(None, move |seen: Option<Option<SystemTime>>| {
-        let path = path.clone();
-        async move {
-            loop {
-                let now = modified(&path);
-                if seen != Some(now) {
-                    return Some((load_from(&path), Some(now)));
+    stream::once(async move {
+        let watch = path
+            .parent()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+            .and_then(|dir| {
+                std::fs::create_dir_all(dir)?;
+                DirWatch::new(dir)
+            })
+            .inspect_err(|err| log::warn!("cannot watch {}: {err}", path.display()))
+            .ok();
+        let now = load_from(&path);
+        stream::once(future::ready(now)).chain(stream::unfold(
+            (path, watch),
+            |(path, watch)| async move {
+                let watch = watch?;
+                match watch.changed().await {
+                    Ok(()) => Some((load_from(&path), (path, Some(watch)))),
+                    Err(err) => {
+                        log::warn!("stopped watching {}: {err}", path.display());
+                        None
+                    }
                 }
-                tokio::time::sleep(POLL_INTERVAL).await;
-            }
-        }
+            },
+        ))
     })
+    .flatten()
 }
 
 /// The accent of each `ThemeUpdated` signal.
@@ -159,7 +230,7 @@ mod tests {
 
     #[test]
     fn parses_hex() {
-        assert_eq!(parse_hex("#38bdf8"), Some(DEFAULT_ACCENT));
+        assert_eq!(parse_hex("#8ab4f8"), Some(DEFAULT_ACCENT));
         assert_eq!(parse_hex(" F97316 "), Some(0xf97316));
         assert_eq!(parse_hex("#fff"), Some(0xff_ffff));
         for bad in ["", "#12345", "#zzzzzz", "+12345", "##38bdf8", "orange"] {
@@ -177,6 +248,26 @@ mod tests {
             load_from(Path::new("/nonexistent/theme.json")),
             DEFAULT_ACCENT
         );
+    }
+
+    #[tokio::test]
+    async fn follows_the_file() {
+        let dir = std::env::temp_dir().join(format!("koon-accent-{}", std::process::id()));
+        // The directory doesn't exist yet: the first login.
+        let path = dir.join("theme.json");
+        let mut updates = Box::pin(file_updates(path.clone()));
+        assert_eq!(updates.next().await, Some(DEFAULT_ACCENT));
+        std::fs::write(&path, r##"{"accent_hex":"#a855f7"}"##).unwrap();
+        assert_eq!(updates.next().await, Some(0xa855f7));
+        // Replaced by a rename, as koon-wall and most editors do.
+        let new = dir.join("theme.json.new");
+        std::fs::write(&new, r##"{"accent_hex":"#f97316"}"##).unwrap();
+        std::fs::rename(&new, &path).unwrap();
+        let mut last = None;
+        while last != Some(0xf97316) {
+            last = updates.next().await;
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

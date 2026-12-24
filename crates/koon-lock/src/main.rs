@@ -5,9 +5,8 @@
 //! to us and keeps the screen locked even if this process dies. One lock
 //! surface is shown per output.
 //!
-//! Layout: the wallpaper (or the Kōon gradient) under a dark veil with a
-//! softly breathing sky/indigo light behind the centre; a large clock and
-//! the date at the top; glass status capsules (battery, keyboard layout,
+//! Layout: the wallpaper (or the Kōon gradient) under a dark veil; a large
+//! clock and the date at the top; glass status capsules (battery, keyboard layout,
 //! network) in the top-right corner; a centred glass card with the ringed
 //! avatar, the user's name and the password field (show/hide eye, spinner
 //! while PAM checks, Caps Lock warning); the now-playing card and a small
@@ -47,11 +46,6 @@ mod readiness;
 
 /// How long a power button waits for its confirming second click.
 const CONFIRM_WINDOW: Duration = Duration::from_secs(4);
-/// One breath of the ambient light (swell and fade).
-const BREATH_PERIOD: f32 = 7.0;
-/// The breathing light is redrawn at this rate, not every frame: it moves
-/// slowly enough, and a locked screen should stay cheap.
-const BREATH_STEP: Duration = Duration::from_millis(100);
 /// Spinner speed in turns per second.
 const SPIN_SPEED: f32 = 1.1;
 /// Width of the login card.
@@ -116,7 +110,6 @@ enum Message {
     WallAccent(u32),
     Tick,
     Frame(Instant),
-    Breath(Instant),
     Password(String),
     Submit,
     AuthResult(Result<(), String>),
@@ -137,7 +130,6 @@ struct Lock {
     config: LockConfig,
     locale: Locale,
     now: DateTime<Local>,
-    started: Instant,
     user: Option<UserAccount>,
     service: String,
     wallpaper: Option<PathBuf>,
@@ -154,7 +146,6 @@ struct Lock {
     /// Red tint of the armed power button (0..1).
     arm: Tween,
     /// Ambient light, 0..1 (a slow sine).
-    breath: f32,
     /// Spinner angle while PAM is checking.
     spin: f32,
     spin_start: Instant,
@@ -177,7 +168,6 @@ impl Lock {
             wallpaper: config::wallpaper_path(&config.wallpaper),
             locale: koon_core::locale::system_locale(),
             now: Local::now(),
-            started: now,
             user: users::current_user(),
             password: String::new(),
             revealed: false,
@@ -189,7 +179,6 @@ impl Lock {
             media: None,
             armed: None,
             arm: Tween::new(0.0, anim::QUICK, Easing::Smooth),
-            breath: 0.0,
             spin: 0.0,
             spin_start: now,
             open: entrance(),
@@ -215,7 +204,6 @@ impl Lock {
         Subscription::batch([
             anim::frames(animating, Message::Frame),
             Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
-            iced::time::every(BREATH_STEP).map(Message::Breath),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             event::listen_with(|event, _status, _id| match event {
                 Event::Keyboard(keyboard::Event::KeyPressed {
@@ -276,11 +264,6 @@ impl Lock {
                     let t = now.saturating_duration_since(self.spin_start).as_secs_f32();
                     self.spin = (t * SPIN_SPEED).fract() * TAU;
                 }
-                Task::none()
-            }
-            Message::Breath(now) => {
-                let t = now.saturating_duration_since(self.started).as_secs_f32();
-                self.breath = breath(t);
                 Task::none()
             }
             Message::Password(p) => {
@@ -431,9 +414,8 @@ impl Lock {
             .align_right(Length::Fill)
             .padding(20);
 
-        widgets::ambient_backdrop(
+        widgets::backdrop(
             self.wallpaper.as_deref(),
-            self.breath,
             stack![column![clock, center, bottom].height(Length::Fill), status],
         )
     }
@@ -458,7 +440,7 @@ impl Lock {
             PasswordLook {
                 error: self.error.is_some(),
                 busy: self.checking,
-                glow: self.glow.value(),
+                focus: self.glow.value(),
                 revealed: self.revealed,
                 spin: self.spin,
             },
@@ -584,15 +566,10 @@ fn network_look(status: &NetworkStatus) -> Option<(&'static [u8], String, iced::
         NetworkStatus::Disconnected => Some((
             symbolic::OFFLINE,
             strings::OFFLINE.into(),
-            palette::TEXT_MUTED,
+            palette::TEXT_SECONDARY,
         )),
         NetworkStatus::Unknown => None,
     }
-}
-
-/// Ambient light level at `t` seconds: a slow sine between 0 and 1.
-fn breath(t: f32) -> f32 {
-    0.5 - 0.5 * (t / BREATH_PERIOD * TAU).cos()
 }
 
 /// Entrance of the login card: a critically damped spring (~310 ms).
@@ -630,16 +607,6 @@ mod tests {
             friendly_error("Account locked due to 3 failed logins"),
             "Account locked due to 3 failed logins"
         );
-    }
-
-    #[test]
-    fn breath_stays_in_range_and_loops() {
-        for i in 0..100 {
-            let b = breath(i as f32 * 0.37);
-            assert!((0.0..=1.0).contains(&b));
-        }
-        assert!(breath(0.0).abs() < 1e-6);
-        assert!((breath(BREATH_PERIOD / 2.0) - 1.0).abs() < 1e-5);
     }
 
     #[test]

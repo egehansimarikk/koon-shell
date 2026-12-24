@@ -684,14 +684,16 @@ impl App {
             .width(Length::Fill)
             .height(Length::Fixed(Self::toast_card_height(n)))
             .clip(true)
-            .style(theme::toast_faded(n.urgency == Urgency::Critical, opacity));
+            .style(theme::toast(n.urgency == Urgency::Critical));
 
         let click = if n.has_default_action() {
             Message::Invoke(n.id, "default".into())
         } else {
             Message::Dismiss(n.id)
         };
-        mouse_area(card).on_press(click).into()
+        mouse_area(anim::opacity(card, opacity))
+            .on_press(click)
+            .into()
     }
 
     /// Icon, app name, summary and body (up to `body_lines` lines).
@@ -725,15 +727,19 @@ impl App {
                 truncate(&n.app_name, 32)
             })
             .size(11)
-            .style(theme::text_color(palette::TEXT_MUTED)),
+            .style(theme::text_color(palette::TEXT_SECONDARY)),
             Space::new().width(Length::Fill),
             text(n.received.format("%H:%M").to_string())
                 .size(11)
-                .style(theme::text_color(palette::TEXT_DIM)),
-            button(icons::symbolic(symbolic::CLOSE, 11.0, palette::TEXT_MUTED))
-                .padding(3)
-                .style(theme::ghost_button)
-                .on_press(Message::Dismiss(n.id)),
+                .style(theme::text_color(palette::TEXT_MUTED)),
+            button(icons::symbolic(
+                symbolic::CLOSE,
+                11.0,
+                palette::TEXT_SECONDARY
+            ))
+            .padding(3)
+            .style(theme::ghost_button)
+            .on_press(Message::Dismiss(n.id)),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -752,7 +758,7 @@ impl App {
             texts = texts.push(
                 text(truncate(&n.body.replace('\n', " "), body_max))
                     .size(12)
-                    .style(theme::text_color(palette::TEXT_MUTED)),
+                    .style(theme::text_color(palette::TEXT_SECONDARY)),
             );
         }
 
@@ -781,11 +787,11 @@ impl App {
             text(strings::TITLE).size(16).font(SEMIBOLD),
             text(format!("{}", self.history.len()))
                 .size(12)
-                .style(theme::text_color(palette::TEXT_DIM)),
+                .style(theme::text_color(palette::TEXT_MUTED)),
             Space::new().width(Length::Fill),
             button(
                 row![
-                    icons::symbolic(symbolic::TRASH, 13.0, palette::TEXT_MUTED),
+                    icons::symbolic(symbolic::TRASH, 13.0, palette::TEXT_SECONDARY),
                     text(strings::CLEAR_ALL).size(12)
                 ]
                 .spacing(6)
@@ -794,10 +800,14 @@ impl App {
             .padding([5, 10])
             .style(theme::ghost_button)
             .on_press_maybe((!self.history.is_empty()).then_some(Message::ClearAll)),
-            button(icons::symbolic(symbolic::CLOSE, 13.0, palette::TEXT_MUTED))
-                .padding(6)
-                .style(theme::ghost_button)
-                .on_press(Message::ToggleDrawer),
+            button(icons::symbolic(
+                symbolic::CLOSE,
+                13.0,
+                palette::TEXT_SECONDARY
+            ))
+            .padding(6)
+            .style(theme::ghost_button)
+            .on_press(Message::ToggleDrawer),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -810,7 +820,7 @@ impl App {
                     if self.dnd {
                         palette::accent()
                     } else {
-                        palette::TEXT_MUTED
+                        palette::TEXT_SECONDARY
                     }
                 ),
                 widgets::switch_row(strings::DND, self.dnd, Message::SetDnd),
@@ -823,8 +833,8 @@ impl App {
         let list: Element<'_, Message> = if self.history.is_empty() {
             container(
                 column![
-                    icons::symbolic(symbolic::BELL, 32.0, palette::TEXT_DIM),
-                    text(strings::EMPTY).style(theme::text_color(palette::TEXT_DIM)),
+                    icons::symbolic(symbolic::BELL, 32.0, palette::TEXT_MUTED),
+                    text(strings::EMPTY).style(theme::text_color(palette::TEXT_MUTED)),
                 ]
                 .spacing(10)
                 .align_x(Alignment::Center),
@@ -857,7 +867,7 @@ impl App {
         };
 
         self.drawer_pop.view(
-            widgets::glass_card(column![header, dnd, list].spacing(12).padding(16))
+            widgets::popover_card(column![header, dnd, list].spacing(12).padding(16))
                 .width(Length::Fill)
                 .height(Length::Fill),
         )

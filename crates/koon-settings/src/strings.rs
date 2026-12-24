@@ -99,6 +99,7 @@ strings! {
     ACCENT_AUTO: "Wallpaper", "Duvar kâğıdı";
     ACCENT_SKY: "Kōon Sky", "Kōon Gök";
     ACCENT_INDIGO: "Indigo", "Çivit";
+    ACCENT_CUSTOM: "Custom", "Özel";
     ACCENT_EMERALD: "Emerald", "Zümrüt";
     ACCENT_ROSE: "Rose", "Gül";
     ACCENT_AMBER: "Amber", "Kehribar";

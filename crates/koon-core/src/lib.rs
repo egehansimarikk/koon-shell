@@ -11,7 +11,8 @@
 //! | [`autostart`]  | Apps started at login (the session's `autostart` script)  |
 //! | [`accent`]     | Wallpaper accent from `koon-wall` (`theme.json` + signal)   |
 //! | [`anim`]       | Tweens, easing curves, frame subscription, `Transform` widget |
-//! | [`theme`]      | Kōon Dark palette, iced `Theme` and widget style functions  |
+//! | [`theme`]      | Design tokens, iced `Theme` and widget style functions      |
+//! | [`fonts`]      | UI and monospace font selection                             |
 //! | [`widgets`]    | Reusable tiles, sliders, clock header, avatar, media card   |
 //! | [`icons`]      | Built-in symbolic SVG icons + freedesktop icon-theme lookup |
 //! | [`desktop`]    | `.desktop` file discovery, parsing and fuzzy search scoring |
@@ -51,6 +52,7 @@ pub mod dbus;
 pub mod desktop;
 pub mod display;
 pub mod dock_pins;
+pub mod fonts;
 pub mod history;
 pub mod icons;
 pub mod ipc;

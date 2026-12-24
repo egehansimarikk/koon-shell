@@ -11,7 +11,8 @@
 //!   frames) and decorative motion (the dock's magnification wave and
 //!   launch bounce) is skipped;
 //! * `koon-panel` switches the compositor's blur and window animations off
-//!   ([`crate::wayfire::set_light_effects`]) and back on afterwards.
+//!   ([`sync_compositor`]) and back on afterwards. `[appearance].blur` turns
+//!   only the blur off.
 //!
 //! Follow it with `Subscription::run(perf::stream)`: the first item is the
 //! current state, then one per change of the power profile or the config.
@@ -22,6 +23,7 @@ use zbus::{MatchRule, MessageStream};
 
 use crate::config::Config;
 use crate::dbus::power_profiles::{self, PowerProfile};
+use crate::wayfire::Effects;
 
 /// Give large buffers (decoded full-size images) back to the system as soon
 /// as they are freed. By default glibc raises its `mmap` threshold after the
@@ -86,10 +88,15 @@ pub async fn light() -> bool {
     Config::load().appearance.performance_mode || software_rendering() || power_saver().await
 }
 
-/// Bring the compositor's effects in line with [`light`].
+/// Bring the compositor's effects in line with [`light`] and
+/// `[appearance].blur`. Writes `wayfire.ini` only if something changes.
 pub async fn sync_compositor() -> Result<(), String> {
-    let on = light().await;
-    tokio::task::spawn_blocking(move || crate::wayfire::set_light_effects(on))
+    let light = light().await;
+    let effects = Effects {
+        blur: !light && Config::load().appearance.blur,
+        animations: !light,
+    };
+    tokio::task::spawn_blocking(move || crate::wayfire::set_effects(effects))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())

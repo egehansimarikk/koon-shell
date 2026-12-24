@@ -171,7 +171,6 @@ pub enum SliderKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Hot {
     Tile(Tile, TilePart),
-    Slider(SliderKind),
 }
 
 /// Every tween of the Quick Settings card (it opens with a short opaque
@@ -605,7 +604,7 @@ fn launch_row<'a>(
     line: iced::widget::Row<'a, Message>,
     program: &'static str,
 ) -> Element<'a, Message> {
-    let chevron = icons::symbolic(symbolic::CHEVRON_RIGHT, 12.0, palette::TEXT_MUTED);
+    let chevron = icons::symbolic(symbolic::CHEVRON_RIGHT, 12.0, palette::TEXT_SECONDARY);
     button(line.push(chevron))
         .width(Length::Fill)
         .height(Length::Fixed(SINK_ROW_H))
@@ -622,13 +621,13 @@ fn gpu_row(perf: &Perf) -> Element<'_, Message> {
     let (note, color) = if perf.action_required {
         (strings::RESTART_NEEDED, palette::WARNING)
     } else {
-        ("", palette::TEXT_MUTED)
+        ("", palette::TEXT_SECONDARY)
     };
     let line = row![
         icons::symbolic(symbolic::DISPLAY, 14.0, color),
         text(strings::GPU)
             .size(12)
-            .style(theme::text_color(palette::TEXT_MUTED)),
+            .style(theme::text_color(palette::TEXT_SECONDARY)),
         text(mode).size(12),
         text(note)
             .size(11)
@@ -1209,7 +1208,7 @@ impl Panel {
         // The content keeps its final layout; the card's height springs
         // and reveals (or hides) its bottom part.
         let card_h = a.card.value().max(PAD * 2.0);
-        let card = widgets::glass_card(anim::clip_height(content, card_h - PAD * 2.0))
+        let card = widgets::popover_card(anim::clip_height(content, card_h - PAD * 2.0))
             .padding(PAD)
             .width(Length::Fill)
             .height(Length::Fixed(card_h))
@@ -1228,7 +1227,6 @@ impl Panel {
             value: value.value(),
             percent,
             dimmed,
-            hover: self.qs.hover(Hot::Slider(kind)),
         }
     }
 
@@ -1253,7 +1251,6 @@ impl Panel {
                 Some(Message::ToggleMute),
                 Message::VolumeDrag,
                 Message::VolumeRelease,
-                |inside| Message::QsHover(Hot::Slider(SliderKind::Volume), inside),
             )]
             .spacing(INNER_GAP);
             if !d.sinks.is_empty() {
@@ -1281,7 +1278,6 @@ impl Panel {
                         None,
                         Message::BrightnessDrag,
                         Message::BrightnessRelease,
-                        |inside| Message::QsHover(Hot::Slider(SliderKind::Brightness), inside),
                     ))
                     .padding(SECTION_PAD)
                     .width(Length::Fill),
@@ -1333,7 +1329,7 @@ impl Panel {
                 text(truncate(&name, 26)).size(14).font(SEMIBOLD),
                 text(date)
                     .size(12)
-                    .style(theme::text_color(palette::TEXT_MUTED)),
+                    .style(theme::text_color(palette::TEXT_SECONDARY)),
             ]
             .spacing(1),
             Space::new().width(Length::Fill),
@@ -1448,7 +1444,7 @@ impl Panel {
     /// Opens koon-audio (equalizer, per-app volume).
     fn advanced_audio_row(&self) -> Element<'_, Message> {
         let mut line = row![
-            icons::symbolic(symbolic::SETTINGS, 14.0, palette::TEXT_MUTED),
+            icons::symbolic(symbolic::SETTINGS, 14.0, palette::TEXT_SECONDARY),
             text(strings::ADVANCED_AUDIO).size(12).width(Length::Fill),
         ]
         .spacing(8)
@@ -1485,16 +1481,16 @@ impl Panel {
         };
         let header = button(
             row![
-                icons::symbolic(symbolic::HEADPHONES, 14.0, palette::TEXT_MUTED),
+                icons::symbolic(symbolic::HEADPHONES, 14.0, palette::TEXT_SECONDARY),
                 text(strings::OUTPUT)
                     .size(12)
-                    .style(theme::text_color(palette::TEXT_MUTED)),
+                    .style(theme::text_color(palette::TEXT_SECONDARY)),
                 text(truncate(&current, 26))
                     .size(12)
                     .wrapping(text::Wrapping::None)
                     .width(Length::Fill),
                 rate_label,
-                icons::symbolic(chevron, 12.0, palette::TEXT_MUTED),
+                icons::symbolic(chevron, 12.0, palette::TEXT_SECONDARY),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -1658,7 +1654,7 @@ impl Panel {
             return container(
                 text(empty)
                     .size(12)
-                    .style(theme::text_color(palette::TEXT_DIM)),
+                    .style(theme::text_color(palette::TEXT_MUTED)),
             )
             .center_x(Length::Fill)
             .center_y(Length::Fixed(height))
@@ -1696,14 +1692,14 @@ impl Panel {
                             .wrapping(text::Wrapping::None),
                         text(format!("{}%", ap.strength))
                             .size(11)
-                            .style(theme::text_color(palette::TEXT_DIM)),
+                            .style(theme::text_color(palette::TEXT_MUTED)),
                     ]
                     .width(Length::Fill),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center);
                 if ap.secured {
-                    line = line.push(icons::symbolic(symbolic::LOCK, 12.0, palette::TEXT_DIM));
+                    line = line.push(icons::symbolic(symbolic::LOCK, 12.0, palette::TEXT_MUTED));
                 }
                 if ap.active {
                     line = line.push(icons::symbolic(symbolic::CHECK, 14.0, palette::accent()));
@@ -1767,7 +1763,7 @@ impl Panel {
                 Space::new().width(Length::Fill),
                 button(
                     row![
-                        icons::symbolic(symbolic::RESTART, 13.0, palette::TEXT_MUTED),
+                        icons::symbolic(symbolic::RESTART, 13.0, palette::TEXT_SECONDARY),
                         text(strings::RESCAN).size(12)
                     ]
                     .spacing(6)
@@ -1831,13 +1827,13 @@ impl Panel {
             let heading = text(label)
                 .size(11)
                 .font(SEMIBOLD)
-                .style(theme::text_color(palette::TEXT_MUTED))
+                .style(theme::text_color(palette::TEXT_SECONDARY))
                 .height(Length::Fixed(BT_LABEL_H));
             let body: Element<'_, Message> = if rows.is_empty() {
                 container(
                     text(empty)
                         .size(12)
-                        .style(theme::text_color(palette::TEXT_DIM)),
+                        .style(theme::text_color(palette::TEXT_MUTED)),
                 )
                 .center_x(Length::Fill)
                 .center_y(Length::Fixed(LIST_ROW_H))
@@ -1887,7 +1883,7 @@ impl Panel {
                     .wrapping(text::Wrapping::None),
                 text(status)
                     .size(11)
-                    .style(theme::text_color(palette::TEXT_DIM)),
+                    .style(theme::text_color(palette::TEXT_MUTED)),
             ]
             .width(Length::Fill),
         ]
@@ -1908,7 +1904,7 @@ impl Panel {
             let color = if level <= 15 {
                 palette::DANGER
             } else {
-                palette::TEXT_MUTED
+                palette::TEXT_SECONDARY
             };
             line = line.push(
                 row![
@@ -1949,8 +1945,12 @@ impl Panel {
                         .then(|| Message::BluetoothForget(dev.path.clone()))
                 ),
                 button(
-                    container(icons::symbolic(symbolic::CLOSE, 12.0, palette::TEXT_MUTED))
-                        .center(Length::Fixed(LIST_ROW_H)),
+                    container(icons::symbolic(
+                        symbolic::CLOSE,
+                        12.0,
+                        palette::TEXT_SECONDARY
+                    ))
+                    .center(Length::Fixed(LIST_ROW_H)),
                 )
                 .width(Length::Fixed(28.0))
                 .padding(0)
@@ -1961,8 +1961,12 @@ impl Panel {
             .into()
         } else {
             button(
-                container(icons::symbolic(symbolic::MORE, 14.0, palette::TEXT_MUTED))
-                    .center(Length::Fixed(LIST_ROW_H)),
+                container(icons::symbolic(
+                    symbolic::MORE,
+                    14.0,
+                    palette::TEXT_SECONDARY,
+                ))
+                .center(Length::Fixed(LIST_ROW_H)),
             )
             .width(Length::Fixed(28.0))
             .padding(0)

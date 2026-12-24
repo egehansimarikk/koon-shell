@@ -22,7 +22,7 @@ use koon_core::icons::{self, symbolic};
 use koon_core::night_light::{self, NightLight};
 use koon_core::setup::Libinput;
 use koon_core::theme::{self, palette};
-use koon_core::widgets::{self, LIGHT, SEMIBOLD, truncate};
+use koon_core::widgets::{self, SEMIBOLD, truncate};
 
 use crate::system::{Level, SystemMessage};
 use crate::{
@@ -56,7 +56,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Page::Shortcuts => shortcuts(app),
         Page::About => about(app),
     };
-    let page = column![text(app.page.label()).size(26).font(LIGHT), content]
+    let page = column![text(app.page.label()).size(26).font(SEMIBOLD), content]
         .spacing(18)
         .max_width(CONTENT_MAX);
     let page = scrollable(
@@ -98,7 +98,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
         let color = if selected {
             palette::TEXT
         } else {
-            palette::TEXT_MUTED
+            palette::TEXT_SECONDARY
         };
         let icon_color = if selected { palette::accent() } else { color };
         items = items.push(
@@ -123,7 +123,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
             icons::symbolic(symbolic::CHECK, 13.0, palette::SUCCESS),
             text(strings::SAVED.get())
                 .size(12)
-                .style(theme::text_color(palette::TEXT_MUTED)),
+                .style(theme::text_color(palette::TEXT_SECONDARY)),
         ]
         .spacing(6)
         .align_y(Alignment::Center)
@@ -134,7 +134,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
                 .style(theme::text_color(palette::DANGER)),
             text(truncate(&strings::error(err), 120))
                 .size(11)
-                .style(theme::text_color(palette::TEXT_DIM)),
+                .style(theme::text_color(palette::TEXT_MUTED)),
         ]
         .spacing(2)
         .into(),
@@ -153,7 +153,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     )
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(theme::glass_card);
+    .style(theme::popover_card);
     container(card)
         .width(Length::Fixed(SIDEBAR_WIDTH))
         .height(Length::Fill)
@@ -170,21 +170,21 @@ fn card<'a>(title: &'a str, body: impl Into<Element<'a, Message>>) -> Element<'a
     container(column![text(title).size(15).font(SEMIBOLD), body.into()].spacing(14))
         .padding(18)
         .width(Length::Fill)
-        .style(theme::glass_card)
+        .style(theme::popover_card)
         .into()
 }
 
 fn hint<'a>(s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(s)
         .size(12)
-        .style(theme::text_color(palette::TEXT_DIM))
+        .style(theme::text_color(palette::TEXT_MUTED))
         .into()
 }
 
 fn muted<'a>(s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(s)
         .size(13)
-        .style(theme::text_color(palette::TEXT_MUTED))
+        .style(theme::text_color(palette::TEXT_SECONDARY))
         .into()
 }
 
@@ -208,7 +208,7 @@ fn choice<'a>(
         label = label.push(
             text(hint_text)
                 .size(12)
-                .style(theme::text_color(palette::TEXT_DIM)),
+                .style(theme::text_color(palette::TEXT_MUTED)),
         );
     }
     button(row![label, mark].align_y(Alignment::Center))
@@ -239,7 +239,7 @@ fn slider_line<'a>(
         control.into(),
         text(value)
             .size(12)
-            .style(theme::text_color(palette::TEXT_MUTED))
+            .style(theme::text_color(palette::TEXT_SECONDARY))
             .width(Length::Fixed(56.0))
             .align_x(Alignment::End),
     ]
@@ -271,9 +271,9 @@ fn small_button<'a>(label: &'a str, on_press: Option<Message>) -> Element<'a, Me
 
 fn icon_button<'a>(icon: &'static [u8], on_press: Option<Message>) -> Element<'a, Message> {
     let color = if on_press.is_some() {
-        palette::TEXT_MUTED
+        palette::TEXT_SECONDARY
     } else {
-        palette::TEXT_DIM
+        palette::TEXT_MUTED
     };
     button(icons::symbolic(icon, 14.0, color))
         .padding(6)
@@ -306,7 +306,7 @@ fn appearance(app: &App) -> Element<'_, Message> {
     let performance = container(performance)
         .padding(18)
         .width(Length::Fill)
-        .style(theme::glass_card);
+        .style(theme::popover_card);
 
     // App style
     let style: Element<'_, Message> = match app.dark {
@@ -416,7 +416,7 @@ fn appearance(app: &App) -> Element<'_, Message> {
                 .style(theme::text_color(if selected {
                     palette::TEXT
                 } else {
-                    palette::TEXT_MUTED
+                    palette::TEXT_SECONDARY
                 })),
         ]
         .spacing(6)
@@ -495,6 +495,7 @@ fn accent_label(accent: Accent) -> &'static str {
         Accent::Emerald => strings::ACCENT_EMERALD,
         Accent::Rose => strings::ACCENT_ROSE,
         Accent::Amber => strings::ACCENT_AMBER,
+        Accent::Custom(_) => strings::ACCENT_CUSTOM,
     }
     .get()
 }
@@ -533,7 +534,7 @@ fn panel(app: &App) -> Element<'_, Message> {
             Space::new().width(Length::Fill),
             text(strings::NOTIFY_OFFLINE.get())
                 .size(12)
-                .style(theme::text_color(palette::TEXT_DIM)),
+                .style(theme::text_color(palette::TEXT_MUTED)),
         ]
         .align_y(Alignment::Center)
         .into(),
@@ -549,7 +550,7 @@ fn panel(app: &App) -> Element<'_, Message> {
                     if app.center.is_some_and(|c| c.dnd) {
                         palette::accent()
                     } else {
-                        palette::TEXT_MUTED
+                        palette::TEXT_SECONDARY
                     }
                 ),
                 dnd
@@ -643,12 +644,12 @@ fn dock(app: &App) -> Element<'_, Message> {
                         if entry.is_some() {
                             palette::TEXT
                         } else {
-                            palette::TEXT_DIM
+                            palette::TEXT_MUTED
                         }
                     )),
                     text(truncate(&detail, 60))
                         .size(11)
-                        .style(theme::text_color(palette::TEXT_DIM)),
+                        .style(theme::text_color(palette::TEXT_MUTED)),
                 ]
                 .spacing(1)
                 .width(Length::Fill),
@@ -1023,7 +1024,7 @@ fn links(app: &App) -> Element<'_, Message> {
         let (color, state) = if link.connected {
             (palette::accent(), strings::CONNECTED)
         } else {
-            (palette::TEXT_MUTED, strings::NOT_CONNECTED)
+            (palette::TEXT_SECONDARY, strings::NOT_CONNECTED)
         };
         let mut rows = column![
             row![
@@ -1093,7 +1094,7 @@ fn wifi(app: &App) -> Element<'_, Message> {
                     if ap.active {
                         palette::accent()
                     } else {
-                        palette::TEXT_MUTED
+                        palette::TEXT_SECONDARY
                     }
                 ),
                 text(truncate(&ap.ssid, 40)).size(13).width(Length::Fill),
@@ -1101,12 +1102,12 @@ fn wifi(app: &App) -> Element<'_, Message> {
             .spacing(10)
             .align_y(Alignment::Center);
             if ap.secured {
-                line = line.push(icons::symbolic(symbolic::LOCK, 12.0, palette::TEXT_DIM));
+                line = line.push(icons::symbolic(symbolic::LOCK, 12.0, palette::TEXT_MUTED));
             }
             line = line.push(
                 text(format!("{}%", ap.strength))
                     .size(12)
-                    .style(theme::text_color(palette::TEXT_DIM)),
+                    .style(theme::text_color(palette::TEXT_MUTED)),
             );
             if ap.active {
                 line = line.push(icons::symbolic(symbolic::CHECK, 14.0, palette::accent()));
@@ -1269,14 +1270,14 @@ fn device_row<'a>(
             if connected {
                 palette::accent()
             } else {
-                palette::TEXT_MUTED
+                palette::TEXT_SECONDARY
             }
         ),
         column![
             text(truncate(name, 40)).size(13),
             text(detail)
                 .size(11)
-                .style(theme::text_color(palette::TEXT_DIM)),
+                .style(theme::text_color(palette::TEXT_MUTED)),
         ]
         .spacing(1)
         .width(Length::Fill),
@@ -1306,7 +1307,7 @@ fn about(app: &App) -> Element<'_, Message> {
         row![
             logo,
             column![
-                text(strings::OS_NAME).size(28).font(LIGHT),
+                text(strings::OS_NAME).size(28).font(SEMIBOLD),
                 container(
                     text(format!("koon-shell v{}", env!("CARGO_PKG_VERSION")))
                         .size(12)
@@ -1323,7 +1324,7 @@ fn about(app: &App) -> Element<'_, Message> {
     )
     .padding(18)
     .width(Length::Fill)
-    .style(theme::glass_card);
+    .style(theme::popover_card);
 
     let (software, hardware): (Element<'_, Message>, Element<'_, Message>) = match &app.sys {
         None => (hint(strings::LOADING.get()), hint(strings::LOADING.get())),
@@ -1362,7 +1363,7 @@ fn about(app: &App) -> Element<'_, Message> {
     let mut secure_boot = column![
         text(strings::SECURE_BOOT_BODY.get())
             .size(13)
-            .style(theme::text_color(palette::TEXT_MUTED)),
+            .style(theme::text_color(palette::TEXT_SECONDARY)),
         row![
             container(text(SECURE_BOOT_COMMAND).font(Font::MONOSPACE).size(13))
                 .padding([4, 10])
@@ -1405,7 +1406,7 @@ fn about(app: &App) -> Element<'_, Message> {
             row![
                 icons::symbolic(icon, 14.0, palette::TEXT),
                 text(label).size(13),
-                icons::symbolic(symbolic::EXTERNAL, 12.0, palette::TEXT_DIM),
+                icons::symbolic(symbolic::EXTERNAL, 12.0, palette::TEXT_MUTED),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -1436,7 +1437,7 @@ fn info_row<'a>(label: &'a str, value: String) -> Element<'a, Message> {
     row![
         text(label)
             .size(13)
-            .style(theme::text_color(palette::TEXT_MUTED))
+            .style(theme::text_color(palette::TEXT_SECONDARY))
             .width(Length::Fixed(150.0)),
         text(value).size(13),
     ]
