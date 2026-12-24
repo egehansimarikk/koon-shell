@@ -87,7 +87,24 @@ supervise() {
     done
 }
 
+# Portal executables often live outside PATH. Check their registration files
+# without starting services or waiting for the session bus.
+check_portal() {
+    local backend="$1" dir
+    local -a dirs
+    IFS=: read -r -a dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    for dir in "${dirs[@]}"; do
+        [[ -r "$dir/xdg-desktop-portal/portals/$backend.portal" ]] && return 0
+    done
+    log "warning: $backend.portal not found. Install xdg-desktop-portal-$backend for $2."
+}
+
 if [[ "${1:-}" == "--components" ]]; then
+    # Wayfire's 0_env imports WAYLAND_DISPLAY and XDG_CURRENT_DESKTOP into
+    # D-Bus and systemd --user once the compositor has created its socket.
+    check_portal wlr "screen sharing and screenshots"
+    check_portal gtk "file dialogs and settings"
+
     # Notification centre first, so org.freedesktop.Notifications is ours
     # before anything sends a notification and the panel's Do Not Disturb
     # tile finds org.koon.Notify at once (the panel also follows it live, so

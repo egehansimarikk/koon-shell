@@ -43,6 +43,7 @@ manifest=(
     "assets/session/start-koon-desktop|bin/start-koon-desktop|755"
     "assets/session/koon-polkit-agent|bin/koon-polkit-agent|755"
     "assets/session/koon-shell.desktop|share/wayland-sessions/koon-shell.desktop|644"
+    "assets/portals/koon-portals.conf|share/xdg-desktop-portal/koon-portals.conf|644"
     "assets/wayfire/wayfire.ini|share/koon-shell/wayfire/wayfire.ini|644"
     "assets/wayfire/autostart|share/koon-shell/wayfire/autostart|644"
     "assets/wayfire/environment|share/koon-shell/wayfire/environment|644"

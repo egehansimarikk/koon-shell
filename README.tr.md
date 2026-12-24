@@ -33,6 +33,12 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## v0.1.11’deki yenilikler
+
+Kōon artık `koon-portals.conf` dosyasını kuruyor. Tarayıcıda ekran paylaşımı ve ekran görüntüsü alma işlemleri için wlr kullanılıyor. Flatpak uygulamalarındaki dosya seçimi ve ayarlar için varsayılan arka uç GTK.
+
+Fedora/Kōon OS ve Debian/Ubuntu üzerinde oturum için gerekli `xdg-desktop-portal`, `xdg-desktop-portal-wlr` ve `xdg-desktop-portal-gtk` paketlerini kurun, ardından oturumu kapatıp yeniden açın. Bir arka uç bulunamazsa oturum açılışı devam eder ve `$XDG_RUNTIME_DIR/koon-desktop.log` (veya `$KOON_LOG`) dosyasına uyarı yazılır.
+
 ## v0.1.10’daki yenilikler
 
 Kōon OS Fedora imajına `polkit-kde` paketini ekleyin. Debian, Ubuntu veya PikaOS üzerinde `polkit-kde-agent-1` paketini kurun. Oturum açıldığında `koon-polkit-agent`, önce `pgrep` (procps) ile çalışan bir aracı olup olmadığını denetler. Ardından sırasıyla KDE, LXQt, GNOME ve MATE aracılarını arar. Her biri için `PATH` ve dağıtıma özgü dizinleri kontrol eder. Seçilen programı veya uyarıları görmek için `$XDG_RUNTIME_DIR/koon-desktop.log` (veya `$KOON_LOG`) dosyasında `[koon-polkit]` ifadesini arayın.
@@ -232,6 +238,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | Paket | Neden | Zorunlu mu? |
 |---|---|---|
 | `wayfire` (≥ 0.9) | compositor; giriş ekranını da çalıştırır | evet |
+| `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk` | Masaüstü portalları, ekran paylaşımı, ekran görüntüsü ve dosya seçimi | gerekli |
 | `pixdecor`, `wayfire-plugin-winshadows` | yuvarlak pencere köşeleri ve gölgeler (kuruluysa kullanılır) | isteğe bağlı |
 | PAM (`libpam0g` / `pam`) | `koon-lock` şifre doğrulaması (her dağıtımda kurulu gelir) | evet |
 | Mesa (Vulkan veya GL) | GPU ile çizim. Yoksa yazılım çiziciye (tiny-skia) düşer | önerilir |
@@ -340,6 +347,7 @@ greetd, `wayfire -c /etc/greetd/wayfire-greeter.ini` komutunu (`KOON_WAYFIRE_PID
 /usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome,koon-settings}
 /usr/bin/start-koon-desktop
 /usr/share/wayland-sessions/koon-shell.desktop
+/usr/share/xdg-desktop-portal/koon-portals.conf
 /usr/share/koon-shell/wayfire/{wayfire.ini,autostart,environment}
 /usr/share/koon-shell/shell.toml
 /usr/share/koon-shell/greeter/greetd.toml
@@ -489,9 +497,9 @@ Betikten Rahatsız Etme: `busctl --user call org.koon.Notify /org/koon/Notify or
 Yeni sürüm yayınlamak için:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.10"
-git tag v0.1.10
-git push origin v0.1.10
+# Cargo.toml → [workspace.package] version = "0.1.11"
+git tag v0.1.11
+git push origin v0.1.11
 ```
 
 Kōon OS imajının `recipe.yml` dosyasında (BlueBuild) kullanım:
@@ -502,6 +510,9 @@ modules:
     install:
       packages:
         - wayfire
+        - xdg-desktop-portal
+        - xdg-desktop-portal-wlr
+        - xdg-desktop-portal-gtk
         - greetd
         - swaybg
         - swayidle
@@ -520,7 +531,7 @@ modules:
   - type: script
     snippets:
       # Tekrarlanabilir imajlar için "latest" yerine sabit bir etiket kullanın:
-      #   .../releases/download/v0.1.10/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.11/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz
@@ -586,6 +597,7 @@ koon-shell/
 │   └── koon-settings/src/{main,pages,strings,system}.rs, pages/{sound,power,startup}.rs
 ├── assets/
 │   ├── session/{start-koon-desktop,koon-shell.desktop,koon-welcome.desktop}
+│   ├── portals/koon-portals.conf
 │   ├── applications/koon-settings.desktop
 │   ├── wayfire/{wayfire.ini,autostart,environment}
 │   ├── greeter/{greetd.toml,wayfire-greeter.ini}

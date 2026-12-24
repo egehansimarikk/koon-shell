@@ -33,6 +33,12 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## What's new in v0.1.11
+
+Kōon now ships `koon-portals.conf`. Browser screen sharing and screenshots use wlr. GTK handles Flatpak file dialogs and settings by default.
+
+On Fedora/Kōon OS and Debian/Ubuntu, install the required session packages `xdg-desktop-portal`, `xdg-desktop-portal-wlr` and `xdg-desktop-portal-gtk`, then log out and back in. If a backend appears missing, startup continues and logs a warning to `$XDG_RUNTIME_DIR/koon-desktop.log` (or `$KOON_LOG`).
+
 ## What's new in v0.1.10
 
 Include `polkit-kde` in the Kōon OS Fedora image. On Debian, Ubuntu or PikaOS, install `polkit-kde-agent-1`. At login, `koon-polkit-agent` checks for a running agent with `pgrep` (procps), then looks for KDE, LXQt, GNOME and MATE in that order. It checks `PATH` and distribution-specific directories for each agent. Look for `[koon-polkit]` in `$XDG_RUNTIME_DIR/koon-desktop.log` (or `$KOON_LOG`) for the selected executable or a warning.
@@ -232,6 +238,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | Package | Used for | Needed? |
 |---|---|---|
 | `wayfire` (≥ 0.9) | compositor; it also hosts the greeter | yes |
+| `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk` | Desktop portals, screen sharing, screenshots and file dialogs | required |
 | `pixdecor`, `wayfire-plugin-winshadows` | rounded window corners and shadows (used when installed) | optional |
 | PAM (`libpam0g` / `pam`) | `koon-lock` password check (present on every distribution) | yes |
 | Mesa (Vulkan or GL) | GPU rendering. Without it, the software renderer (tiny-skia) is used | recommended |
@@ -340,6 +347,7 @@ With `--prefix /usr`, `scripts/install.sh` installs:
 /usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome,koon-settings}
 /usr/bin/start-koon-desktop
 /usr/share/wayland-sessions/koon-shell.desktop
+/usr/share/xdg-desktop-portal/koon-portals.conf
 /usr/share/koon-shell/wayfire/{wayfire.ini,autostart,environment}
 /usr/share/koon-shell/shell.toml
 /usr/share/koon-shell/greeter/greetd.toml
@@ -489,9 +497,9 @@ Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests
 To release:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.10"
-git tag v0.1.10
-git push origin v0.1.10
+# Cargo.toml → [workspace.package] version = "0.1.11"
+git tag v0.1.11
+git push origin v0.1.11
 ```
 
 In the Kōon OS image's `recipe.yml` (BlueBuild):
@@ -502,6 +510,9 @@ modules:
     install:
       packages:
         - wayfire
+        - xdg-desktop-portal
+        - xdg-desktop-portal-wlr
+        - xdg-desktop-portal-gtk
         - greetd
         - swaybg
         - swayidle
@@ -520,7 +531,7 @@ modules:
   - type: script
     snippets:
       # Pin a tag instead of "latest" for reproducible images:
-      #   .../releases/download/v0.1.10/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.11/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz
@@ -586,6 +597,7 @@ koon-shell/
 │   └── koon-settings/src/{main,pages,strings,system}.rs, pages/{sound,power,startup}.rs
 ├── assets/
 │   ├── session/{start-koon-desktop,koon-shell.desktop,koon-welcome.desktop}
+│   ├── portals/koon-portals.conf
 │   ├── applications/koon-settings.desktop
 │   ├── wayfire/{wayfire.ini,autostart,environment}
 │   ├── greeter/{greetd.toml,wayfire-greeter.ini}
