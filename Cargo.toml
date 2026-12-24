@@ -8,6 +8,7 @@ members = [
     "crates/koon-notify",
     "crates/koon-lock",
     "crates/koon-greeter",
+    "crates/koon-polkit-agent",
     "crates/koon-welcome",
     "crates/koon-settings",
 ]

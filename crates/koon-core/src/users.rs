@@ -30,7 +30,17 @@ impl UserAccount {
 
 const ACCOUNTS_ICONS: &str = "/var/lib/AccountsService/icons";
 
-/// Avatar image for `name`, if one exists.
+/// PNG or JPEG by its first bytes: AccountsService icons have no file
+/// extension, and `~/.face` may be an SVG, which can't be shown.
+fn is_picture(path: &Path) -> bool {
+    use std::io::Read;
+    let mut magic = [0_u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_ok_and(|()| magic == *b"\x89PNG" || magic[..3] == [0xff, 0xd8, 0xff])
+}
+
+/// Avatar image for `name`, if a readable PNG or JPEG exists.
 pub fn avatar_path(name: &str, home: &Path) -> Option<PathBuf> {
     [
         Path::new(ACCOUNTS_ICONS).join(name),
@@ -38,7 +48,7 @@ pub fn avatar_path(name: &str, home: &Path) -> Option<PathBuf> {
         home.join(".face.icon"),
     ]
     .into_iter()
-    .find(|p| p.is_file())
+    .find(|p| is_picture(p))
 }
 
 fn from_passwd_fields(fields: &[&str]) -> Option<UserAccount> {
@@ -62,24 +72,32 @@ fn from_passwd_fields(fields: &[&str]) -> Option<UserAccount> {
 
 /// The user running this process.
 pub fn current_user() -> Option<UserAccount> {
-    // SAFETY: getuid never fails; getpwuid_r writes into our buffers only.
+    // SAFETY: getuid never fails.
+    let uid = unsafe { libc::getuid() };
+    by_uid(uid).or_else(|| {
+        // Fall back to the environment (containers without an NSS entry).
+        let name = std::env::var("USER").ok()?;
+        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        Some(UserAccount {
+            real_name: name.clone(),
+            avatar: avatar_path(&name, &home),
+            name,
+            uid,
+            home,
+        })
+    })
+}
+
+/// The account with `uid`, system accounts such as `root` included.
+pub fn by_uid(uid: u32) -> Option<UserAccount> {
+    // SAFETY: getpwuid_r writes into our buffers only.
     unsafe {
-        let uid = libc::getuid();
         let mut pwd: libc::passwd = std::mem::zeroed();
         let mut buf = vec![0 as libc::c_char; 16 * 1024];
         let mut result: *mut libc::passwd = std::ptr::null_mut();
         let rc = libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr(), buf.len(), &mut result);
         if rc != 0 || result.is_null() {
-            // Fall back to the environment (containers without an NSS entry).
-            let name = std::env::var("USER").ok()?;
-            let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-            return Some(UserAccount {
-                real_name: name.clone(),
-                avatar: avatar_path(&name, &home),
-                name,
-                uid,
-                home,
-            });
+            return None;
         }
         let s = |p: *const libc::c_char| {
             if p.is_null() {
@@ -150,6 +168,22 @@ pub fn login_users() -> Vec<UserAccount> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_png_and_jpeg_count_as_avatars() {
+        let dir = std::env::temp_dir().join(format!("koon-avatar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, data: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, data).unwrap();
+            path
+        };
+        assert!(is_picture(&file("user", b"\x89PNG\r\n")));
+        assert!(is_picture(&file("photo", &[0xff, 0xd8, 0xff, 0xe0])));
+        assert!(!is_picture(&file(".face", b"<svg/>")));
+        assert!(!is_picture(&dir.join("missing")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn parses_human_accounts_only() {

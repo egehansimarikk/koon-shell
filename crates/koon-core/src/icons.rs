@@ -172,6 +172,22 @@ pub mod symbolic {
     );
     pub const PHONE: &[u8] =
         icon!(r#"<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>"#);
+    /// Administrator access (polkit dialog).
+    pub const SHIELD: &[u8] = icon!(
+        r#"<path d="M12 3l7.5 2.8v5.4c0 4.6-3 8-7.5 9.8-4.5-1.8-7.5-5.2-7.5-9.8V5.8z"/><path d="M8.8 12l2.3 2.3 4.2-4.6"/>"#
+    );
+    /// Software installation and updates.
+    pub const PACKAGE: &[u8] = icon!(
+        r#"<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>"#
+    );
+    /// A command run in a shell.
+    pub const TERMINAL: &[u8] = icon!(
+        r#"<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>"#
+    );
+    /// Disks and storage.
+    pub const DISK: &[u8] = icon!(
+        r#"<rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M3.8 14L7 4.5h10l3.2 9.5M7 16.5h5"/><circle cx="16.8" cy="16.5" r="0.7" fill="white"/>"#
+    );
     /// "More" (three dots, vertical).
     pub const MORE: &[u8] = icon!(
         r#"<circle cx="12" cy="5" r="1.3" fill="white"/><circle cx="12" cy="12" r="1.3" fill="white"/><circle cx="12" cy="19" r="1.3" fill="white"/>"#

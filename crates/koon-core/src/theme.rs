@@ -85,6 +85,10 @@ pub mod palette {
     pub fn accent_soft() -> Color {
         hex(accent_now(), 0.18)
     }
+    /// Text and icons on top of the accent (contrast of at least 4.5:1).
+    pub fn accent_on() -> Color {
+        super::readable_on(accent())
+    }
     /// The `koon-wall` accent, Kōon Sky without one (see
     /// [`super::set_wall_accent`]).
     pub fn wall_accent() -> Color {
@@ -184,6 +188,40 @@ pub mod metrics {
 }
 
 use palette::*;
+
+/// Relative luminance (WCAG 2.1) of an opaque colour.
+fn luminance(c: Color) -> f32 {
+    let lin = |v: f32| {
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+}
+
+/// Contrast ratio (WCAG 2.1) of two opaque colours, 1.0..=21.0.
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The text colour for a filled `background`: the dark base or white,
+/// whichever reads better, and black for the few mid tones on which neither
+/// reaches 4.5:1.
+pub fn readable_on(background: Color) -> Color {
+    let best = if contrast(background, BASE) >= contrast(background, Color::WHITE) {
+        BASE
+    } else {
+        Color::WHITE
+    };
+    if contrast(background, best) >= 4.5 {
+        best
+    } else {
+        Color::BLACK
+    }
+}
 
 /// Apply `[appearance]`: accent colour, glass opacity and motion mode.
 /// Every component calls this at start-up and again on a live config
@@ -657,16 +695,18 @@ pub fn tile_icon(active: f32) -> Color {
 }
 
 /// Filled accent button (primary action: Unlock, Log In, Connect).
-pub fn accent_button(_theme: &Theme, status: button::Status) -> button::Style {
+/// Disabled it looks like a disabled [`neutral_button`]: a faded accent
+/// would leave its label unreadable.
+pub fn accent_button(theme: &Theme, status: button::Status) -> button::Style {
     let alpha = match status {
         button::Status::Hovered => 0.9,
-        button::Status::Pressed => 0.75,
-        button::Status::Disabled => 0.35,
+        button::Status::Pressed => 0.8,
         button::Status::Active => 1.0,
+        button::Status::Disabled => return neutral_button(theme, status),
     };
     button::Style {
         background: Some(Background::Color(palette::alpha(accent(), alpha))),
-        text_color: BASE,
+        text_color: accent_on(),
         border: Border {
             radius: Radius::from(metrics::RADIUS),
             ..Border::default()
@@ -923,6 +963,67 @@ pub fn login_card(_theme: &Theme) -> container::Style {
             blur_radius: 48.0,
         },
         ..container::Style::default()
+    }
+    .grouped()
+}
+
+/// Modal dialog (`koon-polkit-agent`): dense enough to stay readable over
+/// any window without blur, with a hairline and a deep, soft shadow.
+pub fn dialog_card(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(palette::alpha(SURFACE, 0.97))),
+        text_color: Some(TEXT),
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: Radius::from(metrics::RADIUS_LARGE),
+        },
+        shadow: Shadow {
+            color: hex(0x000000, 0.45),
+            offset: Vector::new(0.0, 12.0),
+            blur_radius: 40.0,
+        },
+        ..container::Style::default()
+    }
+    .grouped()
+}
+
+/// Rounded tile behind a dialog's or a row's leading icon, in the accent
+/// tint.
+pub fn icon_tile(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(accent_soft())),
+        text_color: Some(accent()),
+        border: Border {
+            radius: Radius::from(metrics::RADIUS),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+    .grouped()
+}
+
+/// Neutral filled button next to an [`accent_button`] (Cancel, Back).
+pub fn neutral_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let alpha = match status {
+        button::Status::Hovered => 0.11,
+        button::Status::Pressed => 0.16,
+        button::Status::Active => 0.06,
+        button::Status::Disabled => 0.03,
+    };
+    button::Style {
+        background: Some(Background::Color(hex(0xffffff, alpha))),
+        text_color: if matches!(status, button::Status::Disabled) {
+            TEXT_DIM
+        } else {
+            TEXT
+        },
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: Radius::from(metrics::RADIUS),
+        },
+        ..button::Style::default()
     }
     .grouped()
 }
@@ -1546,7 +1647,23 @@ pub fn toast_faded(critical: bool, opacity: f32) -> impl Fn(&Theme) -> container
 #[cfg(test)]
 mod accent_tests {
     use super::palette::{resolve, setting};
+    use super::{contrast, hex, readable_on};
     use crate::config::Accent;
+
+    #[test]
+    fn text_on_any_accent_is_readable() {
+        // Every 16th step of the RGB cube, not only the presets: wallpaper
+        // accents can be anything.
+        for r in (0..=255u32).step_by(17) {
+            for g in (0..=255u32).step_by(17) {
+                for b in (0..=255u32).step_by(17) {
+                    let accent = hex(r << 16 | g << 8 | b, 1.0);
+                    let ratio = contrast(accent, readable_on(accent));
+                    assert!(ratio >= 4.5, "{r:02x}{g:02x}{b:02x}: {ratio}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn only_auto_follows_the_wallpaper() {

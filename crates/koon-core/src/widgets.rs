@@ -6,8 +6,9 @@
 //! type, and everything fades with an [`anim::opacity`] group (images take
 //! their opacity as a parameter).
 
-use std::path::Path;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use chrono::{DateTime, Local, Locale};
 use iced::widget::{
@@ -254,6 +255,18 @@ pub fn clock_header<'a, M: 'a>(
     .into()
 }
 
+/// The picture at `path`, read once per process and decoded by content:
+/// iced would go by the file extension, which AccountsService icons lack.
+fn avatar_handle(path: &Path) -> Option<image::Handle> {
+    static CACHE: Mutex<Option<HashMap<PathBuf, Option<image::Handle>>>> = Mutex::new(None);
+    let mut cache = CACHE.lock().ok()?;
+    cache
+        .get_or_insert_default()
+        .entry(path.to_path_buf())
+        .or_insert_with(|| std::fs::read(path).ok().map(image::Handle::from_bytes))
+        .clone()
+}
+
 /// Round avatar: the image at `path`, or `initial` on a placeholder disc.
 pub fn avatar<'a, M: 'a>(path: Option<&Path>, initial: char, size: f32) -> Element<'a, M> {
     avatar_faded(path, initial, size, 1.0)
@@ -267,8 +280,8 @@ pub fn avatar_faded<'a, M: 'a>(
     size: f32,
     opacity: f32,
 ) -> Element<'a, M> {
-    match path {
-        Some(p) => image(image::Handle::from_path(p))
+    match path.and_then(avatar_handle) {
+        Some(handle) => image(handle)
             .width(Length::Fixed(size))
             .height(Length::Fixed(size))
             .content_fit(ContentFit::Cover)
@@ -477,12 +490,15 @@ pub struct PasswordLook {
     pub spin: f32,
 }
 
-/// Password entry with a round submit button. `look.error` paints it red;
-/// `look.busy` disables it and turns the submit arrow into a spinner while
-/// PAM / greetd is checking; `look.glow` fades in the accent focus ring.
-/// With `on_reveal` an eye button inside the field shows / hides the
-/// password.
-pub fn password_field<'a, M: Clone + 'a>(
+/// Height of a [`password_entry`].
+pub const PASSWORD_HEIGHT: f32 = 42.0;
+
+/// The framed password input shared by the lock screen, the greeter and the
+/// polkit dialog: `look.glow` fades in the accent focus ring, `look.error`
+/// paints it red, `look.busy` makes it read-only. With `on_reveal` an eye
+/// button inside the frame shows / hides the typed text. Set the width on
+/// the returned container.
+pub fn password_entry<'a, M: Clone + 'a>(
     id: iced::widget::Id,
     placeholder: &'a str,
     value: &'a str,
@@ -490,17 +506,16 @@ pub fn password_field<'a, M: Clone + 'a>(
     on_input: impl Fn(String) -> M + 'a,
     on_submit: M,
     on_reveal: Option<M>,
-) -> Element<'a, M> {
-    let busy = look.busy;
+) -> container::Container<'a, M> {
     let mut input = text_input(placeholder, value)
         .id(id)
         .secure(!look.revealed)
-        .padding([11, 15])
+        .padding([10, 14])
         .size(15)
         .width(Length::Fill)
         .style(theme::password_input_bare);
-    if !busy {
-        input = input.on_input(on_input).on_submit(on_submit.clone());
+    if !look.busy {
+        input = input.on_input(on_input).on_submit(on_submit);
     }
     let mut inner = row![input].align_y(Alignment::Center);
     if let Some(on_reveal) = on_reveal {
@@ -512,19 +527,43 @@ pub fn password_field<'a, M: Clone + 'a>(
         inner = inner.push(
             button(
                 container(icons::symbolic(eye, 16.0, palette::TEXT_MUTED))
-                    .center(Length::Fixed(30.0)),
+                    .center(Length::Fixed(36.0)),
             )
             .padding(0)
             .style(theme::ghost_button)
             .on_press(on_reveal),
         );
-        inner = inner.push(Space::new().width(Length::Fixed(6.0)));
+        inner = inner.push(Space::new().width(Length::Fixed(2.0)));
     }
-    let field = container(inner)
+    container(inner)
         .padding(1)
-        .width(Length::Fixed(PASSWORD_WIDTH))
-        .style(theme::focus_glow(look.glow, look.error));
-    let glyph = if busy {
+        .height(Length::Fixed(PASSWORD_HEIGHT))
+        .align_y(Alignment::Center)
+        .style(theme::focus_glow(look.glow, look.error))
+}
+
+/// [`password_entry`] with a round submit button. While `look.busy` (PAM /
+/// greetd is checking) the submit arrow is a spinner.
+pub fn password_field<'a, M: Clone + 'a>(
+    id: iced::widget::Id,
+    placeholder: &'a str,
+    value: &'a str,
+    look: PasswordLook,
+    on_input: impl Fn(String) -> M + 'a,
+    on_submit: M,
+    on_reveal: Option<M>,
+) -> Element<'a, M> {
+    let field = password_entry(
+        id,
+        placeholder,
+        value,
+        look,
+        on_input,
+        on_submit.clone(),
+        on_reveal,
+    )
+    .width(Length::Fixed(PASSWORD_WIDTH));
+    let glyph = if look.busy {
         icons::symbolic_rotated(symbolic::SPINNER, 18.0, palette::accent(), look.spin)
     } else {
         icons::symbolic(symbolic::ARROW_RIGHT, 16.0, palette::TEXT)
@@ -532,12 +571,46 @@ pub fn password_field<'a, M: Clone + 'a>(
     let submit = button(container(glyph).center(Length::Fixed(40.0)))
         .padding(0)
         .style(theme::round_button)
-        .on_press_maybe((!busy && !value.is_empty()).then_some(on_submit));
+        .on_press_maybe((!look.busy && !value.is_empty()).then_some(on_submit));
     row![field, submit]
         .spacing(8)
         .width(Length::Fixed(PASSWORD_WIDTH + 48.0))
         .align_y(Alignment::Center)
         .into()
+}
+
+/// Height of the buttons in dialogs and settings.
+pub const DIALOG_BUTTON_HEIGHT: f32 = 36.0;
+
+/// A full-width dialog button; `primary` ones are filled with the accent.
+/// `spin` (radians) puts a spinner in front of the label of a button that
+/// is disabled while it works.
+pub fn dialog_button<'a, M: Clone + 'a>(
+    label: &'a str,
+    primary: bool,
+    spin: Option<f32>,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    let mut content = row![].spacing(8).align_y(Alignment::Center);
+    if let Some(spin) = spin {
+        content = content.push(icons::symbolic_rotated(
+            symbolic::SPINNER,
+            14.0,
+            palette::accent(),
+            spin,
+        ));
+    }
+    content = content.push(text(label).size(13).font(SEMIBOLD));
+    let button = button(container(content).center(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fixed(DIALOG_BUTTON_HEIGHT))
+        .padding(0)
+        .on_press_maybe(on_press);
+    if primary {
+        button.style(theme::accent_button).into()
+    } else {
+        button.style(theme::neutral_button).into()
+    }
 }
 
 /// `s` with a hair space between characters: light letter spacing for

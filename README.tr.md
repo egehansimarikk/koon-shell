@@ -33,6 +33,12 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## Yayımlanmadı
+
+- **Kōon'un kendi yönetici penceresi.** `koon-polkit-agent` artık Kōon tasarımlı bir polkit kimlik doğrulama aracısı: ne çalışacağını, hangi programın istediğini ve kimin onayladığını gösterir; parola alanında göster/gizle düğmesi, Enter/Esc desteği, açık hata iletileri, tek kullanımlık kod ve parmak izi yönlendirmeleri vardır. `polkit-kde` ve `procps` artık gerekmez; yalnızca tek aracı kurulu olsun diye `polkit-kde` paketini imajdan çıkarın. Var olan `wayfire.ini` içindeki `polkit =` satırı çalışmaya devam eder. Başka bir aracı kullanmak için `~/.config/koon/wayfire/environment` dosyasına `KOON_POLKIT_AGENT=/aracı/yolu` yazın.
+- AccountsService profil resimleri (uzantısı olmayan dosyalar) yeniden görünür.
+- Yeni ev dizinlerinde `~/Masaüstü`, `~/İndirilenler`… klasörleri oturum açılırken oluşturulur (`xdg-user-dirs-update`).
+
 ## v0.1.11’deki yenilikler
 
 Kōon artık `koon-portals.conf` dosyasını kuruyor. Tarayıcıda ekran paylaşımı ve ekran görüntüsü alma işlemleri için wlr kullanılıyor. Flatpak uygulamalarındaki dosya seçimi ve ayarlar için varsayılan arka uç GTK.
@@ -184,6 +190,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | `koon-notify` | program | Bildirim sunucusu (`org.freedesktop.Notifications`): kayarak gelen baloncuklar (sağ üst veya sağ alt), geçmiş çekmecesi, Rahatsız Etme; `org.koon.Notify` üzerinden yönetilir |
 | `koon-lock` | program | Oturum kilidi (`ext-session-lock-v1`), PAM ile doğrulama, her monitörde ayrı yüzey: saat, cam giriş kartı, durum kapsülleri, medya kartı ve ikinci tıklamayla onaylanan güç çubuğu |
 | `koon-greeter` | program | greetd giriş ekranı: kullanıcı seçici, oturum seçici, klavye düzeni göstergesi, güç menüsü |
+| `koon-polkit-agent` | program (arka plan) | polkit kimlik doğrulama aracısı: yönetici parolası penceresi |
 | `koon-welcome` | program | İlk girişte açılan karşılama penceresi (katman yüzeyi değil, normal pencere): dil ve klavye düzeni, kısayol rehberi, Secure Boot anahtarı kaydı, yazılım merkezi kısayolları |
 | `koon-settings` | program | Kōon Ayarları (normal pencere): ağ ve Bluetooth, ekran ve gece ışığı, ses, güç, fare ve klavye, görünüm, panel ve bildirimler, dock, başlangıç, kısayollar, hakkında. Türkçe ve İngilizce; değişiklikler canlı uygulanır |
 
@@ -250,7 +257,8 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | `gsettings` (glib) ve GNOME masaüstü şemaları | `koon-settings` içinde koyu / açık uygulama stili | isteğe bağlı |
 | `greetd` | giriş ekranı (`koon-greeter`) | isteğe bağlı |
 | `swayidle` | Boştayken, askıya almadan önce ve logind üzerinden `koon-lock --wait-locked` ile kilitleme | otomatik kilitleme için gerekli |
-| `polkit-kde` + `procps-ng` (Fedora) veya `polkit-kde-agent-1` + `procps` (Debian/Ubuntu) | Grafik arayüzde Polkit kimlik doğrulaması ve aracı tespiti | önerilir |
+| `polkit` | yönetici pencereleri (`koon-polkit-agent`) | önerilir |
+| `xdg-user-dirs` | yeni ev dizininde standart klasörler | önerilir |
 | `swaybg` | duvar kâğıdı | isteğe bağlı |
 | `kitty` (veya `TERMINAL` değişkeni) | terminal kısayolu (`Super+Enter`), `Terminal=true` uygulamalar ve Kōon renklerindeki hazır yapılandırma (`assets/kitty/kitty.conf`; yoksa ilk girişte `~/.config/kitty/` altına kopyalanır; JetBrains Mono Nerd Font) | isteğe bağlı |
 | `nautilus` | dosya yöneticisi kısayolu (`Super+E`; yoksa `xdg-open ~`) | isteğe bağlı |
@@ -310,6 +318,7 @@ cargo run -p koon-dock
 cargo run -p koon-notify                     # önce mako/dunst'ı kapatın
 notify-send -u critical "Merhaba" "koon-notify'dan"
 cargo run -p koon-greeter                    # greetd olmadan demo modu; Esc ile çıkılır
+cargo run -p koon-polkit-agent -- --demo   # örnek yönetici penceresi; parola: `koon`
 cargo run -p koon-welcome                    # karşılama penceresi (normal pencere, her compositor'de)
 cargo run -p koon-settings -- --page dock    # ayarlar (normal pencere, her compositor'de)
 ```
@@ -344,7 +353,7 @@ greetd, `wayfire -c /etc/greetd/wayfire-greeter.ini` komutunu (`KOON_WAYFIRE_PID
 `scripts/install.sh` dosyaları şu yerlere kurar (`--prefix /usr` ile):
 
 ```
-/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome,koon-settings}
+/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-polkit-agent,koon-welcome,koon-settings}
 /usr/bin/start-koon-desktop
 /usr/share/wayland-sessions/koon-shell.desktop
 /usr/share/xdg-desktop-portal/koon-portals.conf
@@ -492,7 +501,7 @@ Betikten Rahatsız Etme: `busctl --user call org.koon.Notify /org/koon/Notify or
 
 ## Kōon OS entegrasyonu
 
-`v*` biçiminde bir etiket gönderildiğinde [`release.yml`](.github/workflows/release.yml) workflow'u testleri çalıştırır, sekiz programın release derlemesini alır, `scripts/install.sh` ile hazırlar ve `koon-shell-linux-x86_64.tar.gz` arşivini (yanında `.sha256` ile) GitHub Release'e yükler. Arşiv `usr/` ağacını ve `etc/pam.d/koon-lock` dosyasını içerir, yani doğrudan `/` dizinine açılabilir.
+`v*` biçiminde bir etiket gönderildiğinde [`release.yml`](.github/workflows/release.yml) workflow'u testleri çalıştırır, dokuz programın release derlemesini alır, `scripts/install.sh` ile hazırlar ve `koon-shell-linux-x86_64.tar.gz` arşivini (yanında `.sha256` ile) GitHub Release'e yükler. Arşiv `usr/` ağacını ve `etc/pam.d/koon-lock` dosyasını içerir, yani doğrudan `/` dizinine açılabilir.
 
 Yeni sürüm yayınlamak için:
 
@@ -516,8 +525,8 @@ modules:
         - greetd
         - swaybg
         - swayidle
-        - polkit-kde
-        - procps-ng
+        - polkit
+        - xdg-user-dirs
         - kitty
         - nautilus
         - wireplumber
@@ -593,6 +602,7 @@ koon-shell/
 │   ├── koon-notify/src/{main,server,notification}.rs
 │   ├── koon-lock/src/main.rs
 │   ├── koon-greeter/src/{main,greetd}.rs
+│   ├── koon-polkit-agent/src/{main,agent,helper,request}.rs
 │   ├── koon-welcome/src/{main,strings}.rs
 │   └── koon-settings/src/{main,pages,strings,system}.rs, pages/{sound,power,startup}.rs
 ├── assets/

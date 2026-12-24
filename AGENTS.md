@@ -11,7 +11,7 @@ clients built with **iced 0.14 + iced_layershell 0.19**, except `koon-lock`
 `koon-settings` (regular xdg windows via plain `iced::application`, app ids
 `koon-welcome` / `koon-settings`). No external desktop
 helpers: `koon-notify` replaces mako, `koon-lock` swaylock, `koon-greeter`
-(greetd) SDDM/GDM.
+(greetd) SDDM/GDM, `koon-polkit-agent` polkit-kde.
 
 ## Layout
 
@@ -46,6 +46,10 @@ crates/koon-notify    bin (daemon, Background start): org.freedesktop.Notificati
                       server + org.koon.NotificationCenter; toasts + drawer
 crates/koon-lock      bin: ext-session-lock-v1 lock screen, PAM auth
 crates/koon-greeter   bin: greetd greeter (full-screen Overlay layer surface)
+crates/koon-polkit-agent  bin (daemon, Background start): polkit authentication
+                      agent (`agent` D-Bus, `helper` = polkit-agent-helper-1
+                      conversation, `request` model); modal Overlay dialog.
+                      `--demo` (password `koon`), `--process PID`
 crates/koon-welcome   bin: first-login welcome window (language/keyboard,
                       shortcuts, Secure Boot MOK enrolment, app store)
 crates/koon-settings  bin: Kōon Settings (sidebar, eleven pages, TR/EN
@@ -253,6 +257,16 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   `notify_center::stream` (NameOwnerChanged + signals), not polling. DND
   persists in `state::dnd_path()`; `[notify].do_not_disturb` is only the
   first-start default.
+- `koon-polkit-agent` is started only by the `polkit` entry of wayfire.ini's
+  `[autostart]` (`$KOON_POLKIT_AGENT`, resolved by the session script).
+  polkitd allows one agent per session: a second one logs a warning and exits
+  0. It never checks a password itself: that is `polkit-agent-helper-1`
+  (systemd socket, else setuid). Events carry the conversation number, so a
+  late `SUCCESS` of an old one can't authorise anything. Test the UI with
+  `--demo`, the D-Bus side with a mock authority on a private bus
+  (`DBUS_SYSTEM_BUS_ADDRESS`).
+- Avatars go through `widgets::avatar*` (decoded by content); never
+  `image::Handle::from_path`, AccountsService icons have no extension.
 - `autostart` and the PipeWire quantum file: `koon_core::autostart` rewrites
   only its marked section at the end of the script; `audio::set_quantum`
   owns `pipewire.conf.d/99-koon-quantum.conf` and removes it on Automatic.
@@ -271,9 +285,10 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 ## Releasing
 
 Push a `vX.Y.Z` tag → `.github/workflows/release.yml` builds, stages with
-`scripts/install.sh --prefix /usr --destdir dist/root`, checks that all eight
+`scripts/install.sh --prefix /usr --destdir dist/root`, checks that all nine
 binaries (`koon-panel`, `koon-dock`, `koon-launcher`, `koon-notify`,
-`koon-lock`, `koon-greeter`, `koon-welcome`, `koon-settings`) and
+`koon-lock`, `koon-greeter`, `koon-polkit-agent`, `koon-welcome`,
+`koon-settings`) and
 `usr/share/koon/wayfire-greeter.ini` are there, and uploads
 `koon-shell-linux-x86_64.tar.gz` (`usr/` + `etc/pam.d/koon-lock`) to the
 GitHub Release. CI runs the same staging on every push. Bump

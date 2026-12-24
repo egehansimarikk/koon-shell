@@ -112,6 +112,11 @@ impl Secret {
     pub fn new(password: &str) -> Self {
         Secret(password.as_bytes().to_vec())
     }
+
+    /// The password itself, to hand to an authentication helper.
+    pub fn expose(&self) -> &[u8] {
+        &self.0
+    }
 }
 
 impl Drop for Secret {

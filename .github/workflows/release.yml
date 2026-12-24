@@ -2,9 +2,10 @@ name: Release
 
 # Pushing a tag like v0.1.1 builds the shell for x86_64 Linux and attaches
 # koon-shell-linux-x86_64.tar.gz to a GitHub Release. The tarball contains a
-# usr/ tree (eight binaries: koon-panel, koon-dock, koon-launcher, koon-notify,
-# koon-lock, koon-greeter, koon-welcome, koon-settings, plus data files such as
-# usr/share/koon/wayfire-greeter.ini) and etc/pam.d/koon-lock, so Kōon
+# usr/ tree (nine binaries: koon-panel, koon-dock, koon-launcher, koon-notify,
+# koon-lock, koon-greeter, koon-polkit-agent, koon-welcome, koon-settings, plus
+# data files such as usr/share/koon/wayfire-greeter.ini) and
+# etc/pam.d/koon-lock, so Kōon
 # OS's recipe.yml can install it with:
 #   curl -fsSL <release-url>/koon-shell-linux-x86_64.tar.gz | tar -xz -C /
 
@@ -20,7 +21,7 @@ env:
   CARGO_TERM_COLOR: always
   ARCHIVE: koon-shell-linux-x86_64.tar.gz
   # Every binary scripts/install.sh ships; keep in sync with it.
-  BINARIES: koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-welcome koon-settings
+  BINARIES: koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-polkit-agent koon-welcome koon-settings
 
 jobs:
   release:
@@ -53,6 +54,7 @@ jobs:
           for b in $BINARIES; do
             test -x "dist/root/usr/bin/$b" || { echo "missing $b"; exit 1; }
           done
+          test -f dist/root/etc/pam.d/koon-lock
           test -f dist/root/usr/share/koon/wayfire-greeter.ini
           test -f dist/root/usr/share/koon-shell/wayfire/wayfire.ini
 

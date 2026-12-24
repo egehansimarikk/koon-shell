@@ -1817,6 +1817,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "koon-polkit-agent"
+version = "0.1.11"
+dependencies = [
+ "futures",
+ "iced",
+ "iced_layershell",
+ "koon-core",
+ "log",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "koon-settings"
 version = "0.1.11"
 dependencies = [

@@ -27,6 +27,8 @@
 #   KOON_WAYFIRE_PID         Wayfire's PID (this shell execs into it); the
 #                            shell's Log Out sends it SIGTERM
 #   KOON_SESSION_SCRIPT      this script, for wayfire.ini's [autostart]
+#   KOON_POLKIT_AGENT        the polkit agent, for wayfire.ini's [autostart];
+#                            set it in the environment file to use another
 
 set -euo pipefail
 
@@ -210,7 +212,21 @@ else
     fi
 fi
 
+# Not inherited from an outer Kōon session; the environment file may set it
+# to use another agent.
+unset KOON_POLKIT_AGENT
 load_environment "$config_dir/environment"
+
+# ~/Desktop, ~/Downloads… for a new home directory. Wayfire runs no XDG
+# autostart, where other desktops do this. Existing (customised) entries of
+# user-dirs.dirs are kept.
+if (( ! from_source )); then
+    if command -v xdg-user-dirs-update >/dev/null 2>&1; then
+        xdg-user-dirs-update || log "warning: xdg-user-dirs-update failed"
+    else
+        log "warning: xdg-user-dirs-update not found; install xdg-user-dirs"
+    fi
+fi
 
 # kitty: give new users the Kōon look (never overwrite an existing config;
 # a source checkout leaves $HOME alone).
@@ -247,7 +263,13 @@ fi
 log "config: $config_dir  share: $KOON_SHARE  log: $KOON_LOG"
 export KOON_WAYFIRE_CONFIG_DIR="$config_dir"
 export KOON_SESSION_SCRIPT="$self"
-export KOON_POLKIT_AGENT="$script_dir/koon-polkit-agent"
+# Started once, by the `polkit` entry of wayfire.ini's [autostart]. PATH
+# holds this script's directory (or the checkout's target directory).
+export KOON_POLKIT_AGENT="${KOON_POLKIT_AGENT:-$(command -v koon-polkit-agent || true)}"
+[[ -n "$KOON_POLKIT_AGENT" ]] || {
+    KOON_POLKIT_AGENT=koon-polkit-agent
+    log "warning: koon-polkit-agent not found; administrator prompts will not work"
+}
 # This shell becomes Wayfire below, so its PID is the compositor's.
 export KOON_WAYFIRE_PID=$$
 

@@ -36,12 +36,11 @@ done
 
 root="${destdir%/}$prefix"
 etc_root="${destdir%/}$sysconfdir"
-binaries=(koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-welcome koon-settings)
+binaries=(koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-polkit-agent koon-welcome koon-settings)
 
 # source → destination (relative to $root), and mode
 manifest=(
     "assets/session/start-koon-desktop|bin/start-koon-desktop|755"
-    "assets/session/koon-polkit-agent|bin/koon-polkit-agent|755"
     "assets/session/koon-shell.desktop|share/wayland-sessions/koon-shell.desktop|644"
     "assets/portals/koon-portals.conf|share/xdg-desktop-portal/koon-portals.conf|644"
     "assets/wayfire/wayfire.ini|share/koon-shell/wayfire/wayfire.ini|644"

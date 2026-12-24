@@ -1,9 +1,10 @@
 //! Shared building blocks for the Kōon desktop shell.
 //!
 //! Every shell component (`koon-panel`, `koon-dock`, `koon-launcher`,
-//! `koon-notify`, `koon-lock`, `koon-greeter`, `koon-welcome`, `koon-settings`) depends on this crate so that
-//! colours, widget styles, desktop-entry handling and system integration
-//! behave identically everywhere.
+//! `koon-notify`, `koon-lock`, `koon-greeter`, `koon-polkit-agent`,
+//! `koon-welcome`, `koon-settings`) depends on this crate so that colours,
+//! widget styles, desktop-entry handling and system integration behave
+//! identically everywhere.
 //!
 //! | Module         | Responsibility                                              |
 //! |----------------|-------------------------------------------------------------|
@@ -77,7 +78,7 @@ pub fn init_logging() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(
         "warn,koon_core=info,koon_panel=info,koon_dock=info,koon_launcher=info,\
          koon_notify=info,koon_lock=info,koon_greeter=info,koon_welcome=info,\
-         koon_settings=info",
+         koon_settings=info,koon_polkit_agent=info",
     ))
     .init();
 }

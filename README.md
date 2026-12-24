@@ -33,6 +33,12 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## Unreleased
+
+- **Kōon's own administrator prompt.** `koon-polkit-agent` is now a polkit authentication agent with a Kōon dialog: what will run, which program asked and who authorises it, a password field with show/hide, Enter/Esc, clear errors, one-time codes and fingerprint hints. `polkit-kde` and `procps` are no longer needed; remove `polkit-kde` from the image so only one agent is installed. The `polkit =` line of an existing `wayfire.ini` keeps working. To keep another agent, set `KOON_POLKIT_AGENT=/path/to/agent` in `~/.config/koon/wayfire/environment`.
+- Avatars from AccountsService (files without an extension) are shown again.
+- New home directories get their `~/Desktop`, `~/Downloads`… folders at login (`xdg-user-dirs-update`).
+
 ## What's new in v0.1.11
 
 Kōon now ships `koon-portals.conf`. Browser screen sharing and screenshots use wlr. GTK handles Flatpak file dialogs and settings by default.
@@ -184,6 +190,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | `koon-notify` | binary | Notification daemon (`org.freedesktop.Notifications`) with sliding toast popups (top-right or bottom-right), a history drawer and Do Not Disturb, controlled over `org.koon.Notify` |
 | `koon-lock` | binary | Session lock screen (`ext-session-lock-v1`) with PAM authentication, one surface per monitor: clock, glass login card, status capsules, media card and a power bar that asks for a second click |
 | `koon-greeter` | binary | greetd login screen with user picker, session picker, layout indicator and power menu |
+| `koon-polkit-agent` | binary (daemon) | polkit authentication agent: the administrator password dialog |
 | `koon-welcome` | binary | First-login welcome window (a regular window, not a layer surface): language and keyboard layout, shortcut guide, Secure Boot key enrolment, software-centre shortcuts |
 | `koon-settings` | binary | Kōon Settings (a regular window): network & Bluetooth, display & night light, sound, power, mouse & keyboard, appearance, panel & notifications, dock, startup, shortcuts, about. English and Turkish; changes apply live |
 
@@ -250,7 +257,8 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | `gsettings` (glib) and the GNOME desktop schemas | dark / light app style in `koon-settings` | optional |
 | `greetd` | login screen (`koon-greeter`) | optional |
 | `swayidle` | Idle, pre-suspend and logind locking via `koon-lock --wait-locked` | required for automatic locking |
-| `polkit-kde` + `procps-ng` (Fedora) or `polkit-kde-agent-1` + `procps` (Debian/Ubuntu) | Graphical Polkit authentication and agent detection | recommended |
+| `polkit` | administrator prompts (`koon-polkit-agent`) | recommended |
+| `xdg-user-dirs` | standard folders in a new home directory | recommended |
 | `swaybg` | wallpaper | optional |
 | `kitty` (or set `TERMINAL`) | terminal shortcut (`Super+Enter`), `Terminal=true` apps and the bundled Kōon colour config (`assets/kitty/kitty.conf`, copied to `~/.config/kitty/` on first login when missing; JetBrains Mono Nerd Font) | optional |
 | `nautilus` | file manager shortcut (`Super+E`; falls back to `xdg-open ~`) | optional |
@@ -310,6 +318,7 @@ cargo run -p koon-dock
 cargo run -p koon-notify                   # stop mako/dunst first
 notify-send -u critical "Hello" "from koon-notify"
 cargo run -p koon-greeter                  # demo mode without greetd; Esc quits
+cargo run -p koon-polkit-agent -- --demo   # sample administrator prompt; the password is `koon`
 cargo run -p koon-welcome                  # welcome window (a normal window, any compositor)
 cargo run -p koon-settings -- --page dock  # settings (a normal window, any compositor)
 ```
@@ -344,7 +353,7 @@ greetd runs `wayfire -c /etc/greetd/wayfire-greeter.ini` (with `KOON_WAYFIRE_PID
 With `--prefix /usr`, `scripts/install.sh` installs:
 
 ```
-/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome,koon-settings}
+/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-polkit-agent,koon-welcome,koon-settings}
 /usr/bin/start-koon-desktop
 /usr/share/wayland-sessions/koon-shell.desktop
 /usr/share/xdg-desktop-portal/koon-portals.conf
@@ -492,7 +501,7 @@ Do Not Disturb from a script: `busctl --user call org.koon.Notify /org/koon/Noti
 
 ## Kōon OS integration
 
-Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests the code, builds all eight binaries, stages them with `scripts/install.sh`, and uploads `koon-shell-linux-x86_64.tar.gz` (plus a `.sha256`) to the GitHub Release. The archive contains `usr/` and `etc/pam.d/koon-lock` and can be unpacked directly onto `/`.
+Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests the code, builds all nine binaries, stages them with `scripts/install.sh`, and uploads `koon-shell-linux-x86_64.tar.gz` (plus a `.sha256`) to the GitHub Release. The archive contains `usr/` and `etc/pam.d/koon-lock` and can be unpacked directly onto `/`.
 
 To release:
 
@@ -516,8 +525,8 @@ modules:
         - greetd
         - swaybg
         - swayidle
-        - polkit-kde
-        - procps-ng
+        - polkit
+        - xdg-user-dirs
         - kitty
         - nautilus
         - wireplumber
@@ -593,6 +602,7 @@ koon-shell/
 │   ├── koon-notify/src/{main,server,notification}.rs
 │   ├── koon-lock/src/main.rs
 │   ├── koon-greeter/src/{main,greetd}.rs
+│   ├── koon-polkit-agent/src/{main,agent,helper,request}.rs
 │   ├── koon-welcome/src/{main,strings}.rs
 │   └── koon-settings/src/{main,pages,strings,system}.rs, pages/{sound,power,startup}.rs
 ├── assets/
