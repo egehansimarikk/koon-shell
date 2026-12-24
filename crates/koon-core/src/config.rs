@@ -184,11 +184,12 @@ pub struct PanelConfig {
     pub show_tray: bool,
     /// Percentage next to the battery icon.
     pub show_battery_percent: bool,
-    /// Network capsule.
+    /// Network icon.
     pub show_network: bool,
-    /// Volume capsule.
+    /// Volume icon.
     pub show_volume: bool,
-    /// Seconds between network / battery / volume refreshes.
+    /// Seconds between volume refreshes on systems without `pactl`, the only
+    /// ones where the panel can't follow the changes as they happen.
     pub status_interval_secs: u64,
 }
 

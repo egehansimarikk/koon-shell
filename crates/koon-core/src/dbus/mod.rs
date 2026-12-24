@@ -23,9 +23,15 @@ pub mod session;
 pub mod shell;
 pub mod tray;
 
+use std::time::Duration;
+
+use futures::stream::{self, BoxStream};
+use futures::{FutureExt, SinkExt, Stream, StreamExt};
 use tokio::sync::OnceCell;
+use zbus::fdo::DBusProxy;
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+use zbus::{MatchRule, MessageStream};
 
 /// An object path from a compile-time constant.
 pub(crate) fn static_path(path: &'static str) -> ObjectPath<'static> {
@@ -77,6 +83,70 @@ where
         .await?
         .get_property(name)
         .await
+}
+
+/// Property changes of system-bus objects at or below `path`, and `service`
+/// starting or stopping.
+async fn changes(
+    service: &'static str,
+    path: &'static str,
+) -> zbus::Result<BoxStream<'static, ()>> {
+    let conn = system_bus().await?;
+    let owner = DBusProxy::new(conn)
+        .await?
+        .receive_name_owner_changed_with_args(&[(0, service)])
+        .await?
+        .map(|_| ());
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.freedesktop.DBus.Properties")?
+        .member("PropertiesChanged")?
+        .path_namespace(path)?
+        .build();
+    let properties = MessageStream::for_match_rule(rule, conn, Some(32))
+        .await?
+        .map(|_| ());
+    Ok(stream::select(owner, properties).boxed())
+}
+
+/// The state `query` returns, now and whenever a change of `service`'s
+/// objects below `path` makes `same` say it is a different one. Changes come
+/// in bursts: `settle` is how long one may last before the next query.
+pub(crate) fn watch<T, F>(
+    service: &'static str,
+    path: &'static str,
+    settle: Duration,
+    query: fn() -> F,
+    same: fn(&T, &T) -> bool,
+) -> impl Stream<Item = T>
+where
+    T: Clone + Send + 'static,
+    F: Future<Output = T> + Send + 'static,
+{
+    iced::stream::channel(4, async move |mut output| {
+        let mut changes = match changes(service, path).await {
+            Ok(changes) => changes,
+            Err(err) => {
+                log::warn!("cannot follow {service}: {err}");
+                stream::empty().boxed()
+            }
+        };
+        let mut last: Option<T> = None;
+        loop {
+            let now = query().await;
+            if last.as_ref().is_none_or(|last| !same(last, &now)) {
+                last = Some(now.clone());
+                if output.send(now).await.is_err() {
+                    return;
+                }
+            }
+            if changes.next().await.is_none() {
+                return;
+            }
+            tokio::time::sleep(settle).await;
+            while let Some(Some(())) = changes.next().now_or_never() {}
+        }
+    })
 }
 
 /// Write one property of an object on the system bus.

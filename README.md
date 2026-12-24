@@ -42,6 +42,9 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 - **More appearance settings** in `shell.toml`: `accent` also takes any `#rrggbb`, `blur = false` turns only the compositor blur off (surfaces then turn nearly opaque), `font` picks the UI font. The default `glass_opacity` is now 0.78, and `auto` without a wallpaper colour is `#8ab4f8` instead of `#38bdf8`. Your own values keep working.
 - The wallpaper accent is followed through file-change events; every component used to check the file every 2 seconds.
 - **Redrawn dock.** 42 px icons in a 54 px bar with an 8 px gap below it (it reserves 62 px, so maximized windows end above it), a dot for running apps and an accent bar for the focused one, a calmer hover wave and a single short launch hop. Middle click opens a new window. The dock no longer redraws when a window merely changes its title, which was its CPU use on an otherwise idle desktop, and clicks beside the card reach the window behind it. `icon_size` defaults to 42 (was 44).
+- **Redrawn top bar and Quick Settings.** Network, volume and battery share one capsule that opens Quick Settings; the Wi-Fi icon shows the signal strength and the battery icon its charge, while names and numbers are in Quick Settings. The power button moved there too. Every target in the bar is 28 px high, buttons in Quick Settings are 36 px. The volume / brightness OSD is smaller, fades and glides to the new level.
+- **The panel no longer polls.** Clock, volume, network and battery are followed as events (`timerfd`, `pactl subscribe`, NetworkManager and UPower signals). It used to redraw every second and start `wpctl` every 3 seconds. `status_interval_secs` only matters without `pactl`.
+- **Less blur in Wayfire.** `wayfire.ini` blurs only behind the panel, dock and launcher, and no window animation is longer than 240 ms. An existing `~/.config/koon/wayfire/wayfire.ini` keeps its values; to follow, set `blur_by_default = app_id is "koon-panel" | app_id is "koon-dock" | app_id is "koon-launcher"` under `[blur]`.
 
 ## What's new in v0.1.11
 
@@ -188,7 +191,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | Crate | Kind | Purpose |
 |---|---|---|
 | `koon-core` | library | Kōon Dark palette (runtime accent, glass opacity, motion mode), widget styles and reusable widgets; symbolic icons and icon-theme lookup; `.desktop` and Wayland-session parsing; process launching; `shell.toml` (loading and comment-preserving edits); Unix-socket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, notification centre, StatusNotifierItem tray, live config reload); volume and output devices; backlight; monitors (`wlr-randr`); system information; runtime-loaded PAM; user accounts and avatars; `wlr-foreign-toplevel` window tracking; session setup (language, keyboard, wallpaper, pointer, welcome flag); Wayfire (`wayfire.ini` editing, shortcuts, log out) and light mode |
-| `koon-panel` | binary | Top status bar with an exclusive zone. **Left:** logo (opens the launcher), animated workspace pills and active window title. **Centre:** date and clock. **Right:** one rounded group of hover-animated capsules: system tray icons (StatusNotifierItem; right click opens the app's menu), the notification bell (count, DND), volume (scroll to change it), network, battery (percentage, charging icon) and power. The system capsules open **Quick Settings**. It also draws the volume and brightness **OSD** |
+| `koon-panel` | binary | Top status bar with an exclusive zone. **Left:** logo (opens the launcher), animated workspace pills and active window title. **Centre:** date and clock. **Right:** system tray icons (StatusNotifierItem; right click opens the app's menu), the notification bell (count, DND) and one capsule with network, volume (scroll to change it) and battery, which opens **Quick Settings**. It also draws the volume and brightness **OSD** |
 | `koon-dock` | binary | Centred, rounded glass dock on the bottom edge. Shows pinned apps, a divider, then running apps that aren't pinned, with animated running indicators. Icons magnify in a wave that follows the pointer, show a floating name bubble and hop on launch; middle click opens a new window and right click offers New Window, Pin / Unpin and Close. Optional intelli-hide. Clicking an app launches it, focuses it, minimises it, or cycles through its windows |
 | `koon-launcher` | binary | Full-screen overlay launcher with category tabs, fuzzy + frecency search, a calculator (`Enter` copies), a `>` command runner and system actions (lock, log out, suspend, restart, shut down). Running it again closes it. `koon-launcher --daemon` (started by the autostart) keeps it resident and hidden with the `.desktop` entries and icons cached, so `Super` only shows the card; it re-reads the application directories only when they change. `SIGUSR1` toggles it too |
 | `koon-notify` | binary | Notification daemon (`org.freedesktop.Notifications`) with sliding toast popups (top-right or bottom-right), a history drawer and Do Not Disturb, controlled over `org.koon.Notify` |
@@ -207,7 +210,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | Battery | UPower (`DisplayDevice`) |
 | Power profile | power-profiles-daemon (`org.freedesktop.UPower.PowerProfiles`, falling back to `net.hadess.PowerProfiles`), else TuneD (`com.redhat.tuned`, then `tuned-adm`) |
 | Suspend, restart, shut down | systemd-logind (polkit) |
-| Volume, mute, output devices | PipeWire `wpctl`, falling back to PulseAudio `pactl`. PipeWire has no standard D-Bus volume API, so this part doesn't use D-Bus |
+| Volume, mute, output devices | PipeWire `wpctl`, falling back to PulseAudio `pactl`. PipeWire has no standard D-Bus volume API, so this part doesn't use D-Bus. The panel follows changes with `pactl subscribe` |
 | Sound buffer | `pw-metadata` sets PipeWire's quantum now; `~/.config/pipewire/pipewire.conf.d/99-koon-quantum.conf` keeps it |
 | Night light | `wlsunset`, started from `nightlight` in `[autostart]` of `wayfire.ini` |
 | Startup apps | a marked section at the end of `~/.config/koon/wayfire/autostart`; your own lines stay |
@@ -426,7 +429,7 @@ show_tray = true
 show_battery_percent = true
 show_network = true
 show_volume = true
-status_interval_secs = 3
+status_interval_secs = 3        # volume refresh, only used without pactl
 
 [dock]
 # "a|b": pin the first installed alternative (one browser, whichever exists)

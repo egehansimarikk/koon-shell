@@ -42,6 +42,9 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 - `shell.toml` içinde **yeni görünüm ayarları**: `accent` artık her `#rrggbb` değerini kabul eder, `blur = false` yalnızca bulanıklığı kapatır (yüzeyler neredeyse opak olur), `font` arayüz yazı tipini seçer. Varsayılan `glass_opacity` 0.78 oldu; duvar kâğıdı rengi yokken `auto`, `#38bdf8` yerine `#8ab4f8` kullanır. Kendi değerleriniz geçerliliğini korur.
 - Duvar kâğıdı vurgusu dosya değişikliği olaylarıyla izlenir; önceden her bileşen dosyayı 2 saniyede bir denetliyordu.
 - **Yeniden çizilen dock.** 54 px'lik çubukta 42 px simgeler ve altında 8 px boşluk (62 px yer ayırır, ekranı kaplayan pencereler dock'un üstünde biter); çalışan uygulamalar için nokta, odaktaki için vurgu renginde çizgi, daha sakin bir fare dalgası ve tek kısa başlatma sıçraması. Orta tık yeni pencere açar. Dock artık yalnızca başlığı değişen pencereler için yeniden çizilmez (boştaki masaüstünde işlemci kullanımının nedeni buydu) ve kartın yanındaki tıklamalar arkadaki pencereye ulaşır. `icon_size` varsayılanı 42 oldu (önceden 44).
+- **Yeniden çizilen üst çubuk ve Hızlı Ayarlar.** Ağ, ses ve pil, Hızlı Ayarlar'ı açan tek bir kapsülde toplandı; Wi-Fi simgesi sinyal gücünü, pil simgesi doluluğu gösterir, adlar ve sayılar Hızlı Ayarlar'dadır. Güç düğmesi de oraya taşındı. Çubuktaki her hedef 28 px, Hızlı Ayarlar'daki düğmeler 36 px yüksekliğindedir. Ses / parlaklık OSD'si küçüldü, yumuşakça belirip kaybolur ve yeni seviyeye kayar.
+- **Panel artık yoklama yapmaz.** Saat, ses, ağ ve pil olaylarla izlenir (`timerfd`, `pactl subscribe`, NetworkManager ve UPower sinyalleri). Önceden her saniye yeniden çizilir ve 3 saniyede bir `wpctl` başlatırdı. `status_interval_secs` yalnızca `pactl` yokken geçerlidir.
+- **Wayfire'da daha az bulanıklık.** `wayfire.ini` yalnızca panelin, dock'un ve başlatıcının arkasını bulanıklaştırır; hiçbir pencere animasyonu 240 ms'den uzun değildir. Var olan `~/.config/koon/wayfire/wayfire.ini` kendi değerlerini korur; uymak için `[blur]` altında `blur_by_default = app_id is "koon-panel" | app_id is "koon-dock" | app_id is "koon-launcher"` yazın.
 
 ## v0.1.11’deki yenilikler
 
@@ -188,7 +191,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | Crate | Tür | Görev |
 |---|---|---|
 | `koon-core` | kütüphane | Kōon Dark paleti, widget stilleri ve yeniden kullanılabilir widget'lar; sembolik ikonlar ve ikon teması çözümleme; `.desktop` ve Wayland oturumu ayrıştırma; süreç başlatma; `shell.toml` yapılandırması (okuma ve yorumları koruyan düzenleme); Unix soket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, bildirim merkezi, StatusNotifierItem sistem tepsisi, canlı yapılandırma yenileme); ses seviyesi ve çıkış cihazları; ekran parlaklığı; monitörler (`wlr-randr`); sistem bilgisi; çalışma zamanında yüklenen PAM; kullanıcı hesapları ve avatarlar; `wlr-foreign-toplevel` pencere takibi; oturum ayarları (dil, klavye, duvar kağıdı, fare, karşılama bayrağı); Wayfire (`wayfire.ini` düzenleme, kısayollar, oturumu kapatma) ve hafif mod. Vurgu rengi, cam opaklığı ve animasyon modu çalışırken değiştirilebilir |
-| `koon-panel` | program | Üst kenara sabit, alan ayıran (exclusive zone) ince durum çubuğu. **Solda** Kōon logosu (başlatıcıyı açar), animasyonlu çalışma alanı hapları ve aktif pencere başlığı, **ortada** tarih ve saat, **sağda** fare üzerine gelince canlanan kapsüllerden oluşan yuvarlak bir grup bulunur: sistem tepsisi ikonları (StatusNotifierItem; sağ tık uygulamanın menüsünü açar), bildirim zili (sayı, Rahatsız Etme), ses (tekerlekle değişir), ağ, pil (yüzde, şarj ikonu) ve güç. Sistem kapsülleri **Hızlı Ayarlar**'ı açar. Ses ve parlaklık **OSD**'sini de panel çizer |
+| `koon-panel` | program | Üst kenara sabit, alan ayıran (exclusive zone) ince durum çubuğu. **Solda** Kōon logosu (başlatıcıyı açar), animasyonlu çalışma alanı hapları ve aktif pencere başlığı, **ortada** tarih ve saat, **sağda** sistem tepsisi ikonları (StatusNotifierItem; sağ tık uygulamanın menüsünü açar), bildirim zili (sayı, Rahatsız Etme) ve ağ, ses (tekerlekle değişir) ile pili gösteren, **Hızlı Ayarlar**'ı açan tek bir kapsül bulunur. Ses ve parlaklık **OSD**'sini de panel çizer |
 | `koon-dock` | program | Alt kenarda ortalanmış, yuvarlak köşeli cam dock. Sabitlenmiş uygulamaları, bir ayırıcıyı ve ardından sabitlenmemiş çalışan uygulamaları animasyonlu çalışma göstergeleriyle gösterir. Simgeler fareyi izleyen bir dalgayla büyür, üstlerinde yüzen bir isim baloncuğu gösterir, başlatılınca zıplar; orta tık yeni pencere açar, sağ tık Yeni Pencere, Sabitle / Kaldır ve Kapat seçeneklerini sunar. İsteğe bağlı akıllı gizlenme. Tıklama davranışı: çalışmıyorsa başlatır, çalışıyorsa öne getirir, odaktaysa simge durumuna küçültür, birden fazla penceresi varsa aralarında geçiş yapar |
 | `koon-launcher` | program | Tam ekran katmanda açılan başlatıcı: kategori sekmeleri, bulanık + frecency arama, hesap makinesi (`Enter` kopyalar), `>` komut çalıştırıcı ve sistem eylemleri (kilitle, oturumu kapat, uyku, yeniden başlat, kapat). Açıkken tekrar çağrılırsa kapanır. `koon-launcher --daemon` (autostart başlatır) onu `.desktop` kayıtları ve simgeler önbellekte, gizli olarak bellekte tutar; `Super` yalnızca kartı gösterir, uygulama dizinleri değiştiğinde yeniden okunur. `SIGUSR1` de aç/kapat yapar |
 | `koon-notify` | program | Bildirim sunucusu (`org.freedesktop.Notifications`): kayarak gelen baloncuklar (sağ üst veya sağ alt), geçmiş çekmecesi, Rahatsız Etme; `org.koon.Notify` üzerinden yönetilir |
@@ -207,7 +210,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | Pil | UPower, sistem D-Bus'ı (`DisplayDevice`) |
 | Güç profili | power-profiles-daemon (`org.freedesktop.UPower.PowerProfiles`, yoksa `net.hadess.PowerProfiles`), o da yoksa TuneD (`com.redhat.tuned`, ardından `tuned-adm`) |
 | Askıya alma / yeniden başlatma / kapatma | systemd-logind (yetkiyi polkit verir) |
-| Ses seviyesi, sessize alma, çıkış cihazları | PipeWire `wpctl`, yoksa PulseAudio `pactl`. PipeWire'ın standart bir D-Bus ses API'si olmadığı için bu kısım D-Bus kullanmaz |
+| Ses seviyesi, sessize alma, çıkış cihazları | PipeWire `wpctl`, yoksa PulseAudio `pactl`. PipeWire'ın standart bir D-Bus ses API'si olmadığı için bu kısım D-Bus kullanmaz. Panel değişiklikleri `pactl subscribe` ile izler |
 | Ses tamponu | `pw-metadata` PipeWire quantum değerini hemen ayarlar; `~/.config/pipewire/pipewire.conf.d/99-koon-quantum.conf` kalıcı kılar |
 | Gece ışığı | `wlsunset`; `wayfire.ini` `[autostart]` bölümündeki `nightlight` ile başlar |
 | Başlangıç uygulamaları | `~/.config/koon/wayfire/autostart` sonunda işaretli bir bölüm; kendi satırlarınız korunur |
@@ -426,7 +429,7 @@ show_tray = true
 show_battery_percent = true
 show_network = true
 show_volume = true
-status_interval_secs = 3
+status_interval_secs = 3        # ses yenileme aralığı, yalnızca pactl yokken
 
 [dock]
 # "a|b": kurulu olan ilk alternatifi sabitle (hangisi varsa tek bir tarayıcı)

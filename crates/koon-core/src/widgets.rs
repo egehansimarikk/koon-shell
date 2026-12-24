@@ -172,12 +172,14 @@ pub fn toggle_tile<'a, M: Clone + 'a>(
     on_hover: impl Fn(TilePart, bool) -> M,
 ) -> Element<'a, M> {
     let interactive = on_toggle.is_some() || on_more.is_some();
+    // The chevron takes its share of the width.
+    let status_chars = if on_more.is_some() { 13 } else { 20 };
     let labels = column![
         text(title)
             .size(metrics::FONT_MD)
             .font(SEMIBOLD)
             .wrapping(text::Wrapping::None),
-        text(truncate(&status, 22))
+        text(truncate(&status, status_chars))
             .size(metrics::FONT_XS)
             .style(theme::text_color(palette::TEXT_SECONDARY))
             .wrapping(text::Wrapping::None),

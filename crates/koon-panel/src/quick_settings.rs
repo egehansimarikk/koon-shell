@@ -18,17 +18,15 @@
 //! and [`QuickSettings::height`] adds them up the same way the view lays
 //! them out.
 //!
-//! Motion (all [`koon_core::anim`]): the card slides in over 130 ms
-//! ([`anim::Entrance`], ease-out, never translucent: a fading popover over
-//! moving content reads as ghosting) and closes instantly, its surface and
-//! catcher going in the same update as the close; its height springs to
-//! every new content height
+//! Motion (all [`koon_core::anim`]): the card slides in at full opacity
+//! ([`anim::Entrance`]: a fading popover over moving content reads as
+//! ghosting) and closes instantly, its surface and catcher going in the same
+//! update as the close; its height springs to every new content height
 //! (the surface grows at once and shrinks only after the card has settled,
 //! so it is never resized per frame); the output list and the power menu
 //! unfold with [`anim::reveal`]; switching to the Wi-Fi / Bluetooth views
-//! cross-fades with a short slide; tiles cross-fade their on/off colours in
-//! 180 ms, glow on hover and dip when pressed; sliders glide to new levels
-//! and grow their thumb on hover.
+//! cross-fades with a short slide; tiles cross-fade their on/off colours and
+//! dip when pressed; sliders glide to new levels.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -93,34 +91,42 @@ mod strings {
     pub const GPU: &str = "Graphics";
     pub const GPU_UNKNOWN: &str = "Unknown";
     pub const RESTART_NEEDED: &str = "Log out or reboot to apply";
+    pub const CHARGING: &str = "Charging";
+    pub const FAILED: &str = "Connection failed";
 }
 
-const PAD: f32 = 16.0;
-const GAP: f32 = 12.0;
+const PAD: f32 = metrics::SPACE_4;
+const GAP: f32 = metrics::SPACE_3;
 const HEADER_H: f32 = 40.0;
-const TILE_GAP: f32 = 8.0;
-const SECTION_PAD: f32 = 10.0;
-const INNER_GAP: f32 = 6.0;
-const SINK_ROW_H: f32 = 32.0;
-const FOOTER_H: f32 = 34.0;
-const POWER_ROW_H: f32 = 32.0;
-const POWER_PAD: f32 = 6.0;
-const POWER_GAP: f32 = 2.0;
-const DETAIL_HEADER_H: f32 = 32.0;
-const LIST_ROW_H: f32 = 40.0;
+const TILE_GAP: f32 = metrics::SPACE_2;
+const SECTION_PAD: f32 = metrics::SPACE_2;
+const INNER_GAP: f32 = metrics::SPACE_1;
+/// One-line rows: outputs, power actions, links to apps.
+const ROW_H: f32 = 32.0;
+const FOOTER_H: f32 = metrics::TARGET;
+const POWER_PAD: f32 = metrics::SPACE_1;
+const DETAIL_HEADER_H: f32 = metrics::TARGET;
+/// Two-line rows: networks and devices.
+const LIST_ROW_H: f32 = 44.0;
 const LIST_GAP: f32 = 2.0;
 const LIST_MAX_ROWS: usize = 6;
-const PASSWORD_ROW_H: f32 = 40.0;
-const ERROR_ROW_H: f32 = 18.0;
-const DETAIL_FOOTER_H: f32 = 30.0;
+const PASSWORD_ROW_H: f32 = metrics::TARGET;
+const ERROR_ROW_H: f32 = 16.0;
+const DETAIL_FOOTER_H: f32 = ROW_H;
+/// Inset of the text in a row.
+const ROW_PAD: f32 = metrics::SPACE_3;
+const ICON: f32 = 16.0;
+/// Icons that annotate a row (lock, check mark, chevron).
+const ICON_SM: f32 = 14.0;
+const AVATAR: f32 = 36.0;
 /// Minimum delay between live slider applications (spawning `wpctl`).
 const LIVE_APPLY_INTERVAL: Duration = Duration::from_millis(60);
 /// Horizontal slide of a view switch (Main ↔ Wi-Fi / Bluetooth).
-const VIEW_SHIFT: f32 = 14.0;
+const VIEW_SHIFT: f32 = metrics::SPACE_4;
 /// Heading above each Bluetooth device group.
-const BT_LABEL_H: f32 = 18.0;
+const BT_LABEL_H: f32 = 16.0;
 /// Space between "My Devices" and "Available Devices".
-const BT_GROUP_GAP: f32 = 10.0;
+const BT_GROUP_GAP: f32 = metrics::SPACE_3;
 /// Tallest the Bluetooth device list gets before it scrolls.
 const BT_LIST_MAX: f32 = 340.0;
 /// How long one Bluetooth scan runs (discovery drains the battery).
@@ -177,7 +183,7 @@ pub enum Hot {
 /// slide and closes instantly).
 #[derive(Debug)]
 struct QsAnim {
-    /// Opening slide out of the panel (130 ms ease-out, no fade).
+    /// Opening slide out of the panel (no fade).
     enter: Entrance,
     /// Card height in pixels, springing to [`QuickSettings::height`].
     card: Tween,
@@ -413,6 +419,13 @@ impl QuickSettings {
         }
     }
 
+    /// Follow a brightness key.
+    pub(crate) fn set_brightness(&mut self, level: u8) {
+        if self.data.brightness.is_some() && self.brightness_drag.is_none() {
+            self.data.brightness = Some(level);
+        }
+    }
+
     fn volume_level(&self) -> Option<u8> {
         let vol = self.data.volume?;
         Some(self.volume_drag.unwrap_or(vol.percent).min(100))
@@ -510,18 +523,18 @@ impl QuickSettings {
             View::Main => {
                 let mut rows = vec![HEADER_H, TILE_HEIGHT * 2.0 + TILE_GAP];
                 if self.gpu_row_shown() {
-                    rows.push(SINK_ROW_H);
+                    rows.push(ROW_H);
                 }
                 if self.data.volume.is_some() {
                     let mut audio = SECTION_PAD * 2.0 + SLIDER_ROW_HEIGHT;
                     if !self.data.sinks.is_empty() {
-                        audio += INNER_GAP + SINK_ROW_H;
+                        audio += INNER_GAP + ROW_H;
                         if self.sinks_open {
-                            audio += self.data.sinks.len() as f32 * (INNER_GAP + SINK_ROW_H);
+                            audio += self.data.sinks.len() as f32 * (INNER_GAP + ROW_H);
                         }
                     }
                     if self.data.audio_app {
-                        audio += INNER_GAP + SINK_ROW_H;
+                        audio += INNER_GAP + ROW_H;
                     }
                     rows.push(audio);
                 }
@@ -534,7 +547,7 @@ impl QuickSettings {
                 rows.push(FOOTER_H);
                 if self.power_open {
                     let n = SessionAction::ALL.len() as f32;
-                    rows.push(POWER_PAD * 2.0 + n * POWER_ROW_H + (n - 1.0) * POWER_GAP);
+                    rows.push(POWER_PAD * 2.0 + n * ROW_H);
                 }
                 rows
             }
@@ -599,16 +612,36 @@ fn device_icon(icon: &str) -> &'static [u8] {
     }
 }
 
+/// The content of a button with a fixed height, centred in it.
+fn centered<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(content).center_y(Length::Fill).into()
+}
+
+/// A round icon button of the header or footer.
+fn round_button<'a>(
+    icon: &'static [u8],
+    color: iced::Color,
+    on_press: Message,
+) -> Element<'a, Message> {
+    button(container(icons::symbolic(icon, ICON, color)).center(Length::Fill))
+        .width(Length::Fixed(metrics::TARGET))
+        .height(Length::Fixed(metrics::TARGET))
+        .padding(0)
+        .style(theme::round_button)
+        .on_press(on_press)
+        .into()
+}
+
 /// A full-width row that starts `program`; `line` gets a chevron.
 fn launch_row<'a>(
     line: iced::widget::Row<'a, Message>,
     program: &'static str,
 ) -> Element<'a, Message> {
-    let chevron = icons::symbolic(symbolic::CHEVRON_RIGHT, 12.0, palette::TEXT_SECONDARY);
-    button(line.push(chevron))
+    let chevron = icons::symbolic(symbolic::CHEVRON_RIGHT, ICON_SM, palette::TEXT_SECONDARY);
+    button(centered(line.push(chevron)))
         .width(Length::Fill)
-        .height(Length::Fixed(SINK_ROW_H))
-        .padding([4, 8])
+        .height(Length::Fixed(ROW_H))
+        .padding([0.0, ROW_PAD])
         .style(theme::ghost_button)
         .on_press(Message::Launch(program))
         .into()
@@ -624,18 +657,18 @@ fn gpu_row(perf: &Perf) -> Element<'_, Message> {
         ("", palette::TEXT_SECONDARY)
     };
     let line = row![
-        icons::symbolic(symbolic::DISPLAY, 14.0, color),
+        icons::symbolic(symbolic::DISPLAY, ICON_SM, color),
         text(strings::GPU)
-            .size(12)
+            .size(metrics::FONT_SM)
             .style(theme::text_color(palette::TEXT_SECONDARY)),
-        text(mode).size(12),
+        text(mode).size(metrics::FONT_SM),
         text(note)
-            .size(11)
+            .size(metrics::FONT_XS)
             .style(theme::text_color(color))
             .width(Length::Fill)
             .align_x(Alignment::End),
     ]
-    .spacing(8)
+    .spacing(metrics::SPACE_2)
     .align_y(Alignment::Center);
     launch_row(line, "koon-perf")
 }
@@ -665,9 +698,7 @@ impl Panel {
         if self.qs.user.is_none() {
             self.qs.user = users::current_user();
         }
-        if let Some(status) = &self.status {
-            self.qs.data.volume = status.volume;
-        }
+        self.qs.data.volume = self.status.volume;
         self.qs.data.center = self.center;
         self.qs.snap_anims();
         let height = self.qs.height();
@@ -820,9 +851,7 @@ impl Panel {
             Message::QsSnapshot(snapshot) => {
                 self.qs.apply_snapshot(*snapshot);
                 self.qs.data.center = self.center;
-                if let Some(status) = &mut self.status {
-                    status.volume = self.qs.data.volume;
-                }
+                self.status.volume = self.qs.data.volume;
                 Task::none()
             }
             Message::QsBack => {
@@ -838,7 +867,7 @@ impl Panel {
             Message::VolumeDrag(v) => {
                 self.qs.volume_drag = Some(v);
                 if self.live_apply_due() {
-                    Task::perform(audio::set_volume(v), |_| Message::Refresh)
+                    Task::perform(audio::set_volume(v), |()| Message::Finished)
                 } else {
                     Task::none()
                 }
@@ -848,7 +877,7 @@ impl Panel {
                     if let Some(vol) = &mut self.qs.data.volume {
                         vol.percent = v;
                     }
-                    Task::perform(audio::set_volume(v), |_| Message::Refresh)
+                    Task::perform(audio::set_volume(v), |()| Message::Finished)
                 }
                 None => Task::none(),
             },
@@ -871,7 +900,7 @@ impl Panel {
                         if let Err(e) = r {
                             log::warn!("brightness: {e}");
                         }
-                        Message::Tick
+                        Message::Finished
                     })
                 } else {
                     Task::none()
@@ -961,7 +990,7 @@ impl Panel {
                         self.qs.wifi_error = Some(short_error(&err));
                     }
                 }
-                Task::batch([Task::done(Message::QsRefresh), Task::done(Message::Refresh)])
+                Task::done(Message::QsRefresh)
             }
             Message::BluetoothToggle => match self.qs.data.bluetooth.adapter.clone() {
                 Some(adapter) => {
@@ -1077,7 +1106,7 @@ impl Panel {
                     log::warn!("Bluetooth {path}: {err}");
                     self.qs.bt_error = Some(short_error(&err));
                 }
-                Task::batch([Task::done(Message::QsRefresh), Task::done(Message::Refresh)])
+                Task::done(Message::QsRefresh)
             }
             Message::BluetoothMenu(path) => {
                 self.qs.bt_menu = path;
@@ -1174,10 +1203,10 @@ impl Panel {
                 if let Some(vol) = &mut self.qs.data.volume {
                     vol.percent = v;
                 }
-                if let Some(vol) = self.status.as_mut().and_then(|s| s.volume.as_mut()) {
+                if let Some(vol) = &mut self.status.volume {
                     vol.percent = v;
                 }
-                Task::perform(audio::set_volume(v), |_| Message::Refresh)
+                Task::perform(audio::set_volume(v), |()| Message::Finished)
             }
             SliderKind::Brightness => {
                 let Some(level) = self.qs.brightness_level() else {
@@ -1311,31 +1340,30 @@ impl Panel {
         let (name, avatar) = match &self.qs.user {
             Some(u) => (
                 u.real_name.clone(),
-                widgets::avatar_faded(u.avatar.as_deref(), u.initial(), 36.0, opacity),
+                widgets::avatar_faded(u.avatar.as_deref(), u.initial(), AVATAR, opacity),
             ),
-            None => (String::new(), widgets::avatar(None, '?', 36.0)),
+            None => (String::new(), widgets::avatar(None, '?', AVATAR)),
         };
         let date = self
             .now
             .format_localized("%A, %e %B", self.locale)
             .to_string();
-        let settings = button(icons::symbolic(symbolic::GEAR, 15.0, palette::TEXT))
-            .padding(8)
-            .style(theme::round_button)
-            .on_press(Message::OpenSettings);
+        let settings = round_button(symbolic::GEAR, palette::TEXT, Message::OpenSettings);
         row![
             avatar,
             column![
-                text(truncate(&name, 26)).size(14).font(SEMIBOLD),
+                text(truncate(&name, 26))
+                    .size(metrics::FONT_LG)
+                    .font(SEMIBOLD),
                 text(date)
-                    .size(12)
+                    .size(metrics::FONT_SM)
                     .style(theme::text_color(palette::TEXT_SECONDARY)),
             ]
             .spacing(1),
             Space::new().width(Length::Fill),
             settings,
         ]
-        .spacing(10)
+        .spacing(metrics::SPACE_3)
         .height(Length::Fixed(HEADER_H))
         .align_y(Alignment::Center)
         .into()
@@ -1361,7 +1389,7 @@ impl Panel {
         } else if !wifi_on {
             strings::OFF.to_string()
         } else {
-            match self.status.as_ref().map(|s| &s.network) {
+            match &self.status.network {
                 Some(NetworkStatus::Wifi { ssid, .. }) => ssid.clone(),
                 _ => strings::NOT_CONNECTED.to_string(),
             }
@@ -1444,15 +1472,17 @@ impl Panel {
     /// Opens koon-audio (equalizer, per-app volume).
     fn advanced_audio_row(&self) -> Element<'_, Message> {
         let mut line = row![
-            icons::symbolic(symbolic::SETTINGS, 14.0, palette::TEXT_SECONDARY),
-            text(strings::ADVANCED_AUDIO).size(12).width(Length::Fill),
+            icons::symbolic(symbolic::SETTINGS, ICON_SM, palette::TEXT_SECONDARY),
+            text(strings::ADVANCED_AUDIO)
+                .size(metrics::FONT_SM)
+                .width(Length::Fill),
         ]
-        .spacing(8)
+        .spacing(metrics::SPACE_2)
         .align_y(Alignment::Center);
         if self.qs.eq {
             line = line.push(
                 text(strings::EQ_ON)
-                    .size(11)
+                    .size(metrics::FONT_XS)
                     .style(theme::text_color(palette::accent())),
             );
         }
@@ -1469,7 +1499,7 @@ impl Panel {
             .unwrap_or_default();
         let rate_label: Element<'_, Message> = match self.qs.data.sample_rate {
             Some(hz) => text(audio::format_rate(hz))
-                .size(11)
+                .size(metrics::FONT_XS)
                 .style(theme::text_color(palette::accent()))
                 .into(),
             None => Space::new().into(),
@@ -1479,25 +1509,25 @@ impl Panel {
         } else {
             symbolic::CHEVRON_RIGHT
         };
-        let header = button(
+        let header = button(centered(
             row![
-                icons::symbolic(symbolic::HEADPHONES, 14.0, palette::TEXT_SECONDARY),
+                icons::symbolic(symbolic::HEADPHONES, ICON_SM, palette::TEXT_SECONDARY),
                 text(strings::OUTPUT)
-                    .size(12)
+                    .size(metrics::FONT_SM)
                     .style(theme::text_color(palette::TEXT_SECONDARY)),
                 text(truncate(&current, 26))
-                    .size(12)
+                    .size(metrics::FONT_SM)
                     .wrapping(text::Wrapping::None)
                     .width(Length::Fill),
                 rate_label,
-                icons::symbolic(chevron, 12.0, palette::TEXT_SECONDARY),
+                icons::symbolic(chevron, ICON_SM, palette::TEXT_SECONDARY),
             ]
-            .spacing(8)
+            .spacing(metrics::SPACE_2)
             .align_y(Alignment::Center),
-        )
+        ))
         .width(Length::Fill)
-        .height(Length::Fixed(SINK_ROW_H))
-        .padding([4, 8])
+        .height(Length::Fixed(ROW_H))
+        .padding([0.0, ROW_PAD])
         .style(theme::ghost_button)
         .on_press(Message::ToggleSinks);
 
@@ -1510,24 +1540,24 @@ impl Panel {
         });
         for sink in sinks {
             let mark: Element<'_, Message> = if sink.default {
-                icons::symbolic(symbolic::CHECK, 14.0, palette::accent())
+                icons::symbolic(symbolic::CHECK, ICON_SM, palette::accent())
             } else {
-                Space::new().width(Length::Fixed(14.0)).into()
+                Space::new().width(Length::Fixed(ICON_SM)).into()
             };
             list = list.push(
-                button(
+                button(centered(
                     row![
                         mark,
                         text(truncate(&sink.name, 40))
-                            .size(12)
+                            .size(metrics::FONT_SM)
                             .wrapping(text::Wrapping::None)
                     ]
-                    .spacing(8)
+                    .spacing(metrics::SPACE_2)
                     .align_y(Alignment::Center),
-                )
+                ))
                 .width(Length::Fill)
-                .height(Length::Fixed(SINK_ROW_H))
-                .padding([4, 8])
+                .height(Length::Fixed(ROW_H))
+                .padding([0.0, ROW_PAD])
                 .style(theme::list_row(sink.default))
                 .on_press(Message::SelectSink(sink.key.clone())),
             );
@@ -1536,11 +1566,11 @@ impl Panel {
     }
 
     fn qs_footer(&self) -> Element<'_, Message> {
-        let battery: Element<'_, Message> = match self.status.as_ref().and_then(|s| s.battery) {
+        let battery: Element<'_, Message> = match self.status.battery {
             Some(bat @ Battery { percent, charging }) => {
                 let (icon, color) = battery_look(bat);
                 let label = if charging {
-                    format!("{percent}% · Charging")
+                    format!("{percent}% · {}", strings::CHARGING)
                 } else {
                     format!("{percent}%")
                 };
@@ -1548,31 +1578,29 @@ impl Panel {
             }
             None => Space::new().into(),
         };
-        let lock = button(icons::symbolic(symbolic::LOCK, 15.0, palette::TEXT))
-            .padding(8)
-            .style(theme::round_button)
-            .on_press(Message::Session(SessionAction::Lock));
-        let power = button(icons::symbolic(
+        let lock = round_button(
+            symbolic::LOCK,
+            palette::TEXT,
+            Message::Session(SessionAction::Lock),
+        );
+        let power = round_button(
             symbolic::POWER,
-            15.0,
             if self.qs.power_open {
                 palette::accent()
             } else {
                 palette::TEXT
             },
-        ))
-        .padding(8)
-        .style(theme::round_button)
-        .on_press(Message::TogglePowerMenu);
+            Message::TogglePowerMenu,
+        );
         row![battery, Space::new().width(Length::Fill), lock, power]
-            .spacing(8)
+            .spacing(metrics::SPACE_2)
             .height(Length::Fixed(FOOTER_H))
             .align_y(Alignment::Center)
             .into()
     }
 
     fn power_menu(&self) -> Element<'_, Message> {
-        let mut col = column![].spacing(POWER_GAP);
+        let mut col = column![];
         for action in SessionAction::ALL {
             let icon = match action {
                 SessionAction::Lock => symbolic::LOCK,
@@ -1588,17 +1616,17 @@ impl Panel {
                 palette::TEXT
             };
             col = col.push(
-                button(
+                button(centered(
                     row![
-                        icons::symbolic(icon, 14.0, color),
-                        text(action.label()).size(13)
+                        icons::symbolic(icon, ICON_SM, color),
+                        text(action.label()).size(metrics::FONT_MD)
                     ]
-                    .spacing(10)
+                    .spacing(metrics::SPACE_3)
                     .align_y(Alignment::Center),
-                )
+                ))
                 .width(Length::Fill)
-                .height(Length::Fixed(POWER_ROW_H))
-                .padding([4, 10])
+                .height(Length::Fixed(ROW_H))
+                .padding([0.0, ROW_PAD])
                 .style(if destructive {
                     theme::danger_button
                 } else {
@@ -1621,11 +1649,8 @@ impl Panel {
         extra: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
         let mut header = row![
-            button(icons::symbolic(symbolic::CHEVRON_LEFT, 14.0, palette::TEXT))
-                .padding(8)
-                .style(theme::round_button)
-                .on_press(Message::QsBack),
-            text(title).size(15).font(SEMIBOLD),
+            round_button(symbolic::CHEVRON_LEFT, palette::TEXT, Message::QsBack),
+            text(title).size(metrics::FONT_LG).font(SEMIBOLD),
             Space::new().width(Length::Fill),
         ];
         if let Some(extra) = extra {
@@ -1635,10 +1660,10 @@ impl Panel {
             .push(
                 toggler(on)
                     .on_toggle(move |_| on_toggle.clone())
-                    .size(18)
+                    .size(20)
                     .style(theme::toggler),
             )
-            .spacing(10)
+            .spacing(metrics::SPACE_3)
             .height(Length::Fixed(DETAIL_HEADER_H))
             .align_y(Alignment::Center)
             .into()
@@ -1653,7 +1678,7 @@ impl Panel {
         if rows.is_empty() {
             return container(
                 text(empty)
-                    .size(12)
+                    .size(metrics::FONT_SM)
                     .style(theme::text_color(palette::TEXT_MUTED)),
             )
             .center_x(Length::Fill)
@@ -1685,30 +1710,34 @@ impl Panel {
                     palette::TEXT
                 };
                 let mut line = row![
-                    icons::symbolic(symbolic::WIFI, 15.0, color),
+                    icons::symbolic(symbolic::wifi(ap.strength), ICON, color),
                     column![
                         text(truncate(&ap.ssid, 30))
-                            .size(13)
+                            .size(metrics::FONT_MD)
                             .wrapping(text::Wrapping::None),
                         text(format!("{}%", ap.strength))
-                            .size(11)
+                            .size(metrics::FONT_XS)
                             .style(theme::text_color(palette::TEXT_MUTED)),
                     ]
                     .width(Length::Fill),
                 ]
-                .spacing(10)
+                .spacing(metrics::SPACE_3)
                 .align_y(Alignment::Center);
                 if ap.secured {
-                    line = line.push(icons::symbolic(symbolic::LOCK, 12.0, palette::TEXT_MUTED));
+                    line = line.push(icons::symbolic(
+                        symbolic::LOCK,
+                        ICON_SM,
+                        palette::TEXT_MUTED,
+                    ));
                 }
                 if ap.active {
-                    line = line.push(icons::symbolic(symbolic::CHECK, 14.0, palette::accent()));
+                    line = line.push(icons::symbolic(symbolic::CHECK, ICON_SM, palette::accent()));
                 }
                 let selected = self.qs.selected.as_deref() == Some(ap.ssid.as_str());
-                button(line)
+                button(centered(line))
                     .width(Length::Fill)
                     .height(Length::Fixed(LIST_ROW_H))
-                    .padding([4, 10])
+                    .padding([0.0, ROW_PAD])
                     .style(theme::list_row(ap.active || selected))
                     .on_press_maybe(
                         (!self.qs.connecting).then(|| Message::WifiPick(ap.ssid.clone())),
@@ -1723,8 +1752,8 @@ impl Panel {
             let mut input = text_input(strings::PASSWORD, &self.qs.password)
                 .secure(true)
                 .on_input(Message::WifiPassword)
-                .padding([8, 10])
-                .size(13)
+                .padding([10.0, ROW_PAD])
+                .size(metrics::FONT_MD)
                 .style(theme::password_input(self.qs.wifi_error.is_some()));
             if !self.qs.connecting {
                 input = input.on_submit(Message::WifiConnect);
@@ -1737,15 +1766,16 @@ impl Panel {
             col = col.push(
                 row![
                     input,
-                    button(text(label).size(13))
-                        .padding([8, 12])
+                    button(container(text(label).size(metrics::FONT_MD)).center_y(Length::Fill))
+                        .height(Length::Fill)
+                        .padding([0.0, metrics::SPACE_4])
                         .style(theme::accent_button)
                         .on_press_maybe(
                             (!self.qs.connecting && !self.qs.password.is_empty())
                                 .then_some(Message::WifiConnect)
                         ),
                 ]
-                .spacing(8)
+                .spacing(metrics::SPACE_2)
                 .height(Length::Fixed(PASSWORD_ROW_H))
                 .align_y(Alignment::Center),
             );
@@ -1753,7 +1783,7 @@ impl Panel {
         if let Some(err) = &self.qs.wifi_error {
             col = col.push(
                 text(truncate(err, 56))
-                    .size(12)
+                    .size(metrics::FONT_SM)
                     .style(theme::text_color(palette::DANGER))
                     .height(Length::Fixed(ERROR_ROW_H)),
             );
@@ -1761,15 +1791,16 @@ impl Panel {
         col = col.push(
             row![
                 Space::new().width(Length::Fill),
-                button(
+                button(centered(
                     row![
-                        icons::symbolic(symbolic::RESTART, 13.0, palette::TEXT_SECONDARY),
-                        text(strings::RESCAN).size(12)
+                        icons::symbolic(symbolic::RESTART, ICON_SM, palette::TEXT_SECONDARY),
+                        text(strings::RESCAN).size(metrics::FONT_SM)
                     ]
-                    .spacing(6)
+                    .spacing(metrics::SPACE_2)
                     .align_y(Alignment::Center)
-                )
-                .padding([5, 10])
+                ))
+                .height(Length::Fill)
+                .padding([0.0, ROW_PAD])
                 .style(theme::ghost_button)
                 .on_press(Message::WifiOpen),
             ]
@@ -1785,7 +1816,7 @@ impl Panel {
         let scan = button(
             container(icons::symbolic_rotated(
                 symbolic::RESTART,
-                14.0,
+                ICON,
                 if scanning {
                     palette::accent()
                 } else {
@@ -1793,9 +1824,11 @@ impl Panel {
                 },
                 if scanning { self.qs.scan_angle } else { 0.0 },
             ))
-            .center(Length::Fixed(16.0)),
+            .center(Length::Fill),
         )
-        .padding(8)
+        .width(Length::Fixed(metrics::TARGET))
+        .height(Length::Fixed(metrics::TARGET))
+        .padding(0)
         .style(theme::round_button)
         .on_press_maybe(bt.powered.then_some(Message::BluetoothScan));
         let header = self.detail_header(
@@ -1825,14 +1858,14 @@ impl Panel {
 
         let group = |label: &'static str, rows: Vec<Element<'static, Message>>, empty| {
             let heading = text(label)
-                .size(11)
+                .size(metrics::FONT_XS)
                 .font(SEMIBOLD)
                 .style(theme::text_color(palette::TEXT_SECONDARY))
                 .height(Length::Fixed(BT_LABEL_H));
             let body: Element<'_, Message> = if rows.is_empty() {
                 container(
                     text(empty)
-                        .size(12)
+                        .size(metrics::FONT_SM)
                         .style(theme::text_color(palette::TEXT_MUTED)),
                 )
                 .center_x(Length::Fill)
@@ -1856,7 +1889,7 @@ impl Panel {
         if let Some(err) = &self.qs.bt_error {
             col = col.push(
                 text(truncate(err, 56))
-                    .size(12)
+                    .size(metrics::FONT_SM)
                     .style(theme::text_color(palette::DANGER))
                     .height(Length::Fixed(ERROR_ROW_H)),
             );
@@ -1876,18 +1909,18 @@ impl Panel {
             palette::TEXT
         };
         row![
-            icons::symbolic(device_icon(&dev.icon), 15.0, color),
+            icons::symbolic(device_icon(&dev.icon), ICON, color),
             column![
                 text(truncate(&dev.name, 28))
-                    .size(13)
+                    .size(metrics::FONT_MD)
                     .wrapping(text::Wrapping::None),
                 text(status)
-                    .size(11)
+                    .size(metrics::FONT_XS)
                     .style(theme::text_color(palette::TEXT_MUTED)),
             ]
             .width(Length::Fill),
         ]
-        .spacing(10)
+        .spacing(metrics::SPACE_3)
         .align_y(Alignment::Center)
     }
 
@@ -1908,19 +1941,19 @@ impl Panel {
             };
             line = line.push(
                 row![
-                    icons::symbolic(symbolic::BATTERY, 13.0, color),
+                    icons::symbolic(symbolic::BATTERY, ICON_SM, color),
                     text(format!("{level}%"))
-                        .size(11)
+                        .size(metrics::FONT_XS)
                         .style(theme::text_color(color)),
                 ]
-                .spacing(4)
+                .spacing(metrics::SPACE_1)
                 .align_y(Alignment::Center),
             );
         }
-        let main = button(line)
+        let main = button(centered(line))
             .width(Length::Fill)
             .height(Length::Fixed(LIST_ROW_H))
-            .padding([4, 10])
+            .padding([0.0, ROW_PAD])
             .style(theme::list_row(dev.connected))
             .on_press_maybe(
                 (powered && op.is_none())
@@ -1929,16 +1962,16 @@ impl Panel {
 
         let side: Element<'static, Message> = if self.qs.bt_menu.as_deref() == Some(&dev.path) {
             row![
-                button(
+                button(centered(
                     row![
-                        icons::symbolic(symbolic::TRASH, 13.0, palette::DANGER),
-                        text(strings::FORGET).size(12),
+                        icons::symbolic(symbolic::TRASH, ICON_SM, palette::DANGER),
+                        text(strings::FORGET).size(metrics::FONT_SM),
                     ]
-                    .spacing(6)
-                    .align_y(Alignment::Center),
-                )
+                    .spacing(metrics::SPACE_2)
+                    .align_y(Alignment::Center)
+                ))
                 .height(Length::Fixed(LIST_ROW_H))
-                .padding([4, 10])
+                .padding([0.0, ROW_PAD])
                 .style(theme::danger_button)
                 .on_press_maybe(
                     op.is_none()
@@ -1947,7 +1980,7 @@ impl Panel {
                 button(
                     container(icons::symbolic(
                         symbolic::CLOSE,
-                        12.0,
+                        ICON_SM,
                         palette::TEXT_SECONDARY
                     ))
                     .center(Length::Fixed(LIST_ROW_H)),
@@ -1963,7 +1996,7 @@ impl Panel {
             button(
                 container(icons::symbolic(
                     symbolic::MORE,
-                    14.0,
+                    ICON_SM,
                     palette::TEXT_SECONDARY,
                 ))
                 .center(Length::Fixed(LIST_ROW_H)),
@@ -1987,15 +2020,17 @@ impl Panel {
     fn available_row(&self, dev: &BluetoothDevice, powered: bool) -> Element<'static, Message> {
         let op = self.qs.bt_ops.get(&dev.path).copied();
         let status = op.map_or(strings::TAP_TO_PAIR, BtOp::label);
-        button(Self::device_label(dev, status.to_string(), op.is_some()))
-            .width(Length::Fill)
-            .height(Length::Fixed(LIST_ROW_H))
-            .padding([4, 10])
-            .style(theme::list_row(op.is_some()))
-            .on_press_maybe(
-                (powered && op.is_none()).then(|| Message::BluetoothPair(dev.path.clone())),
-            )
-            .into()
+        button(centered(Self::device_label(
+            dev,
+            status.to_string(),
+            op.is_some(),
+        )))
+        .width(Length::Fill)
+        .height(Length::Fixed(LIST_ROW_H))
+        .padding([0.0, ROW_PAD])
+        .style(theme::list_row(op.is_some()))
+        .on_press_maybe((powered && op.is_none()).then(|| Message::BluetoothPair(dev.path.clone())))
+        .into()
     }
 }
 
@@ -2003,7 +2038,7 @@ impl Panel {
 fn short_error(err: &str) -> String {
     let msg = err.rsplit(": ").next().unwrap_or(err).trim();
     if msg.is_empty() {
-        "Connection failed".to_string()
+        strings::FAILED.to_string()
     } else {
         msg.to_string()
     }

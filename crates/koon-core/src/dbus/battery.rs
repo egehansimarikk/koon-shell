@@ -1,8 +1,13 @@
 //! Battery state from UPower's composite display device.
 
-use super::{property, static_path};
+use std::time::Duration;
+
+use futures::Stream;
+
+use super::{property, static_path, watch};
 
 const UPOWER: &str = "org.freedesktop.UPower";
+const UPOWER_PATH: &str = "/org/freedesktop/UPower";
 const DISPLAY_DEVICE: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 const DEVICE: &str = "org.freedesktop.UPower.Device";
 
@@ -31,6 +36,17 @@ pub async fn status() -> Option<Battery> {
         percent: percent.round().clamp(0.0, 100.0) as u8,
         charging: matches!(state, 1 | 4 | 5),
     })
+}
+
+/// The battery now and after every change UPower reports.
+pub fn stream() -> impl Stream<Item = Option<Battery>> {
+    watch(
+        UPOWER,
+        UPOWER_PATH,
+        Duration::from_millis(200),
+        status,
+        Option::eq,
+    )
 }
 
 /// Below this charge (while discharging) the panel sends a desktop

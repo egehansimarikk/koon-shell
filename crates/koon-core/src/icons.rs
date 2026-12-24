@@ -41,6 +41,21 @@ pub mod symbolic {
     pub const WIFI: &[u8] = icon!(
         r#"<path d="M2.5 8.5a14 14 0 0 1 19 0"/><path d="M5.5 12a9.5 9.5 0 0 1 13 0"/><path d="M8.7 15.4a5 5 0 0 1 6.6 0"/><circle cx="12" cy="19" r="0.8" fill="white"/>"#
     );
+    /// Wi-Fi with a fair and a weak signal: the missing arcs are faint.
+    const WIFI_FAIR: &[u8] = icon!(
+        r#"<path d="M2.5 8.5a14 14 0 0 1 19 0" stroke-opacity="0.3"/><path d="M5.5 12a9.5 9.5 0 0 1 13 0"/><path d="M8.7 15.4a5 5 0 0 1 6.6 0"/><circle cx="12" cy="19" r="0.8" fill="white"/>"#
+    );
+    const WIFI_WEAK: &[u8] = icon!(
+        r#"<path d="M2.5 8.5a14 14 0 0 1 19 0" stroke-opacity="0.3"/><path d="M5.5 12a9.5 9.5 0 0 1 13 0" stroke-opacity="0.3"/><path d="M8.7 15.4a5 5 0 0 1 6.6 0"/><circle cx="12" cy="19" r="0.8" fill="white"/>"#
+    );
+    /// Wi-Fi icon for a signal strength in percent.
+    pub fn wifi(strength: u8) -> &'static [u8] {
+        match crate::dbus::network::signal_level(strength) {
+            1 => WIFI_WEAK,
+            2 => WIFI_FAIR,
+            _ => WIFI,
+        }
+    }
     pub const ETHERNET: &[u8] = icon!(
         r#"<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>"#
     );
@@ -52,6 +67,32 @@ pub mod symbolic {
     pub const BATTERY_CHARGING: &[u8] = icon!(
         r#"<rect x="2.5" y="7" width="16" height="10" rx="2"/><path d="M21.5 11v2"/><path d="M11 9l-2.5 3h4L10 15"/>"#
     );
+    /// Battery filled to a quarter, half, three quarters and completely.
+    const BATTERY_LEVELS: [&[u8]; 4] = [
+        icon!(
+            r#"<rect x="2.5" y="7" width="16" height="10" rx="2.5"/><path d="M21.5 11v2"/><rect x="5" y="9.5" width="2.75" height="5" rx="0.8" fill="white" stroke="none"/>"#
+        ),
+        icon!(
+            r#"<rect x="2.5" y="7" width="16" height="10" rx="2.5"/><path d="M21.5 11v2"/><rect x="5" y="9.5" width="5.5" height="5" rx="0.8" fill="white" stroke="none"/>"#
+        ),
+        icon!(
+            r#"<rect x="2.5" y="7" width="16" height="10" rx="2.5"/><path d="M21.5 11v2"/><rect x="5" y="9.5" width="8.25" height="5" rx="0.8" fill="white" stroke="none"/>"#
+        ),
+        icon!(
+            r#"<rect x="2.5" y="7" width="16" height="10" rx="2.5"/><path d="M21.5 11v2"/><rect x="5" y="9.5" width="11" height="5" rx="0.8" fill="white" stroke="none"/>"#
+        ),
+    ];
+    /// Battery icon for a charge in percent.
+    pub fn battery(percent: u8, charging: bool) -> &'static [u8] {
+        match percent {
+            _ if charging => BATTERY_CHARGING,
+            0..=9 => BATTERY,
+            10..=37 => BATTERY_LEVELS[0],
+            38..=62 => BATTERY_LEVELS[1],
+            63..=87 => BATTERY_LEVELS[2],
+            _ => BATTERY_LEVELS[3],
+        }
+    }
     pub const POWER: &[u8] = icon!(r#"<path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>"#);
     pub const LOCK: &[u8] = icon!(
         r#"<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>"#

@@ -4,13 +4,14 @@
 //! StatusNotifierWatcher and host). Left click calls `Activate` (or opens
 //! the menu for menu-only items and for apps that don't implement
 //! `Activate`), middle click `SecondaryActivate`, right click opens the
-//! item's DBusMenu in a Kōon glass popover; items without a DBusMenu get
+//! item's DBusMenu in a Kōon popover; items without a DBusMenu get
 //! their own `ContextMenu` instead.
 //!
 //! The popover shares the click-catcher with Quick Settings; only one of
 //! the two is open at a time. Like Quick Settings it sizes itself from fixed
 //! row heights ([`menu_height`]) and opens and closes with an
-//! [`anim::Popover`] spring; the icon of the open menu glows in the accent.
+//! [`anim::Popover`] spring; the icon of the open menu is tinted with the
+//! accent.
 
 use iced::widget::{Space, button, column, container, mouse_area, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding, Task};
@@ -21,21 +22,22 @@ use koon_core::icons::{self, symbolic};
 use koon_core::theme::{self, metrics, palette};
 use koon_core::widgets::{self, SEMIBOLD, truncate};
 
-use crate::{Message, Panel};
+use crate::{ICON_SIZE, Message, Panel};
 
 /// UI strings.
 mod strings {
     pub const EMPTY_MENU: &str = "No menu entries";
 }
 
-const ICON_SIZE: f32 = 16.0;
-const MENU_WIDTH: u32 = 280;
-const PAD: f32 = 8.0;
+const MENU_WIDTH: u32 = 260;
+const PAD: f32 = metrics::SPACE_1;
 const HEADER_H: f32 = 28.0;
 const ROW_H: f32 = 32.0;
 const SEPARATOR_H: f32 = 9.0;
 const MARK_SIZE: f32 = 14.0;
-const INDENT: f32 = 14.0;
+/// Inset of the text in a row, and one level of a submenu.
+const ROW_PAD: f32 = metrics::SPACE_3;
+const INDENT: f32 = metrics::SPACE_4;
 /// Longer menus scroll.
 const MAX_LIST_H: f32 = 440.0;
 const TITLE_MAX_CHARS: usize = 36;
@@ -82,7 +84,7 @@ impl Panel {
             };
             let attention = item.status == tray::ItemStatus::NeedsAttention;
             let icon = button(item.icon.view(ICON_SIZE))
-                .padding([4, 6])
+                .padding((metrics::TARGET_PANEL - ICON_SIZE) / 2.0)
                 .style(theme::tray_icon(glow, attention))
                 .on_press(Message::TrayActivate(item.key.clone()));
             strip = strip.push(
@@ -302,18 +304,18 @@ impl Panel {
         };
         let header = container(
             text(truncate(&menu.title, TITLE_MAX_CHARS))
-                .size(12)
+                .size(metrics::FONT_SM)
                 .font(SEMIBOLD)
                 .style(theme::text_color(palette::TEXT_SECONDARY)),
         )
         .height(Length::Fixed(HEADER_H))
-        .padding([0, 10])
+        .padding([0.0, ROW_PAD])
         .align_y(Alignment::Center);
 
         let list: Element<'_, Message> = if menu.entries.is_empty() {
             container(text(strings::EMPTY_MENU).style(theme::text_color(palette::TEXT_MUTED)))
                 .height(Length::Fixed(ROW_H))
-                .padding([0, 10])
+                .padding([0.0, ROW_PAD])
                 .align_y(Alignment::Center)
                 .into()
         } else {
@@ -344,20 +346,20 @@ fn entry_view(entry: &MenuEntry) -> Element<'_, Message> {
                 .style(theme::divider),
         )
         .height(Length::Fixed(SEPARATOR_H))
-        .padding([0, 10])
+        .padding([0.0, ROW_PAD])
         .align_y(Alignment::Center)
         .into(),
         MenuKind::Submenu => container(
             text(entry.label.as_str())
-                .size(12)
+                .size(metrics::FONT_SM)
                 .font(SEMIBOLD)
                 .style(theme::text_color(palette::TEXT_MUTED)),
         )
         .width(Length::Fill)
         .height(Length::Fixed(ROW_H))
         .padding(Padding {
-            left: 10.0 + indent,
-            right: 10.0,
+            left: ROW_PAD + indent,
+            right: ROW_PAD,
             ..Padding::ZERO
         })
         .align_y(Alignment::Center)
@@ -368,7 +370,7 @@ fn entry_view(entry: &MenuEntry) -> Element<'_, Message> {
             } else {
                 palette::TEXT_MUTED
             };
-            let mut content = row![].spacing(8).align_y(Alignment::Center);
+            let mut content = row![].spacing(metrics::SPACE_2).align_y(Alignment::Center);
             match entry.toggle {
                 Toggle::Check(true) | Toggle::Radio(true) => {
                     content = content.push(icons::symbolic(
@@ -382,15 +384,19 @@ fn entry_view(entry: &MenuEntry) -> Element<'_, Message> {
                 }
                 Toggle::None => {}
             }
-            content = content.push(text(entry.label.as_str()).style(theme::text_color(color)));
-            button(content)
+            content = content.push(
+                text(entry.label.as_str())
+                    .size(metrics::FONT_MD)
+                    .style(theme::text_color(color)),
+            );
+            button(container(content).center_y(Length::Fill))
                 .width(Length::Fill)
                 .height(Length::Fixed(ROW_H))
                 .padding(Padding {
-                    top: 7.0,
-                    bottom: 7.0,
-                    left: 10.0 + indent,
-                    right: 10.0,
+                    top: 0.0,
+                    bottom: 0.0,
+                    left: ROW_PAD + indent,
+                    right: ROW_PAD,
                 })
                 .style(theme::ghost_button)
                 .on_press_maybe(entry.enabled.then_some(Message::TrayMenuClick(entry.id)))

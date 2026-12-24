@@ -47,6 +47,7 @@ pub mod audio;
 pub mod autostart;
 pub mod brightness;
 pub mod calc;
+pub mod clock;
 pub mod config;
 pub mod dbus;
 pub mod desktop;

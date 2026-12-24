@@ -182,6 +182,14 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   `toplevel::states_stream`, one that shows only the focused window
   `toplevel::active_stream`. Plain `toplevel::stream` reports every title
   change, and each report is a redraw.
+- Status sources are streams that yield only when what is shown changes:
+  `clock::stream(Precision::of(format))` (timerfd), `audio::stream`
+  (`pactl subscribe`, polls only without it), `dbus::network::stream` and
+  `dbus::battery::stream` (both on `dbus::watch`). Don't add a timer for any
+  of these. Volume parsing needs untranslated output: spawn through
+  `audio::command`.
+- Bar items are `Panel::capsule`s, `metrics::TARGET_PANEL` (28 px) high;
+  Quick Settings buttons are `metrics::TARGET` (36 px).
 - koon-lock: `#[to_session_message]`; unlock only via `Task::done(Message::UnLock)`
   after a successful PAM check. Never unlock on errors.
 - D-Bus: zbus **5** (kept at one major version with the rest of the tree);
@@ -283,6 +291,10 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 - `autostart` and the PipeWire quantum file: `koon_core::autostart` rewrites
   only its marked section at the end of the script; `audio::set_quantum`
   owns `pipewire.conf.d/99-koon-quantum.conf` and removes it on Automatic.
+- `[blur] blur_by_default` in `wayfire.ini` names the surfaces to blur by
+  layer-shell namespace (`koon-panel`, `koon-dock`, `koon-launcher`). A new
+  large translucent surface needs its namespace there; popovers use
+  `surface_elevated()` and no blur.
 - The session script runs under the user's locale: use `[[:alpha:]]`, not
   `[A-Z]` (in `tr_TR` that range misses `I`, and `set -e` ends the session).
 - Media keys call `koon-panel --ctl …` (IPC socket `panel`); without a
