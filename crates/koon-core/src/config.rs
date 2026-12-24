@@ -199,7 +199,7 @@ pub struct DockConfig {
     /// installed are skipped silently; `a.desktop|b.desktop` pins the first
     /// installed alternative ([`crate::dock_pins::resolve`]).
     pub pinned: Vec<String>,
-    /// Icon size in logical pixels.
+    /// Icon size in logical pixels; the dock is 12 px taller.
     pub icon_size: u16,
     /// Reserve screen space so maximised windows don't cover the dock.
     /// Ignored when `intelli_hide` is on.
@@ -344,7 +344,7 @@ impl Default for DockConfig {
             .into_iter()
             .map(String::from)
             .collect(),
-            icon_size: 44,
+            icon_size: 42,
             exclusive: true,
             intelli_hide: false,
             magnification: true,

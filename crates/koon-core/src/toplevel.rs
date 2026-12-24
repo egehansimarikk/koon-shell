@@ -13,8 +13,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use futures::Stream;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
+use futures::{Stream, StreamExt};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
@@ -112,6 +112,54 @@ pub fn stream() -> impl Stream<Item = ToplevelEvent> {
         let _ = tx.unbounded_send(ToplevelEvent::Unavailable(err.to_string()));
     }
     rx
+}
+
+/// [`stream`] without the updates that change nothing but `key`'s input:
+/// terminals, browsers and media players rename their windows many times a
+/// second, and each item costs its consumer a redraw.
+fn stream_by<K: PartialEq + Send + 'static>(
+    key: fn(&[Toplevel]) -> K,
+) -> impl Stream<Item = ToplevelEvent> {
+    let mut last = None;
+    stream().filter(move |event| {
+        std::future::ready(match event {
+            ToplevelEvent::Changed(windows) => {
+                let now = Some(key(windows));
+                let changed = now != last;
+                last = now;
+                changed
+            }
+            _ => true,
+        })
+    })
+}
+
+/// What a window list without titles shows of each window.
+fn states(windows: &[Toplevel]) -> Vec<Toplevel> {
+    windows
+        .iter()
+        .map(|w| Toplevel {
+            title: String::new(),
+            ..w.clone()
+        })
+        .collect()
+}
+
+/// [`stream`] for consumers that don't show titles (the dock): title
+/// changes are not reported, so titles in the list may be out of date.
+pub fn states_stream() -> impl Stream<Item = ToplevelEvent> {
+    stream_by(states)
+}
+
+/// The focused window.
+fn active(windows: &[Toplevel]) -> Option<Toplevel> {
+    windows.iter().find(|w| w.activated).cloned()
+}
+
+/// [`stream`] for consumers that only show the focused window (the panel):
+/// changes of other windows are not reported.
+pub fn active_stream() -> impl Stream<Item = ToplevelEvent> {
+    stream_by(active)
 }
 
 struct Pending {
@@ -286,5 +334,28 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_and_background_windows_are_not_news() {
+        let window = |id, title: &str, activated| Toplevel {
+            id,
+            title: title.into(),
+            app_id: "app".into(),
+            activated,
+            ..Toplevel::default()
+        };
+        let before = [window(1, "a", true), window(2, "b", false)];
+        let renamed = [window(1, "a", true), window(2, "b 1 %", false)];
+        let switched = [window(1, "a", false), window(2, "b", true)];
+        assert_eq!(states(&before), states(&renamed));
+        assert_ne!(states(&before), states(&switched));
+        assert_eq!(active(&before), active(&renamed));
+        assert_ne!(active(&before), active(&switched));
     }
 }

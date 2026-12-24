@@ -172,11 +172,16 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   surface at once and shrinks it only after the card's height spring has
   settled, so it never resizes per frame.
 - The dock's layer surface is larger than its card (room for the name
-  bubble, context menu and shadows; margin 0, the bottom gap is inside the
+  bubble and context menu; margin 0, the bottom gap is inside the
   surface). `Dock::input_region` (`Message::SetInputRegion`) must cover
   only what is interactive: the card, the whole surface while the menu is
-  open, the 2 px reveal strip while intelli-hidden. `Dock::geometry` and
-  `cell_centers` mirror the view's layout; change them together.
+  open, the 2 px reveal strip while intelli-hidden. All its numbers (card
+  54 px, exclusive zone 62 px at the default 42 px icons) come from
+  `koon-dock/src/layout.rs`, which has tests; the view uses the same ones.
+- Window lists: a component that shows no titles uses
+  `toplevel::states_stream`, one that shows only the focused window
+  `toplevel::active_stream`. Plain `toplevel::stream` reports every title
+  change, and each report is a redraw.
 - koon-lock: `#[to_session_message]`; unlock only via `Task::done(Message::UnLock)`
   after a successful PAM check. Never unlock on errors.
 - D-Bus: zbus **5** (kept at one major version with the rest of the tree);

@@ -41,6 +41,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 - **Yeni görünüm.** Nötr koyu yüzeyler, tek vurgu rengi, parıltı yerine ince kenar çizgileri, daha kısa animasyonlar ve Inter yazı tipi (Inter kurulu değilse Cantarell ya da Noto Sans; seçim günlüğe yazılır). Vurgu renginin üzerindeki yazı her zaman okunur, görünmeyecek kadar koyu bir vurgu rengi açılır.
 - `shell.toml` içinde **yeni görünüm ayarları**: `accent` artık her `#rrggbb` değerini kabul eder, `blur = false` yalnızca bulanıklığı kapatır (yüzeyler neredeyse opak olur), `font` arayüz yazı tipini seçer. Varsayılan `glass_opacity` 0.78 oldu; duvar kâğıdı rengi yokken `auto`, `#38bdf8` yerine `#8ab4f8` kullanır. Kendi değerleriniz geçerliliğini korur.
 - Duvar kâğıdı vurgusu dosya değişikliği olaylarıyla izlenir; önceden her bileşen dosyayı 2 saniyede bir denetliyordu.
+- **Yeniden çizilen dock.** 54 px'lik çubukta 42 px simgeler ve altında 8 px boşluk (62 px yer ayırır, ekranı kaplayan pencereler dock'un üstünde biter); çalışan uygulamalar için nokta, odaktaki için vurgu renginde çizgi, daha sakin bir fare dalgası ve tek kısa başlatma sıçraması. Orta tık yeni pencere açar. Dock artık yalnızca başlığı değişen pencereler için yeniden çizilmez (boştaki masaüstünde işlemci kullanımının nedeni buydu) ve kartın yanındaki tıklamalar arkadaki pencereye ulaşır. `icon_size` varsayılanı 42 oldu (önceden 44).
 
 ## v0.1.11’deki yenilikler
 
@@ -188,7 +189,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 |---|---|---|
 | `koon-core` | kütüphane | Kōon Dark paleti, widget stilleri ve yeniden kullanılabilir widget'lar; sembolik ikonlar ve ikon teması çözümleme; `.desktop` ve Wayland oturumu ayrıştırma; süreç başlatma; `shell.toml` yapılandırması (okuma ve yorumları koruyan düzenleme); Unix soket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, bildirim merkezi, StatusNotifierItem sistem tepsisi, canlı yapılandırma yenileme); ses seviyesi ve çıkış cihazları; ekran parlaklığı; monitörler (`wlr-randr`); sistem bilgisi; çalışma zamanında yüklenen PAM; kullanıcı hesapları ve avatarlar; `wlr-foreign-toplevel` pencere takibi; oturum ayarları (dil, klavye, duvar kağıdı, fare, karşılama bayrağı); Wayfire (`wayfire.ini` düzenleme, kısayollar, oturumu kapatma) ve hafif mod. Vurgu rengi, cam opaklığı ve animasyon modu çalışırken değiştirilebilir |
 | `koon-panel` | program | Üst kenara sabit, alan ayıran (exclusive zone) ince durum çubuğu. **Solda** Kōon logosu (başlatıcıyı açar), animasyonlu çalışma alanı hapları ve aktif pencere başlığı, **ortada** tarih ve saat, **sağda** fare üzerine gelince canlanan kapsüllerden oluşan yuvarlak bir grup bulunur: sistem tepsisi ikonları (StatusNotifierItem; sağ tık uygulamanın menüsünü açar), bildirim zili (sayı, Rahatsız Etme), ses (tekerlekle değişir), ağ, pil (yüzde, şarj ikonu) ve güç. Sistem kapsülleri **Hızlı Ayarlar**'ı açar. Ses ve parlaklık **OSD**'sini de panel çizer |
-| `koon-dock` | program | Alt kenarda ortalanmış, yuvarlak köşeli cam dock. Sabitlenmiş uygulamaları, bir ayırıcıyı ve ardından sabitlenmemiş çalışan uygulamaları animasyonlu çalışma göstergeleriyle gösterir. Simgeler fareyi izleyen bir dalgayla büyür, üstlerinde yüzen bir isim baloncuğu gösterir, başlatılınca zıplar; sağ tık Yeni Pencere, Sabitle / Kaldır ve Kapat seçeneklerini sunar. İsteğe bağlı akıllı gizlenme. Tıklama davranışı: çalışmıyorsa başlatır, çalışıyorsa öne getirir, odaktaysa simge durumuna küçültür, birden fazla penceresi varsa aralarında geçiş yapar |
+| `koon-dock` | program | Alt kenarda ortalanmış, yuvarlak köşeli cam dock. Sabitlenmiş uygulamaları, bir ayırıcıyı ve ardından sabitlenmemiş çalışan uygulamaları animasyonlu çalışma göstergeleriyle gösterir. Simgeler fareyi izleyen bir dalgayla büyür, üstlerinde yüzen bir isim baloncuğu gösterir, başlatılınca zıplar; orta tık yeni pencere açar, sağ tık Yeni Pencere, Sabitle / Kaldır ve Kapat seçeneklerini sunar. İsteğe bağlı akıllı gizlenme. Tıklama davranışı: çalışmıyorsa başlatır, çalışıyorsa öne getirir, odaktaysa simge durumuna küçültür, birden fazla penceresi varsa aralarında geçiş yapar |
 | `koon-launcher` | program | Tam ekran katmanda açılan başlatıcı: kategori sekmeleri, bulanık + frecency arama, hesap makinesi (`Enter` kopyalar), `>` komut çalıştırıcı ve sistem eylemleri (kilitle, oturumu kapat, uyku, yeniden başlat, kapat). Açıkken tekrar çağrılırsa kapanır. `koon-launcher --daemon` (autostart başlatır) onu `.desktop` kayıtları ve simgeler önbellekte, gizli olarak bellekte tutar; `Super` yalnızca kartı gösterir, uygulama dizinleri değiştiğinde yeniden okunur. `SIGUSR1` de aç/kapat yapar |
 | `koon-notify` | program | Bildirim sunucusu (`org.freedesktop.Notifications`): kayarak gelen baloncuklar (sağ üst veya sağ alt), geçmiş çekmecesi, Rahatsız Etme; `org.koon.Notify` üzerinden yönetilir |
 | `koon-lock` | program | Oturum kilidi (`ext-session-lock-v1`), PAM ile doğrulama, her monitörde ayrı yüzey: saat, cam giriş kartı, durum kapsülleri, medya kartı ve ikinci tıklamayla onaylanan güç çubuğu |
@@ -430,7 +431,7 @@ status_interval_secs = 3
 [dock]
 # "a|b": kurulu olan ilk alternatifi sabitle (hangisi varsa tek bir tarayıcı)
 pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop|org.mozilla.firefox.desktop|chromium.desktop", "kitty.desktop"]
-icon_size = 44
+icon_size = 42
 exclusive = true                # büyütülmüş pencereler dock'un üstüne taşmaz
 intelli_hide = false            # büyütülmüş/tam ekran pencere odaktayken gizlen
 magnification = true            # imleç dalgası
@@ -603,7 +604,7 @@ koon-shell/
 │   │   ├── autostart.rs          # autostart betiğindeki başlangıç uygulamaları
 │   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,shell,tray}.rs
 │   ├── koon-panel/src/{main,quick_settings,tray,osd,ctl}.rs
-│   ├── koon-dock/src/main.rs
+│   ├── koon-dock/src/{main,layout}.rs
 │   ├── koon-launcher/src/main.rs
 │   ├── koon-notify/src/{main,server,notification}.rs
 │   ├── koon-lock/src/main.rs

@@ -41,6 +41,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 - **New look.** Neutral dark surfaces, one accent, hairlines instead of glows, shorter animations and the Inter font (Cantarell or Noto Sans when Inter isn't installed; the choice is logged). Text on the accent is always readable, and an accent too dark to see is lightened.
 - **More appearance settings** in `shell.toml`: `accent` also takes any `#rrggbb`, `blur = false` turns only the compositor blur off (surfaces then turn nearly opaque), `font` picks the UI font. The default `glass_opacity` is now 0.78, and `auto` without a wallpaper colour is `#8ab4f8` instead of `#38bdf8`. Your own values keep working.
 - The wallpaper accent is followed through file-change events; every component used to check the file every 2 seconds.
+- **Redrawn dock.** 42 px icons in a 54 px bar with an 8 px gap below it (it reserves 62 px, so maximized windows end above it), a dot for running apps and an accent bar for the focused one, a calmer hover wave and a single short launch hop. Middle click opens a new window. The dock no longer redraws when a window merely changes its title, which was its CPU use on an otherwise idle desktop, and clicks beside the card reach the window behind it. `icon_size` defaults to 42 (was 44).
 
 ## What's new in v0.1.11
 
@@ -188,7 +189,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 |---|---|---|
 | `koon-core` | library | Kōon Dark palette (runtime accent, glass opacity, motion mode), widget styles and reusable widgets; symbolic icons and icon-theme lookup; `.desktop` and Wayland-session parsing; process launching; `shell.toml` (loading and comment-preserving edits); Unix-socket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, notification centre, StatusNotifierItem tray, live config reload); volume and output devices; backlight; monitors (`wlr-randr`); system information; runtime-loaded PAM; user accounts and avatars; `wlr-foreign-toplevel` window tracking; session setup (language, keyboard, wallpaper, pointer, welcome flag); Wayfire (`wayfire.ini` editing, shortcuts, log out) and light mode |
 | `koon-panel` | binary | Top status bar with an exclusive zone. **Left:** logo (opens the launcher), animated workspace pills and active window title. **Centre:** date and clock. **Right:** one rounded group of hover-animated capsules: system tray icons (StatusNotifierItem; right click opens the app's menu), the notification bell (count, DND), volume (scroll to change it), network, battery (percentage, charging icon) and power. The system capsules open **Quick Settings**. It also draws the volume and brightness **OSD** |
-| `koon-dock` | binary | Centred, rounded glass dock on the bottom edge. Shows pinned apps, a divider, then running apps that aren't pinned, with animated running indicators. Icons magnify in a wave that follows the pointer, show a floating name bubble and hop on launch; right click offers New Window, Pin / Unpin and Close. Optional intelli-hide. Clicking an app launches it, focuses it, minimises it, or cycles through its windows |
+| `koon-dock` | binary | Centred, rounded glass dock on the bottom edge. Shows pinned apps, a divider, then running apps that aren't pinned, with animated running indicators. Icons magnify in a wave that follows the pointer, show a floating name bubble and hop on launch; middle click opens a new window and right click offers New Window, Pin / Unpin and Close. Optional intelli-hide. Clicking an app launches it, focuses it, minimises it, or cycles through its windows |
 | `koon-launcher` | binary | Full-screen overlay launcher with category tabs, fuzzy + frecency search, a calculator (`Enter` copies), a `>` command runner and system actions (lock, log out, suspend, restart, shut down). Running it again closes it. `koon-launcher --daemon` (started by the autostart) keeps it resident and hidden with the `.desktop` entries and icons cached, so `Super` only shows the card; it re-reads the application directories only when they change. `SIGUSR1` toggles it too |
 | `koon-notify` | binary | Notification daemon (`org.freedesktop.Notifications`) with sliding toast popups (top-right or bottom-right), a history drawer and Do Not Disturb, controlled over `org.koon.Notify` |
 | `koon-lock` | binary | Session lock screen (`ext-session-lock-v1`) with PAM authentication, one surface per monitor: clock, glass login card, status capsules, media card and a power bar that asks for a second click |
@@ -430,7 +431,7 @@ status_interval_secs = 3
 [dock]
 # "a|b": pin the first installed alternative (one browser, whichever exists)
 pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop|org.mozilla.firefox.desktop|chromium.desktop", "kitty.desktop"]
-icon_size = 44
+icon_size = 42
 exclusive = true
 intelli_hide = false            # hide while a maximised/fullscreen window is focused
 magnification = true            # the pointer wave
@@ -603,7 +604,7 @@ koon-shell/
 │   │   ├── autostart.rs          # startup apps in the autostart script
 │   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,shell,tray}.rs
 │   ├── koon-panel/src/{main,quick_settings,tray,osd,ctl}.rs
-│   ├── koon-dock/src/main.rs
+│   ├── koon-dock/src/{main,layout}.rs
 │   ├── koon-launcher/src/main.rs
 │   ├── koon-notify/src/{main,server,notification}.rs
 │   ├── koon-lock/src/main.rs

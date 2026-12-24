@@ -1,26 +1,29 @@
 //! koon-dock: floating, centred application dock on the bottom edge.
 //!
 //! Shows pinned apps followed by running apps that are not pinned (after a
-//! thin divider), plus an "all apps" capsule that opens `koon-launcher`.
+//! thin divider), plus an "all apps" button that opens `koon-launcher`.
 //!
-//! * Icons magnify in a wave that follows the pointer and spring back when
-//!   it leaves; a glass name bubble floats above the hovered icon and
-//!   glides from icon to icon.
-//! * Running apps show a dim 6 px bar; the focused one a glowing 14 px
-//!   accent light line.
-//! * Right click opens a small glass menu: New Window, Pin / Unpin (saved
-//!   to `~/.config/koon-shell/dock-pins.json` by `koon_core::dock_pins`),
-//!   Close.
+//! * Icons grow gently in a wave that follows the pointer and spring back
+//!   when it leaves; a name bubble above the hovered icon glides from icon
+//!   to icon.
+//! * Running apps show a dot, the focused one an accent pill.
+//! * Left click focuses, cycles, minimises or launches; middle click opens
+//!   a new window; right click opens a small menu: New Window, Pin / Unpin
+//!   (saved to `~/.config/koon-shell/dock-pins.json` by
+//!   `koon_core::dock_pins`), Close.
 //! * Optional intelli-hide (`[dock].intelli_hide`): the dock slides off the
 //!   screen while the focused window is maximised or fullscreen and comes
 //!   back when the pointer touches the bottom 2 px of the screen.
 //!
-//! The layer surface is taller and wider than the card so the bubble, the
-//! menu and the shadows fit; an input region limits pointer input to the
-//! card (the whole surface only while the menu is open, the bottom strip
-//! while hidden), so the transparent margins never swallow clicks.
-//! All motion is spring/time based and only ticks while something moves.
+//! The layer surface is taller and wider than the card so the bubble and
+//! the menu fit; an input region limits pointer input to what is
+//! interactive. [`layout`] holds all the numbers.
+//!
+//! The dock redraws only when something it shows changes: window titles are
+//! filtered out before they reach it, and frames are requested only while a
+//! tween moves.
 
+mod layout;
 mod strings;
 
 use std::collections::HashMap;
@@ -31,7 +34,7 @@ use iced::widget::{Space, button, column, container, mouse_area, row, stack, tex
 use iced::{Alignment, Element, Event, Length, Padding, Point, Subscription, Task, event, mouse};
 use iced_layershell::actions::ActionCallback;
 use iced_layershell::application;
-use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer};
+use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer as ShellLayer};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
 use koon_core::anim::{self, Easing, Tween, spring};
@@ -41,54 +44,29 @@ use koon_core::dock_pins;
 use koon_core::icons::{self, IconHandle, symbolic};
 use koon_core::theme::{self, metrics, palette};
 use koon_core::toplevel::{self, Toplevel, ToplevelControl, ToplevelEvent};
-use koon_core::widgets::{SEMIBOLD, truncate};
+use koon_core::widgets::{MEDIUM, truncate};
 
-/// Padding inside each icon button.
-const CELL_PADDING: u16 = 8;
-/// Gap between cells.
-const SPACING: f32 = 6.0;
-/// Padding inside the glass card.
-const CARD_PADDING: u16 = 10;
-/// Running indicator: height, gap below the icon and the two widths.
+use layout::{
+    BOTTOM_GAP, CARD_PAD_X, CARD_PAD_Y, CELL_GAP, CELL_PAD, DIVIDER, EDGE, Input, Layout, MENU_GAP,
+    MENU_PADDING, MENU_ROW, MENU_WIDTH, Region, TIP_GAP, TIP_HEIGHT, menu_height,
+};
+
+/// Running indicator, inside the card's bottom padding.
 const INDICATOR_HEIGHT: f32 = 3.0;
-const INDICATOR_GAP: f32 = 4.0;
-const ACTIVE_WIDTH: f32 = 14.0;
-const RUNNING_WIDTH: f32 = 6.0;
-/// Gap between the card and the bottom screen edge (inside the surface).
-const BOTTOM_GAP: f32 = metrics::DOCK_MARGIN as f32;
-/// Transparent room left and right of the card (shadow, name bubbles of
-/// the outer icons).
-const SIDE_ROOM: f32 = 64.0;
-/// Closest a bubble or the menu gets to the surface's side edges.
-const EDGE: f32 = 6.0;
-/// Pointer-sensitive band above the card (magnified icons poke out).
-const INPUT_ABOVE_CARD: f32 = 6.0;
-/// Magnification of the icon under the pointer (neighbours follow
-/// [`anim::wave_falloff`]: 1.12× one cell away, 1.04× two cells away).
-const WAVE_SCALE: f32 = 1.24;
-/// Lift of the icon under the pointer.
-const WAVE_LIFT: f32 = 6.0;
-/// Launch feedback: two decaying hops.
-const BOUNCE: Duration = Duration::from_millis(650);
-const BOUNCE_HEIGHT: f32 = 10.0;
-/// Name bubble: height, gap above the card, rise while fading in, and the
-/// longest name shown.
-const TIP_HEIGHT: f32 = 28.0;
-const TIP_GAP: f32 = 14.0;
-const TIP_RISE: f32 = 6.0;
+const INDICATOR_BOTTOM: f32 = 2.0;
+const RUNNING_WIDTH: f32 = 4.0;
+const FOCUSED_WIDTH: f32 = 16.0;
+/// Magnification of the icon under the pointer, out of its bottom edge
+/// (neighbours follow [`anim::wave_falloff`]).
+const WAVE_SCALE: f32 = 1.16;
+/// Launch feedback: one hop and an accent flash.
+const BOUNCE: Duration = Duration::from_millis(280);
+const BOUNCE_HEIGHT: f32 = 6.0;
+/// Rise of the name bubble while it fades in, and the longest name shown.
+const TIP_RISE: f32 = 4.0;
 const TIP_MAX_CHARS: usize = 24;
-/// Context menu geometry (fixed row height; see [`menu_height`]).
-const MENU_WIDTH: f32 = 200.0;
-const MENU_ROW: f32 = 32.0;
-const MENU_PADDING: f32 = 5.0;
-const MENU_GAP: f32 = 12.0;
-const MENU_MAX_ROWS: usize = 3;
-/// Intelli-hide: pointer strip at the screen edge and the delay before the
-/// dock slides away once it is no longer in use.
-const REVEAL_STRIP: f32 = 2.0;
+/// Delay before the dock slides away once it is no longer in use.
 const HIDE_DELAY: Duration = Duration::from_millis(700);
-/// Extra slide distance so the shadow leaves the screen too.
-const HIDE_SHADOW: f32 = 48.0;
 
 fn main() -> Result<(), iced_layershell::Error> {
     koon_core::init_logging();
@@ -99,12 +77,12 @@ fn main() -> Result<(), iced_layershell::Error> {
     koon_core::accent::init();
     let entries = Arc::new(desktop::load_all());
     let initial = Dock::create(config.clone(), entries.clone());
-    let size = initial.surface_size();
+    let size = initial.size;
     let exclusive_zone = initial.exclusive_zone();
 
     application(
         move || {
-            let dock = Dock::create(config.clone(), entries.clone());
+            let mut dock = Dock::create(config.clone(), entries.clone());
             let boot = dock.input_region();
             (dock, boot)
         },
@@ -118,7 +96,7 @@ fn main() -> Result<(), iced_layershell::Error> {
     .settings(Settings {
         layer_settings: LayerShellSettings {
             anchor: Anchor::Bottom,
-            layer: Layer::Top,
+            layer: ShellLayer::Top,
             exclusive_zone,
             size: Some(size),
             margin: (0, 0, 0, 0),
@@ -142,6 +120,7 @@ enum AppKey {
 }
 
 /// One rendered slot.
+#[derive(Debug, Clone)]
 struct Item {
     key: AppKey,
     windows: Vec<Toplevel>,
@@ -156,15 +135,15 @@ impl Item {
 /// Per-slot animation state.
 #[derive(Debug, Clone, Copy)]
 struct CellAnim {
-    /// 0 → 1 while hovered (cell background / launcher capsule glow).
+    /// 0 → 1 while hovered (cell fill, accent of the "all apps" glyph).
     hover: Tween,
     /// 0 → 1 magnification from the pointer wave.
     wave: Tween,
     /// 0 → 1 over [`BOUNCE`] after a launch; drives hop + flash.
     bounce: Tween,
-    /// Running indicator width in pixels.
-    width: Tween,
-    /// 0 → 1 when the app has the focused window (accent light line).
+    /// 0 → 1 while the app has windows (the dot).
+    running: Tween,
+    /// 0 → 1 while one of them is focused (the dot becomes the pill).
     focus: Tween,
 }
 
@@ -176,8 +155,8 @@ impl Default for CellAnim {
             hover: Tween::new(0.0, anim::FAST, Easing::Smooth),
             wave: Tween::spring(0.0, spring::TRACK),
             bounce,
-            width: Tween::spring(0.0, spring::GLIDE),
-            focus: Tween::new(0.0, anim::NORMAL, Easing::Smooth),
+            running: Tween::new(0.0, anim::QUICK, Easing::Smooth),
+            focus: Tween::new(0.0, anim::QUICK, Easing::Smooth),
         }
     }
 }
@@ -187,7 +166,7 @@ impl CellAnim {
         self.hover.is_animating()
             || self.wave.is_animating()
             || self.bounce.is_animating()
-            || self.width.is_animating()
+            || self.running.is_animating()
             || self.focus.is_animating()
     }
 
@@ -195,7 +174,7 @@ impl CellAnim {
         self.hover.tick(now);
         self.wave.tick(now);
         self.bounce.tick(now);
-        self.width.tick(now);
+        self.running.tick(now);
         self.focus.tick(now);
     }
 
@@ -212,13 +191,9 @@ impl CellAnim {
         self.wave.set(strength);
     }
 
-    /// Draw-time scale and vertical offset of the icon.
+    /// Draw-time scale of the icon.
     fn scale(&self) -> f32 {
         1.0 + (WAVE_SCALE - 1.0) * self.wave.value()
-    }
-
-    fn lift(&self) -> f32 {
-        -WAVE_LIFT * self.wave.value() + self.hop()
     }
 
     /// Launch feedback: hop + accent flash (skipped in light mode).
@@ -228,16 +203,16 @@ impl CellAnim {
         }
     }
 
-    /// Vertical hop of the launch bounce (negative = up).
+    /// Vertical hop after a launch (negative = up).
     fn hop(&self) -> f32 {
         let t = self.bounce.value();
         if t >= 1.0 {
             return 0.0;
         }
-        -BOUNCE_HEIGHT * (t * std::f32::consts::TAU).sin().abs() * (1.0 - t)
+        -BOUNCE_HEIGHT * (t * std::f32::consts::PI).sin()
     }
 
-    /// Accent flash of the launch bounce.
+    /// Accent flash after a launch.
     fn flash(&self) -> f32 {
         (1.0 - self.bounce.value()).powi(2)
     }
@@ -276,40 +251,11 @@ struct Menu {
     closing: bool,
 }
 
-/// Card and surface measurements, all derived from the same constants as
-/// the view.
-#[derive(Debug, Clone, Copy)]
-struct Geometry {
-    card_w: f32,
-    card_h: f32,
-    width: f32,
-    height: f32,
-}
-
-impl Geometry {
-    fn card_x(&self) -> f32 {
-        (self.width - self.card_w) / 2.0
-    }
-
-    fn card_top(&self) -> f32 {
-        self.height - BOTTOM_GAP - self.card_h
-    }
-
-    /// Distance the card travels to leave the screen.
-    fn hide_distance(&self) -> f32 {
-        self.card_h + BOTTOM_GAP + HIDE_SHADOW
-    }
-}
-
 /// The pins file, or `[dock].pinned` with its alternatives resolved
 /// against the installed entries.
 fn load_pins(config: &Config, entries: &[DesktopEntry]) -> Vec<String> {
     let pins = dock_pins::load().unwrap_or_else(|| config.dock.pinned.clone());
     dock_pins::resolve(&pins, |id| entries.iter().any(|e| e.id == id))
-}
-
-fn menu_height(rows: usize) -> f32 {
-    2.0 * MENU_PADDING + rows as f32 * MENU_ROW
 }
 
 #[to_layer_message]
@@ -319,12 +265,14 @@ enum Message {
     WallAccent(u32),
     Toplevel(ToplevelEvent),
     Pressed(AppKey),
+    /// Middle click.
+    NewWindow(AppKey),
     Hover(AppKey, bool),
     AppsHover(bool),
     /// Pointer position inside the dock card.
     CursorMoved(Point),
     CursorLeft,
-    /// Pointer moved anywhere on the surface (reveal strip included).
+    /// Pointer moved anywhere on the surface (only sent with intelli-hide).
     SurfaceMoved,
     /// Pointer left the surface.
     PointerLeft,
@@ -350,11 +298,14 @@ struct Dock {
     pin_ids: Vec<String>,
     /// Installed pinned apps (indices into `entries`), in order.
     pinned: Vec<usize>,
+    /// Open windows. Their titles are not kept up to date.
     windows: Arc<Vec<Toplevel>>,
+    /// Pinned apps first, then running apps in window order.
+    items: Vec<Item>,
     control: Option<ToplevelControl>,
     icons: HashMap<AppKey, IconHandle>,
     anims: HashMap<AppKey, CellAnim>,
-    /// Hover, wave and glow of the "all apps" capsule.
+    /// Hover and wave of the "all apps" button.
     apps_anim: CellAnim,
     /// Pointer x inside the card, while it is over the card.
     cursor_x: Option<f32>,
@@ -370,7 +321,9 @@ struct Dock {
     hidden: bool,
     hide_offset: Tween,
     hide_generation: u64,
+    /// What the compositor was last told.
     size: (u32, u32),
+    region: Option<Region>,
 }
 
 impl Dock {
@@ -382,6 +335,7 @@ impl Dock {
             pin_ids,
             pinned: Vec::new(),
             windows: Arc::default(),
+            items: Vec::new(),
             control: None,
             icons: HashMap::new(),
             anims: HashMap::new(),
@@ -396,20 +350,20 @@ impl Dock {
             hide_offset: Tween::spring(0.0, spring::SMOOTH),
             hide_generation: 0,
             size: (0, 0),
+            region: None,
         };
         dock.resolve_pins();
         if dock.pinned.is_empty() {
             log::info!("no pinned apps installed; right-click an app to pin it");
         }
-        dock.refresh_icons();
-        dock.sync_indicators();
+        dock.sync_items();
         dock.size = dock.surface_size();
         dock
     }
 
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            Subscription::run(toplevel::stream).map(Message::Toplevel),
+            Subscription::run(toplevel::states_stream).map(Message::Toplevel),
             Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
             Subscription::run(koon_core::dbus::shell::reload_stream)
                 .map(|()| Message::ReloadConfig),
@@ -435,6 +389,13 @@ impl Dock {
     // Model
     // -----------------------------------------------------------------------
 
+    /// Rebuild the slots after the pins or the windows changed.
+    fn sync_items(&mut self) {
+        self.items = self.collect_items();
+        self.refresh_icons();
+        self.sync_indicators();
+    }
+
     /// Map `pin_ids` to installed entries (first match, no duplicates).
     fn resolve_pins(&mut self) {
         let mut pinned = Vec::new();
@@ -448,27 +409,20 @@ impl Dock {
         self.pinned = pinned;
     }
 
-    /// Point every running indicator at its new width / focus state.
+    /// Point every running indicator at its new state.
     fn sync_indicators(&mut self) {
-        let items = self.items();
-        for item in &items {
+        for item in &self.items {
             let a = self.anims.entry(item.key.clone()).or_default();
-            let width = if item.active() {
-                ACTIVE_WIDTH
-            } else if !item.windows.is_empty() {
-                RUNNING_WIDTH
-            } else {
-                0.0
-            };
-            a.width.set(width);
-            a.focus.set(if item.active() { 1.0 } else { 0.0 });
+            a.running.set(f32::from(!item.windows.is_empty()));
+            a.focus.set(f32::from(item.active()));
         }
         // Forget slots that disappeared.
+        let items = &self.items;
         self.anims.retain(|k, _| items.iter().any(|i| &i.key == k));
     }
 
     /// Pinned apps first, then running apps in window order.
-    fn items(&self) -> Vec<Item> {
+    fn collect_items(&self) -> Vec<Item> {
         let mut items: Vec<Item> = self
             .pinned
             .iter()
@@ -506,12 +460,11 @@ impl Dock {
             .unwrap_or_else(|| AppKey::Orphan(window.app_id.clone()))
     }
 
-    fn windows_of(&self, key: &AppKey) -> Vec<Toplevel> {
-        self.windows
+    fn windows_of(&self, key: &AppKey) -> &[Toplevel] {
+        self.items
             .iter()
-            .filter(|w| &self.key_for_window(w) == key)
-            .cloned()
-            .collect()
+            .find(|i| &i.key == key)
+            .map_or(&[], |i| &i.windows)
     }
 
     fn name_of(&self, key: &AppKey) -> String {
@@ -523,8 +476,9 @@ impl Dock {
     }
 
     fn refresh_icons(&mut self) {
-        let size = self.config.dock.icon_size;
-        for item in self.items() {
+        // Sharp at the wave's full size too.
+        let size = (f32::from(self.config.dock.icon_size) * WAVE_SCALE).ceil() as u16;
+        for item in &self.items {
             if self.icons.contains_key(&item.key) {
                 continue;
             }
@@ -542,87 +496,44 @@ impl Dock {
     // Geometry
     // -----------------------------------------------------------------------
 
-    /// Width of one icon cell (all cells, the apps capsule included).
-    fn cell_width(&self) -> f32 {
-        f32::from(self.config.dock.icon_size) + 2.0 * f32::from(CELL_PADDING)
-    }
-
-    /// Are there running apps that aren't pinned (shown after a divider)?
-    fn has_split(&self, items: &[Item]) -> bool {
-        !self.pinned.is_empty() && items.len() > self.pinned.len()
-    }
-
-    /// Horizontal centre of every slot (in `items` order) and of the apps
-    /// capsule, measured from the left edge of the icon row, plus the
-    /// row's total width. Mirrors the row built in [`Dock::card`].
-    fn cell_centers(&self, items: &[Item]) -> (Vec<f32>, f32, f32) {
-        let cell_w = self.cell_width();
-        let split_at = self.has_split(items).then_some(self.pinned.len());
-        let mut x = 0.0;
-        let mut centers = Vec::with_capacity(items.len());
-        for pos in 0..items.len() {
-            if split_at == Some(pos) {
-                x += 1.0 + SPACING; // divider
-            }
-            centers.push(x + cell_w / 2.0);
-            x += cell_w + SPACING;
-        }
-        x += 1.0 + SPACING; // divider before the apps capsule
-        let apps = x + cell_w / 2.0;
-        (centers, apps, x + cell_w)
-    }
-
-    fn geometry(&self) -> Geometry {
-        let items = self.items();
-        let (_, _, row_w) = self.cell_centers(&items);
-        let pad = 2.0 * f32::from(CARD_PADDING);
-        let card_w = row_w + pad;
-        let card_h = pad + self.cell_width() + INDICATOR_GAP + INDICATOR_HEIGHT;
-        let top_room =
-            (menu_height(MENU_MAX_ROWS) + MENU_GAP).max(TIP_HEIGHT + TIP_GAP + TIP_RISE) + 4.0;
-        Geometry {
-            card_w,
-            card_h,
-            width: (card_w + 2.0 * SIDE_ROOM)
-                .max(MENU_WIDTH + 2.0 * EDGE)
-                .ceil(),
-            height: (top_room + card_h + BOTTOM_GAP).ceil(),
+    fn layout(&self) -> Layout {
+        Layout {
+            icon: f32::from(self.config.dock.icon_size),
+            pinned: self.pinned.len(),
+            slots: self.items.len(),
         }
     }
 
     fn surface_size(&self) -> (u32, u32) {
-        let g = self.geometry();
-        (g.width as u32, g.height as u32)
+        let (width, height) = self.layout().surface();
+        (width as u32, height as u32)
     }
 
     fn exclusive_zone(&self) -> i32 {
         if self.config.dock.exclusive && !self.config.dock.intelli_hide {
-            let g = self.geometry();
-            (g.card_h + BOTTOM_GAP).ceil() as i32
+            self.layout().exclusive_zone().ceil() as i32
         } else {
             0
         }
     }
 
-    /// Restrict pointer input to what is actually interactive.
-    fn input_region(&self) -> Task<Message> {
-        let g = self.geometry();
-        let (x, y, w, h) = if self.menu.as_ref().is_some_and(|m| !m.closing) {
-            (0.0, 0.0, g.width, g.height)
+    /// Restrict pointer input to what is actually interactive. Nothing is
+    /// sent if that hasn't changed.
+    fn input_region(&mut self) -> Task<Message> {
+        let input = if self.menu.as_ref().is_some_and(|m| !m.closing) {
+            Input::Surface
         } else if self.hidden {
-            (0.0, g.height - REVEAL_STRIP, g.width, REVEAL_STRIP)
+            Input::Strip
         } else {
-            // The card plus the gap below it, so the pointer can come up
-            // from the screen edge without leaving the dock.
-            let top = (g.card_top() - INPUT_ABOVE_CARD).max(0.0);
-            (g.card_x(), top, g.card_w, g.height - top)
+            Input::Card {
+                gap: self.config.dock.intelli_hide,
+            }
         };
-        let (x, y, w, h) = (
-            x.floor() as i32,
-            y.floor() as i32,
-            w.ceil() as i32,
-            h.ceil() as i32,
-        );
+        let region = self.layout().region(input);
+        if self.region.replace(region) == Some(region) {
+            return Task::none();
+        }
+        let (x, y, w, h) = region;
         Task::done(Message::SetInputRegion(ActionCallback::new(
             move |region| {
                 region.add(x, y, w, h);
@@ -630,8 +541,8 @@ impl Dock {
         )))
     }
 
-    /// Resize (and re-reserve) after the slot list changed; always
-    /// refreshes the input region.
+    /// Resize (and re-reserve) after the slot list changed, and keep the
+    /// input region on the card.
     fn apply_geometry(&mut self) -> Task<Message> {
         let size = self.surface_size();
         let mut tasks = Vec::new();
@@ -655,56 +566,47 @@ impl Dock {
     /// Retarget every icon's magnification from the pointer position and
     /// move the name bubble over the icon under the pointer.
     fn sync_wave(&mut self) {
-        let items = self.items();
-        let (centers, apps_center, _) = self.cell_centers(&items);
-        let pitch = self.cell_width() + SPACING;
+        let layout = self.layout();
         let cursor = if self.hidden { None } else { self.cursor_x };
         let magnify = self.config.dock.magnification;
         let strength = |center: f32| {
             cursor
                 .filter(|_| magnify)
-                .map_or(0.0, |x| anim::wave_falloff((x - center) / pitch))
+                .map_or(0.0, |x| anim::wave_falloff((x - center) / layout.pitch()))
         };
         let leaving = cursor.is_none();
-
-        let mut nearest: Option<(f32, f32, String)> = None; // (distance, centre, label)
-        for (item, &center) in items.iter().zip(&centers) {
+        for (pos, item) in self.items.iter().enumerate() {
             self.anims
                 .entry(item.key.clone())
                 .or_default()
-                .aim_wave(strength(center), leaving);
-            if let Some(x) = cursor {
-                let d = (x - center).abs();
-                if nearest.as_ref().is_none_or(|(best, ..)| d < *best) {
-                    nearest = Some((d, center, self.name_of(&item.key)));
-                }
-            }
+                .aim_wave(strength(layout.center(pos)), leaving);
         }
-        self.apps_anim.aim_wave(strength(apps_center), leaving);
-        if let Some(x) = cursor {
-            let d = (x - apps_center).abs();
-            if nearest.as_ref().is_none_or(|(best, ..)| d < *best) {
-                nearest = Some((d, apps_center, strings::APPS.to_string()));
-            }
-        }
+        self.apps_anim
+            .aim_wave(strength(layout.center(layout.slots)), leaving);
 
         // Bubble: only within one cell of an icon and while no menu is up.
-        let target = nearest.filter(|(d, ..)| *d <= pitch / 2.0 + 1.0 && self.menu.is_none());
-        match target {
-            Some((_, center, label)) => {
-                let g = self.geometry();
-                let x = g.card_x() + f32::from(CARD_PADDING) + center;
-                if self.tip_opacity.value() < 0.05 {
-                    // Appear in place instead of sliding in from the last icon.
-                    self.tip_x.snap(x);
-                } else {
-                    self.tip_x.set(x);
-                }
-                self.tip_label = label;
-                self.tip_opacity.set(1.0);
-            }
-            None => self.tip_opacity.set(0.0),
+        let distance = |pos: usize, x: f32| (x - layout.center(pos)).abs();
+        let target = cursor.filter(|_| self.menu.is_none()).and_then(|x| {
+            (0..=layout.slots)
+                .min_by(|&a, &b| distance(a, x).total_cmp(&distance(b, x)))
+                .filter(|&pos| distance(pos, x) <= layout.pitch() / 2.0 + 1.0)
+        });
+        let Some(pos) = target else {
+            self.tip_opacity.set(0.0);
+            return;
+        };
+        let x = layout.card_x() + layout.center(pos);
+        if self.tip_opacity.value() < 0.05 {
+            // Appear in place instead of sliding in from the last icon.
+            self.tip_x.snap(x);
+        } else {
+            self.tip_x.set(x);
         }
+        self.tip_label = match self.items.get(pos) {
+            Some(item) => self.name_of(&item.key),
+            None => strings::APPS.to_string(),
+        };
+        self.tip_opacity.set(1.0);
     }
 
     // -----------------------------------------------------------------------
@@ -754,7 +656,8 @@ impl Dock {
         self.cursor_x = None;
         self.sync_wave();
         self.tip_opacity.set(0.0);
-        let distance = self.geometry().hide_distance();
+        // The raised icons and the hairline leave the screen too.
+        let distance = self.layout().exclusive_zone() + TIP_GAP;
         self.hide_offset.respring(spring::SMOOTH);
         self.hide_offset.set(distance);
         self.input_region()
@@ -772,11 +675,10 @@ impl Dock {
     // -----------------------------------------------------------------------
 
     fn open_menu(&mut self, key: AppKey) -> Task<Message> {
-        let items = self.items();
-        let Some(pos) = items.iter().position(|i| i.key == key) else {
+        let Some(pos) = self.items.iter().position(|i| i.key == key) else {
             return Task::none();
         };
-        let windows = items[pos].windows.len();
+        let windows = self.items[pos].windows.len();
         let mut actions = Vec::new();
         if let AppKey::Entry(idx) = key {
             actions.push(MenuAction::NewWindow);
@@ -792,10 +694,9 @@ impl Dock {
         if actions.is_empty() {
             return Task::none();
         }
-        let (centers, ..) = self.cell_centers(&items);
-        let g = self.geometry();
-        let center = g.card_x() + f32::from(CARD_PADDING) + centers[pos];
-        let mut anim = Tween::spring(0.0, spring::SMOOTH);
+        let layout = self.layout();
+        let center = layout.card_x() + layout.center(pos);
+        let mut anim = Tween::spring(0.0, spring::POPOVER);
         anim.set(1.0);
         self.menu = Some(Menu {
             key,
@@ -813,7 +714,7 @@ impl Dock {
         match &mut self.menu {
             Some(menu) if !menu.closing => {
                 menu.closing = true;
-                menu.anim.respring(spring::EXIT);
+                menu.anim.respring(spring::POPOVER_EXIT);
                 menu.anim.set(0.0);
                 Task::batch([self.input_region(), self.sync_visibility()])
             }
@@ -832,13 +733,7 @@ impl Dock {
         };
         let mut tasks = vec![self.close_menu()];
         match (action, &key) {
-            (MenuAction::NewWindow, AppKey::Entry(idx)) => {
-                let entry = &self.entries[*idx];
-                match koon_core::launch::launch_entry(entry, &self.config.terminal) {
-                    Ok(()) => self.anims.entry(key).or_default().launch(),
-                    Err(err) => log::error!("failed to launch {}: {err}", entry.id),
-                }
-            }
+            (MenuAction::NewWindow, _) => self.launch(&key),
             (MenuAction::Pin, AppKey::Entry(idx)) => {
                 let id = self.entries[*idx].id.clone();
                 if !self.pin_ids.contains(&id) {
@@ -863,6 +758,18 @@ impl Dock {
         Task::batch(tasks)
     }
 
+    /// Start a new instance of an installed app.
+    fn launch(&mut self, key: &AppKey) {
+        let AppKey::Entry(idx) = key else {
+            return;
+        };
+        let entry = &self.entries[*idx];
+        match koon_core::launch::launch_entry(entry, &self.config.terminal) {
+            Ok(()) => self.anims.entry(key.clone()).or_default().launch(),
+            Err(err) => log::error!("failed to launch {}: {err}", entry.id),
+        }
+    }
+
     /// Apply a reloaded `shell.toml` (and pins file): icon size,
     /// magnification, intelli-hide, exclusive zone, pins, appearance.
     fn reload_config(&mut self) -> Task<Message> {
@@ -876,8 +783,7 @@ impl Dock {
         self.pin_ids = load_pins(&config, &self.entries);
         self.config = config;
         self.resolve_pins();
-        self.refresh_icons();
-        self.sync_indicators();
+        self.sync_items();
         self.sync_wave();
         let visibility = if !self.config.dock.intelli_hide && self.hidden {
             self.reveal()
@@ -892,8 +798,7 @@ impl Dock {
     /// Re-layout after a pin change and save the pins in the background.
     fn pins_changed(&mut self) -> Task<Message> {
         self.resolve_pins();
-        self.refresh_icons();
-        self.sync_indicators();
+        self.sync_items();
         self.sync_wave();
         let pins = self.pin_ids.clone();
         let save = Task::perform(
@@ -925,8 +830,7 @@ impl Dock {
             }
             Message::Toplevel(ToplevelEvent::Changed(windows)) => {
                 self.windows = windows;
-                self.refresh_icons();
-                self.sync_indicators();
+                self.sync_items();
                 self.sync_wave();
                 Task::batch([self.apply_geometry(), self.sync_visibility()])
             }
@@ -936,9 +840,14 @@ impl Dock {
             }
             Message::Pressed(key) => {
                 let close = self.close_menu();
-                if self.activate_or_launch(&key) {
-                    self.anims.entry(key).or_default().launch();
+                if !self.activate(&key) {
+                    self.launch(&key);
                 }
+                close
+            }
+            Message::NewWindow(key) => {
+                let close = self.close_menu();
+                self.launch(&key);
                 close
             }
             Message::Hover(key, inside) => {
@@ -955,7 +864,7 @@ impl Dock {
             }
             Message::CursorMoved(position) => {
                 self.pointer_inside = true;
-                self.cursor_x = Some(position.x - f32::from(CARD_PADDING));
+                self.cursor_x = Some(position.x);
                 self.sync_wave();
                 self.sync_visibility()
             }
@@ -1049,29 +958,20 @@ impl Dock {
         }
     }
 
-    /// Focus/cycle/minimise the app's windows, or launch it. Returns
-    /// `true` when a new process was started.
-    fn activate_or_launch(&self, key: &AppKey) -> bool {
+    /// Focus, cycle or minimise the app's windows. `false` if it has none.
+    fn activate(&self, key: &AppKey) -> bool {
         let windows = self.windows_of(key);
-
-        if let (Some(control), false) = (&self.control, windows.is_empty()) {
-            match windows.iter().position(|w| w.activated) {
-                // A single focused window: minimise it (macOS/Windows behaviour).
-                Some(_) if windows.len() == 1 => control.minimize(windows[0].id),
-                // Several windows: cycle to the next one.
-                Some(pos) => control.activate(windows[(pos + 1) % windows.len()].id),
-                None => control.activate(windows[0].id),
-            }
+        let Some(control) = self.control.as_ref().filter(|_| !windows.is_empty()) else {
             return false;
+        };
+        match windows.iter().position(|w| w.activated) {
+            // A single focused window: minimise it (macOS/Windows behaviour).
+            Some(_) if windows.len() == 1 => control.minimize(windows[0].id),
+            // Several windows: cycle to the next one.
+            Some(pos) => control.activate(windows[(pos + 1) % windows.len()].id),
+            None => control.activate(windows[0].id),
         }
-
-        if let AppKey::Entry(idx) = key {
-            match koon_core::launch::launch_entry(&self.entries[*idx], &self.config.terminal) {
-                Ok(()) => return true,
-                Err(err) => log::error!("failed to launch {}: {err}", self.entries[*idx].id),
-            }
-        }
-        false
+        true
     }
 
     // -----------------------------------------------------------------------
@@ -1079,223 +979,224 @@ impl Dock {
     // -----------------------------------------------------------------------
 
     fn view(&self) -> Element<'_, Message> {
-        let g = self.geometry();
-        let card = anim::transform(self.card(&g)).translate(0.0, self.hide_offset.value());
+        let layout = self.layout();
+        let card = anim::transform(self.card(&layout)).translate(0.0, self.hide_offset.value());
         let base = container(card)
-            .width(Length::Fill)
-            .height(Length::Fill)
             .center_x(Length::Fill)
             .align_bottom(Length::Fill)
             .padding(Padding::ZERO.bottom(BOTTOM_GAP));
 
         let mut layers = stack![base];
         if !self.hidden {
-            if let Some(tip) = self.tooltip(&g) {
+            if let Some(tip) = self.tooltip(&layout) {
                 layers = layers.push(tip);
             }
-            if let Some(menu) = self.menu_layer(&g) {
+            if let Some(menu) = self.menu_layer(&layout) {
                 layers = layers.push(menu);
             }
         }
-        mouse_area(layers)
-            .on_move(|_| Message::SurfaceMoved)
-            .on_press(Message::Backdrop)
-            .into()
+        let mut surface = mouse_area(layers);
+        // Only intelli-hide cares where the pointer is outside the card.
+        if self.config.dock.intelli_hide {
+            surface = surface.on_move(|_| Message::SurfaceMoved);
+        }
+        if self.menu.is_some() {
+            surface = surface.on_press(Message::Backdrop);
+        }
+        surface.into()
     }
 
-    /// The glass card: layered shadow, top light line, icon row.
-    fn card(&self, g: &Geometry) -> Element<'_, Message> {
-        let icon_size = f32::from(self.config.dock.icon_size);
-        let cell_h = self.cell_width();
-        let mut cells = row![].spacing(SPACING).align_y(Alignment::Start);
-        let items = self.items();
-        let split_at = self.has_split(&items).then_some(self.pinned.len());
-
-        for (pos, item) in items.into_iter().enumerate() {
-            if split_at == Some(pos) {
-                cells = cells.push(separator(icon_size, cell_h));
+    fn card(&self, layout: &Layout) -> Element<'_, Message> {
+        let cell = layout.cell();
+        let mut cells = row![].spacing(CELL_GAP);
+        for (pos, item) in self.items.iter().enumerate() {
+            if layout.split() == Some(pos) {
+                cells = cells.push(divider(layout));
             }
             let a = self.anims.get(&item.key).copied().unwrap_or_default();
-            let icon = self
-                .icons
-                .get(&item.key)
-                .map(|h| h.view(icon_size))
-                .unwrap_or_else(|| {
-                    icons::symbolic(symbolic::APP_FALLBACK, icon_size, palette::TEXT_SECONDARY)
-                });
-            let lifted = anim::transform(
-                button(icon)
-                    .padding(CELL_PADDING)
-                    .style(theme::dock_cell(a.hover.value(), a.flash()))
+            let icon = self.icons.get(&item.key).map_or_else(
+                || icons::symbolic(symbolic::APP_FALLBACK, layout.icon, palette::TEXT_SECONDARY),
+                |handle| handle.view(layout.icon),
+            );
+            let slot = mouse_area(
+                button(self.raised(icon, &a))
+                    .padding(CELL_PAD)
+                    .width(Length::Fixed(cell))
+                    .height(Length::Fixed(cell))
+                    .style(theme::dock_cell(self.cell_hover(&a), a.flash()))
                     .on_press(Message::Pressed(item.key.clone())),
             )
-            .scale(a.scale())
-            .translate(0.0, a.lift());
-            let cell = column![
-                mouse_area(lifted)
-                    .on_enter(Message::Hover(item.key.clone(), true))
-                    .on_exit(Message::Hover(item.key.clone(), false))
-                    .on_right_press(Message::ContextMenu(item.key.clone())),
-                indicator(&a),
-            ]
-            .spacing(INDICATOR_GAP)
-            .align_x(Alignment::Center);
-            cells = cells.push(cell);
+            .on_enter(Message::Hover(item.key.clone(), true))
+            .on_exit(Message::Hover(item.key.clone(), false))
+            .on_middle_press(Message::NewWindow(item.key.clone()))
+            .on_right_press(Message::ContextMenu(item.key.clone()));
+            cells = cells.push(stack![slot, indicator(&a)]);
         }
 
-        // "All apps" in its own glass capsule; same footprint as a cell.
-        let glow = self.apps_anim.hover.value();
-        let apps = anim::transform(
-            mouse_area(
-                button(icons::symbolic(
-                    symbolic::APPS,
-                    icon_size * 0.6,
-                    theme::dock_launcher_glyph(glow),
-                ))
-                .padding(f32::from(CELL_PADDING) + icon_size * 0.2)
-                .style(theme::dock_cell(glow, 0.0))
-                .on_press(Message::OpenLauncher),
-            )
-            .on_enter(Message::AppsHover(true))
-            .on_exit(Message::AppsHover(false)),
+        let a = &self.apps_anim;
+        let glyph = icons::symbolic(
+            symbolic::APPS,
+            (layout.icon * 0.52).round(),
+            theme::dock_launcher_glyph(a.hover.value()),
+        );
+        let apps = mouse_area(
+            button(self.raised(
+                container(glyph).center(Length::Fixed(layout.icon)).into(),
+                a,
+            ))
+            .padding(CELL_PAD)
+            .width(Length::Fixed(cell))
+            .height(Length::Fixed(cell))
+            .style(theme::dock_cell(self.cell_hover(a), 0.0))
+            .on_press(Message::OpenLauncher),
         )
-        .scale(self.apps_anim.scale())
-        .translate(0.0, self.apps_anim.lift());
-
-        cells = cells.push(separator(icon_size, cell_h));
+        .on_enter(Message::AppsHover(true))
+        .on_exit(Message::AppsHover(false));
+        if !self.items.is_empty() {
+            cells = cells.push(divider(layout));
+        }
         cells = cells.push(apps);
 
-        let content = container(cells).padding(CARD_PADDING);
-        let card = container(content)
-            .width(Length::Fixed(g.card_w))
-            .height(Length::Fixed(g.card_h))
+        let card = container(cells)
+            .padding([CARD_PAD_Y, CARD_PAD_X])
+            .width(Length::Fixed(layout.card_width()))
+            .height(Length::Fixed(layout.card_height()))
             .style(theme::dock_card);
         // The whole card tracks the pointer so the wave keeps rolling over
         // gaps and dividers; it only settles once the pointer leaves.
-        let card = mouse_area(card)
+        mouse_area(card)
             .on_move(Message::CursorMoved)
-            .on_exit(Message::CursorLeft);
-        card.into()
+            .on_exit(Message::CursorLeft)
+            .into()
+    }
+
+    /// An icon growing out of its bottom edge, plus the launch hop.
+    fn raised<'a>(&self, icon: Element<'a, Message>, a: &CellAnim) -> Element<'a, Message> {
+        anim::transform(icon)
+            .origin(0.5, 1.0)
+            .scale(a.scale())
+            .translate(0.0, a.hop())
+            .into()
+    }
+
+    /// The hover fill stands in for the wave when there is none.
+    fn cell_hover(&self, a: &CellAnim) -> f32 {
+        if self.config.dock.magnification && !anim::light() {
+            0.0
+        } else {
+            a.hover.value()
+        }
     }
 
     /// Floating name bubble centred over `tip_x`.
-    fn tooltip(&self, g: &Geometry) -> Option<Element<'_, Message>> {
+    fn tooltip(&self, layout: &Layout) -> Option<Element<'_, Message>> {
         let o = self.tip_opacity.value().clamp(0.0, 1.0);
         if o < 0.01 {
             return None;
         }
         let bubble = container(
             text(self.tip_label.as_str())
-                .size(13)
-                .font(SEMIBOLD)
+                .size(metrics::FONT_SM)
+                .font(MEDIUM)
                 .color(theme::dock_tooltip_text(o))
                 .wrapping(iced::widget::text::Wrapping::None),
         )
-        .padding([0, 12])
-        .height(Length::Fixed(TIP_HEIGHT))
+        .padding([0.0, metrics::SPACE_2])
         .center_y(Length::Fixed(TIP_HEIGHT))
         .style(theme::dock_tooltip(o));
 
-        // Centre the bubble on `c` without knowing its width: centre it in
-        // a band of width 2·c (left half) or 2·(W − c) (right half).
-        let c = self.tip_x.value().clamp(EDGE, g.width - EDGE);
-        let (left, right) = if c > g.width / 2.0 {
-            (2.0 * c - g.width, 0.0)
-        } else {
-            (0.0, g.width - 2.0 * c)
-        };
-        let band = container(bubble)
-            .width(Length::Fill)
-            .center_x(Length::Fill)
-            .padding(Padding::ZERO.left(left).right(right));
-        let above_bottom = g.height - g.card_top() + TIP_GAP;
+        // Laid out in the middle and moved from there at draw time, so
+        // neither its width nor a layout pass per frame is needed.
+        let shift = self.tip_x.value() - layout.surface().0 / 2.0;
         let rise = anim::lerp(TIP_RISE, 0.0, o);
         Some(
-            column![
-                Space::new().height(Length::Fill),
-                anim::transform(band).translate(0.0, rise),
-                Space::new().height(Length::Fixed(above_bottom)),
-            ]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
+            container(anim::transform(bubble).translate(shift, rise))
+                .center_x(Length::Fill)
+                .align_bottom(Length::Fill)
+                .padding(Padding::ZERO.bottom(layout.exclusive_zone() + TIP_GAP))
+                .into(),
         )
     }
 
     /// Right-click menu above its icon.
-    fn menu_layer(&self, g: &Geometry) -> Option<Element<'_, Message>> {
+    fn menu_layer(&self, layout: &Layout) -> Option<Element<'_, Message>> {
         let menu = self.menu.as_ref()?;
         let o = menu.anim.value().clamp(0.0, 1.0);
-        let mut rows = column![];
-        for &action in &menu.actions {
-            let label = container(text(action.label(menu.windows)).size(13))
-                .height(Length::Fill)
-                .center_y(Length::Fill);
-            let mut entry = button(label)
+        let rows = menu.actions.iter().map(|&action| {
+            let label = text(action.label(menu.windows)).size(metrics::FONT_MD);
+            button(container(label).center_y(Length::Fill))
                 .width(Length::Fill)
                 .height(Length::Fixed(MENU_ROW))
-                .padding([0, 10])
+                .padding([0.0, metrics::SPACE_3])
                 .style(if action == MenuAction::Close {
                     theme::danger_button
                 } else {
                     theme::ghost_button
-                });
-            if !menu.closing {
-                entry = entry.on_press(Message::Menu(action));
-            }
-            rows = rows.push(entry);
-        }
-        let panel = container(rows)
+                })
+                .on_press(Message::Menu(action))
+                .into()
+        });
+        let panel = container(column(rows))
             .padding(MENU_PADDING)
             .width(Length::Fixed(MENU_WIDTH))
             .height(Length::Fixed(menu_height(menu.actions.len())))
             .style(theme::popover_card);
-        let panel = anim::transform(anim::opacity(panel, o))
+        let panel = anim::transform(anim::opacity(panel, o).interactive(!menu.closing))
+            .origin(0.5, 1.0)
             .scale(anim::lerp(0.96, 1.0, o))
-            .translate(0.0, anim::lerp(8.0, 0.0, o));
+            .translate(0.0, anim::lerp(TIP_RISE, 0.0, o));
 
-        let x = (menu.center - MENU_WIDTH / 2.0).clamp(EDGE, g.width - MENU_WIDTH - EDGE);
-        let above_bottom = g.height - g.card_top() + MENU_GAP;
+        let width = layout.surface().0;
+        let x = (menu.center - MENU_WIDTH / 2.0).clamp(EDGE, width - MENU_WIDTH - EDGE);
         Some(
-            column![
-                Space::new().height(Length::Fill),
-                row![Space::new().width(Length::Fixed(x)), panel],
-                Space::new().height(Length::Fixed(above_bottom)),
-            ]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
+            container(panel)
+                .align_bottom(Length::Fill)
+                .padding(
+                    Padding::ZERO
+                        .left(x)
+                        .bottom(layout.exclusive_zone() + MENU_GAP),
+                )
+                .into(),
         )
     }
 }
 
-/// 1 px vertical divider, centred on the icon row.
-fn separator<'a>(icon_size: f32, cell_h: f32) -> Element<'a, Message> {
-    container(
-        container(
-            Space::new()
-                .width(Length::Fixed(1.0))
-                .height(Length::Fixed(icon_size * 0.8)),
-        )
-        .style(theme::divider),
-    )
-    .height(Length::Fixed(cell_h))
-    .center_y(Length::Fixed(cell_h))
-    .into()
+/// 1 px vertical line, centred on the icon row.
+fn divider<'a>(layout: &Layout) -> Element<'a, Message> {
+    let line = Space::new()
+        .width(Length::Fixed(1.0))
+        .height(Length::Fixed((layout.icon * 0.6).round()));
+    container(container(line).style(theme::divider))
+        .center_x(Length::Fixed(DIVIDER))
+        .center_y(Length::Fixed(layout.cell()))
+        .into()
 }
 
-/// Running indicator: nothing (not running), a dim 6 px bar (running in
-/// the background) or a glowing 14 px accent light line (focused).
+/// Running indicator on the card's bottom padding: a dot that cross-fades
+/// into the accent pill while the app is focused.
 fn indicator<'a>(a: &CellAnim) -> Element<'a, Message> {
-    let w = a.width.value();
-    if w < 0.5 {
-        return Space::new().height(Length::Fixed(INDICATOR_HEIGHT)).into();
-    }
-    container(
-        Space::new()
-            .width(Length::Fixed(w))
-            .height(Length::Fixed(INDICATOR_HEIGHT)),
+    let mark = |width: f32, focus: f32, opacity: f32| {
+        let bar = Space::new()
+            .width(Length::Fixed(width))
+            .height(Length::Fixed(INDICATOR_HEIGHT));
+        container(anim::opacity(
+            container(bar).style(theme::dock_indicator(focus)),
+            opacity,
+        ))
+        .center_x(Length::Fill)
+    };
+    let running = a.running.value();
+    let focus = a.focus.value();
+    let marks = stack![
+        mark(RUNNING_WIDTH, 0.0, running * (1.0 - focus)),
+        mark(FOCUSED_WIDTH, 1.0, focus),
+    ];
+    // The cell ends where the card's padding begins: draw below it.
+    anim::transform(
+        container(marks)
+            .align_bottom(Length::Fill)
+            .align_x(Alignment::Center),
     )
-    .style(theme::dock_indicator(a.focus.value()))
+    .translate(0.0, CARD_PAD_Y - INDICATOR_BOTTOM)
     .into()
 }

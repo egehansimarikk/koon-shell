@@ -499,12 +499,29 @@ fn no_border(radius: f32) -> Border {
     }
 }
 
+/// `top` drawn over `base`. iced doesn't draw a border over the fill, it
+/// draws it instead: a translucent hairline would be a see-through ring
+/// around a surface, so it has to be mixed with the fill first.
+fn over(top: Color, base: Color) -> Color {
+    let a = top.a + base.a * (1.0 - top.a);
+    if a <= f32::EPSILON {
+        return Color::TRANSPARENT;
+    }
+    let mix = |t: f32, b: f32| (t * top.a + b * base.a * (1.0 - top.a)) / a;
+    Color {
+        r: mix(top.r, base.r),
+        g: mix(top.g, base.g),
+        b: mix(top.b, base.b),
+        a,
+    }
+}
+
 /// A filled container with a hairline.
 fn filled(background: Color, edge: Color, radius: f32) -> container::Style {
     container::Style {
         background: Some(Background::Color(background)),
         text_color: Some(TEXT),
-        border: border(edge, radius),
+        border: border(over(edge, background), radius),
         ..container::Style::default()
     }
 }
@@ -705,14 +722,15 @@ pub fn accent_button(theme: &Theme, status: button::Status) -> button::Style {
 /// Neutral filled button next to an [`accent_button`] (Cancel, Back).
 pub fn neutral_button(_theme: &Theme, status: button::Status) -> button::Style {
     let disabled = matches!(status, button::Status::Disabled);
+    let fill = if disabled {
+        hex(0xffffff, 0.03)
+    } else {
+        state_fill(status, INTERACTIVE)
+    };
     button::Style {
-        background: Some(Background::Color(if disabled {
-            hex(0xffffff, 0.03)
-        } else {
-            state_fill(status, INTERACTIVE)
-        })),
+        background: Some(Background::Color(fill)),
         text_color: if disabled { TEXT_MUTED } else { TEXT },
-        border: border(BORDER, RADIUS_MD),
+        border: border(over(BORDER, fill), RADIUS_MD),
         ..button::Style::default()
     }
     .grouped()
@@ -830,11 +848,12 @@ pub fn tile_fade(active: f32, hover: f32) -> impl Fn(&Theme, button::Status) -> 
         };
         let off = hover_mix(INTERACTIVE, h);
         let on = palette::alpha(accent(), 0.16 + 0.06 * h);
+        let fill = lerp_color(off, on, a);
         button::Style {
-            background: Some(Background::Color(lerp_color(off, on, a))),
+            background: Some(Background::Color(fill)),
             text_color: TEXT,
             border: border(
-                lerp_color(BORDER, palette::alpha(accent(), 0.28), a),
+                over(lerp_color(BORDER, palette::alpha(accent(), 0.12), a), fill),
                 concentric(RADIUS_XL, metrics::SPACE_1),
             ),
             ..button::Style::default()
@@ -877,7 +896,7 @@ pub fn search_input(_theme: &Theme, status: text_input::Status) -> text_input::S
     };
     text_input::Style {
         background: Background::Color(INTERACTIVE),
-        border: border(edge, RADIUS_MD),
+        border: border(over(edge, INTERACTIVE), RADIUS_MD),
         icon: TEXT_SECONDARY,
         placeholder: TEXT_MUTED,
         value: TEXT,
@@ -989,7 +1008,7 @@ pub fn toggler(_theme: &Theme, status: iced_toggler::Status) -> iced_toggler::St
     iced_toggler::Style {
         background: Background::Color(fade(track, dim)),
         background_border_width: 1.0,
-        background_border_color: if on { Color::TRANSPARENT } else { BORDER },
+        background_border_color: if on { track } else { over(BORDER, track) },
         foreground: Background::Color(fade(if on { accent_on() } else { TEXT_SECONDARY }, dim)),
         foreground_border_width: 0.0,
         foreground_border_color: Color::TRANSPARENT,
@@ -1016,7 +1035,14 @@ pub fn checkbox(_theme: &Theme, status: iced_checkbox::Status) -> iced_checkbox:
     iced_checkbox::Style {
         background: Background::Color(background),
         icon_color: accent_on(),
-        border: border(if checked { accent() } else { BORDER_STRONG }, 4.0),
+        border: border(
+            if checked {
+                background
+            } else {
+                over(BORDER_STRONG, background)
+            },
+            4.0,
+        ),
         text_color: Some(TEXT),
     }
     .grouped()
@@ -1146,15 +1172,12 @@ pub fn glass_button(armed: f32) -> impl Fn(&Theme, button::Status) -> button::St
             button::Status::Pressed => lighten(base, PRESSED.a),
             _ => base,
         };
+        let fill = lerp_color(rest, lerp_color(base, DANGER, 0.25), a);
         button::Style {
-            background: Some(Background::Color(lerp_color(
-                rest,
-                lerp_color(base, DANGER, 0.25),
-                a,
-            ))),
+            background: Some(Background::Color(fill)),
             text_color: lerp_color(TEXT, DANGER, a),
             border: border(
-                lerp_color(BORDER, palette::alpha(DANGER, 0.6), a),
+                over(lerp_color(BORDER, palette::alpha(DANGER, 0.6), a), fill),
                 RADIUS_PILL,
             ),
             ..button::Style::default()
@@ -1326,11 +1349,9 @@ pub fn dock_indicator(focus: f32) -> impl Fn(&Theme) -> container::Style {
 /// App-name bubble above a dock icon, faded by `opacity`.
 pub fn dock_tooltip(opacity: f32) -> impl Fn(&Theme) -> container::Style {
     move |_| {
-        let mut style = filled(
-            fade(surface_elevated(), opacity),
-            fade(BORDER, opacity),
-            RADIUS_SM,
-        );
+        let mut style = filled(surface_elevated(), BORDER, RADIUS_SM);
+        style.background = Some(Background::Color(fade(surface_elevated(), opacity)));
+        style.border.color = fade(style.border.color, opacity);
         style.text_color = Some(fade(TEXT, opacity));
         style
     }
@@ -1350,7 +1371,7 @@ pub fn toast(critical: bool) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let mut style = popover_card(theme);
         if critical {
-            style.border.color = gf(palette::alpha(DANGER, 0.6));
+            style.border.color = gf(over(palette::alpha(DANGER, 0.6), surface_elevated()));
         }
         style
     }
@@ -1359,7 +1380,7 @@ pub fn toast(critical: bool) -> impl Fn(&Theme) -> container::Style {
 #[cfg(test)]
 mod tests {
     use super::palette::{self, resolve, setting};
-    use super::{contrast, hex, legible_accent, metrics, readable_on};
+    use super::{contrast, hex, legible_accent, metrics, over, readable_on};
     use crate::config::Accent;
 
     fn colour_cube() -> impl Iterator<Item = u32> {
@@ -1411,6 +1432,15 @@ mod tests {
             resolve(setting(Accent::Custom(0xf97316)), 0xa855f7),
             0xf97316
         );
+    }
+
+    #[test]
+    fn hairlines_are_drawn_over_the_surface() {
+        let surface = hex(0x121216, 0.78);
+        let edge = over(palette::BORDER, surface);
+        assert!(edge.a >= surface.a && edge.r > surface.r);
+        assert_eq!(over(palette::DANGER, surface), palette::DANGER);
+        assert_eq!(over(hex(0xffffff, 0.0), surface).a, surface.a);
     }
 
     #[test]

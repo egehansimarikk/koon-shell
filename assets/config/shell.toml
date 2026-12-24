@@ -63,7 +63,7 @@ pinned = [
     "org.gnome.TextEditor.desktop|org.kde.kate.desktop",
     "code.desktop",
 ]
-icon_size = 44
+icon_size = 42
 # Reserve space at the bottom so maximised windows stay above the dock
 exclusive = true
 # Intelli-hide: slide the dock away while the focused window is maximised
