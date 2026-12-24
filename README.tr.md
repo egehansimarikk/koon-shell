@@ -45,6 +45,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 - **Yeniden çizilen üst çubuk ve Hızlı Ayarlar.** Ağ, ses ve pil, Hızlı Ayarlar'ı açan tek bir kapsülde toplandı; Wi-Fi simgesi sinyal gücünü, pil simgesi doluluğu gösterir, adlar ve sayılar Hızlı Ayarlar'dadır. Güç düğmesi de oraya taşındı. Çubuktaki her hedef 28 px, Hızlı Ayarlar'daki düğmeler 36 px yüksekliğindedir. Ses / parlaklık OSD'si küçüldü, yumuşakça belirip kaybolur ve yeni seviyeye kayar.
 - **Panel artık yoklama yapmaz.** Saat, ses, ağ ve pil olaylarla izlenir (`timerfd`, `pactl subscribe`, NetworkManager ve UPower sinyalleri). Önceden her saniye yeniden çizilir ve 3 saniyede bir `wpctl` başlatırdı. `status_interval_secs` yalnızca `pactl` yokken geçerlidir.
 - **Wayfire'da daha az bulanıklık.** `wayfire.ini` yalnızca panelin, dock'un ve başlatıcının arkasını bulanıklaştırır; hiçbir pencere animasyonu 240 ms'den uzun değildir. Var olan `~/.config/koon/wayfire/wayfire.ini` kendi değerlerini korur; uymak için `[blur]` altında `blur_by_default = app_id is "koon-panel" | app_id is "koon-dock" | app_id is "koon-launcher"` yazın.
+- **Başlatıcı ve bildirimler yeniden çizildi.** Başlatıcı varsayılan olarak 600×480 (önceden 720×540; `[launcher]` ile hâlâ ayarlanır) ve ekranın üstünden %28 aşağıdadır. Bir sonuç, fareyle ancak işaretçi hareket edince seçilir. Bildirim baloncukları 340 px genişliğinde, metinleri kadar yüksek ve panelin 12 px altındadır; süre çubuğu kaldırıldı, bekleyen baloncuk artık saniyede on kez yeniden çizilmez. Çekmece içeriği kadar yüksektir.
 
 ## v0.1.11’deki yenilikler
 
@@ -256,7 +257,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | `pixdecor`, `wayfire-plugin-winshadows` | yuvarlak pencere köşeleri ve gölgeler (kuruluysa kullanılır) | isteğe bağlı |
 | PAM (`libpam0g` / `pam`) | `koon-lock` şifre doğrulaması (her dağıtımda kurulu gelir) | evet |
 | Mesa (Vulkan veya GL) | GPU ile çizim. Yoksa yazılım çiziciye (tiny-skia) düşer | önerilir |
-| `wireplumber` (`wpctl`) veya `pulseaudio-utils` (`pactl`) | ses seviyesi ve çıkış cihazları | önerilir |
+| `wireplumber` (`wpctl`) ve `pulseaudio-utils` (`pactl`) | ses seviyesi ve çıkış cihazları; değişiklikleri `pactl` bildirir, o yoksa panel sesi 3 saniyede bir okur | önerilir |
 | NetworkManager, UPower, systemd-logind | ağ, pil, güç menüsü, parlaklık | önerilir |
 | `bluez` | Bluetooth (yoksa gizlenir ya da "Unavailable" görünür) | isteğe bağlı |
 | `tuned` veya `power-profiles-daemon` | güç profilleri; `tuned`, `platform_profile` olmayan makineleri de kapsar | isteğe bağlı |
@@ -440,8 +441,8 @@ intelli_hide = false            # büyütülmüş/tam ekran pencere odaktayken g
 magnification = true            # imleç dalgası
 
 [launcher]
-width = 720
-height = 540
+width = 600
+height = 480
 max_results = 50
 
 [notify]

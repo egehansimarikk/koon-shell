@@ -13,8 +13,8 @@
 //! * **System actions**: Lock, Log Out, Suspend, Restart, Shut Down.
 //!
 //! ↑/↓, Ctrl+N/Ctrl+P and PageUp/PageDown move the selection (the
-//! highlight glides to it), Enter activates. The card slides in over
-//! 130 ms at full opacity; Esc or a click on the dimmed backdrop closes it
+//! highlight glides to it), Enter activates. The card slides in at full
+//! opacity; Esc or a click on the dimmed backdrop closes it
 //! instantly, together with its surface.
 //! Running `koon-launcher` while it is open closes it, so one keybinding
 //! toggles it.
@@ -32,10 +32,11 @@ use std::time::Instant;
 
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{
-    Space, button, column, container, mouse_area, opaque, row, scrollable, stack, text, text_input,
+    Space, button, column, container, mouse_area, opaque, responsive, row, scrollable, stack, text,
+    text_input,
 };
 use iced::window::Id;
-use iced::{Alignment, Element, Event, Length, Subscription, Task, event};
+use iced::{Alignment, Element, Event, Length, Point, Subscription, Task, event, mouse};
 use iced_layershell::build_pattern::daemon;
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
@@ -46,16 +47,36 @@ use koon_core::dbus::session::{self, SessionAction};
 use koon_core::desktop::{self, DesktopEntry};
 use koon_core::history::{self, History};
 use koon_core::icons::{self, IconHandle, symbolic};
-use koon_core::theme::{self, palette};
-use koon_core::widgets::{SEMIBOLD, truncate};
+use koon_core::theme::{self, metrics, palette};
+use koon_core::widgets::{self, MEDIUM, SEMIBOLD, truncate};
 use koon_core::{calc, ipc};
 
 const IPC_NAME: &str = "launcher";
 /// Set by `--daemon`: stay resident after the launcher closes.
 static DAEMON: AtomicBool = AtomicBool::new(false);
-const ROW_HEIGHT: f32 = 56.0;
-const ROW_SPACING: f32 = 4.0;
+const PAD: f32 = metrics::SPACE_4;
+const GAP: f32 = metrics::SPACE_3;
+const SEARCH_H: f32 = 44.0;
+const TAB_H: f32 = metrics::TARGET_PANEL;
+const ROW_HEIGHT: f32 = 48.0;
+const ROW_SPACING: f32 = metrics::SPACE_1;
+const FOOTER_H: f32 = 20.0;
 const ICON_SIZE: u16 = 32;
+/// Icons drawn by us (actions, commands) in the same slot.
+const GLYPH: f32 = 20.0;
+/// Top edge of the card, as a fraction of the screen height.
+const TOP: f32 = 0.28;
+
+/// Height left for the results in a card of `height`.
+fn list_height(height: f32) -> f32 {
+    (height - PAD * 2.0 - SEARCH_H - TAB_H - FOOTER_H - GAP * 3.0).max(ROW_HEIGHT)
+}
+
+/// Distance of a card of `height` from the top of a screen of `screen`:
+/// [`TOP`], less where it wouldn't fit.
+fn card_top(screen: f32, height: f32) -> f32 {
+    (screen * TOP).min(screen - height - PAD).max(0.0)
+}
 
 /// UI strings.
 mod strings {
@@ -76,7 +97,12 @@ mod strings {
     pub const OPEN: &str = "Open";
     pub const CATEGORY: &str = "Category";
     pub const CLOSE: &str = "Close";
+    pub const RESULT: &str = "result";
     pub const RESULTS: &str = "results";
+    pub const KEY_ARROWS: &str = "↑↓";
+    pub const KEY_ENTER: &str = "Enter";
+    pub const KEY_TAB: &str = "Tab";
+    pub const KEY_ESC: &str = "Esc";
 
     pub const TAB_ALL: &str = "All";
     pub const TAB_FREQUENT: &str = "Frequent";
@@ -345,8 +371,11 @@ enum Item {
 #[to_layer_message(multi)]
 #[derive(Debug, Clone)]
 enum Message {
-    /// Application directories changed: freshly parsed entries.
-    Entries(u64, Vec<DesktopEntry>),
+    /// Application directories changed: freshly parsed entries and their
+    /// icons.
+    Entries(u64, Vec<DesktopEntry>, HashMap<usize, IconHandle>),
+    /// Icons of the entries loaded at start.
+    Icons(HashMap<usize, IconHandle>),
     /// The launcher's surface was destroyed by the compositor.
     SurfaceClosed(Id),
     /// `org.koon.Shell.ReloadConfig`.
@@ -359,6 +388,8 @@ enum Message {
     Clear,
     Move(isize),
     Hover(usize),
+    /// The pointer is at this position.
+    Pointer(Point),
     Activate,
     Pick(usize),
     SelectTab(Tab),
@@ -381,7 +412,7 @@ struct Launcher {
     /// Position within `items`.
     selected: usize,
     icons: HashMap<usize, IconHandle>,
-    /// Opening slide of the card (130 ms ease-out, never translucent).
+    /// Opening slide of the card (never translucent).
     enter: Entrance,
     /// Y offset of the selection highlight inside the list.
     highlight: Tween,
@@ -397,6 +428,14 @@ struct Launcher {
     surface: Option<Id>,
     /// [`desktop::apps_stamp`] of the loaded `entries`.
     stamp: u64,
+    /// [`Launcher::stamp`] at start.
+    first_stamp: u64,
+    /// Where the pointer was last seen, and the row under it.
+    pointer: Option<Point>,
+    hovered: Option<usize>,
+    /// The pointer moved since the launcher opened or a key was used. Rows
+    /// that merely appear or scroll under a resting pointer aren't selected.
+    pointing: bool,
     /// Frames left in which to re-focus the search box after opening (the
     /// surface does not exist yet when the open task runs).
     focus_frames: u8,
@@ -409,7 +448,8 @@ impl Launcher {
         koon_core::accent::init();
         let mut tabs = [Tween::ease_out(0.0); 6];
         tabs[0].snap(1.0);
-        let list_height = config.launcher.height as f32 - 190.0;
+        let list_height = list_height(config.launcher.height as f32);
+        let stamp = desktop::apps_stamp();
         let mut launcher = Launcher {
             entries: desktop::load_all(),
             history: History::load(),
@@ -426,13 +466,27 @@ impl Launcher {
             scroll_y: 0.0,
             list_height,
             surface: None,
-            stamp: desktop::apps_stamp(),
+            stamp,
+            first_stamp: stamp,
+            pointer: None,
+            hovered: None,
+            pointing: false,
             focus_frames: 0,
         };
         launcher.rebuild();
-        // A daemon waits hidden; a one-shot launcher opens straight away.
+        // A daemon waits hidden and looks up every icon meanwhile, so
+        // typing never waits for the icon theme; a one-shot launcher opens
+        // straight away.
         let open = if DAEMON.load(Ordering::Relaxed) {
-            Task::none()
+            let entries = launcher.entries.clone();
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || load_icons(&entries))
+                        .await
+                        .unwrap_or_default()
+                },
+                Message::Icons,
+            )
         } else {
             launcher.show()
         };
@@ -451,6 +505,9 @@ impl Launcher {
             t.snap(if i == 0 { 1.0 } else { 0.0 });
         }
         self.scroll_y = 0.0;
+        self.pointer = None;
+        self.hovered = None;
+        self.pointing = false;
         self.enter.start();
         self.focus_frames = 3;
         self.rebuild();
@@ -461,14 +518,18 @@ impl Launcher {
             async move {
                 tokio::task::spawn_blocking(move || {
                     let stamp = desktop::apps_stamp();
-                    (stamp != known).then(|| (stamp, desktop::load_all()))
+                    (stamp != known).then(|| {
+                        let entries = desktop::load_all();
+                        let icons = load_icons(&entries);
+                        (stamp, entries, icons)
+                    })
                 })
                 .await
                 .ok()
                 .flatten()
             },
             |loaded| match loaded {
-                Some((stamp, entries)) => Message::Entries(stamp, entries),
+                Some((stamp, entries, icons)) => Message::Entries(stamp, entries, icons),
                 None => Message::Done(Ok(())),
             },
         );
@@ -506,6 +567,9 @@ impl Launcher {
                     Key::Character("p") if modifiers.control() => Some(Message::Move(-1)),
                     _ => None,
                 }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                Some(Message::Pointer(position))
             }
             _ => None,
         });
@@ -592,6 +656,7 @@ impl Launcher {
             }
         }
         self.items = items;
+        self.pointing = false;
         self.selected = 0;
         self.highlight.set(0.0);
     }
@@ -604,6 +669,18 @@ impl Launcher {
         self.selected = pos;
         self.highlight.set(Self::row_y(pos));
         self.ensure_visible()
+    }
+
+    /// Select the row under the pointer, if the pointer is in use.
+    fn follow_pointer(&mut self) {
+        if let Some(pos) = self.hovered
+            && self.pointing
+            && pos < self.items.len()
+            && pos != self.selected
+        {
+            self.selected = pos;
+            self.highlight.set(Self::row_y(pos));
+        }
     }
 
     /// Scroll just enough to keep the selected row in view.
@@ -640,6 +717,7 @@ impl Launcher {
                     | Message::Clear
                     | Message::Move(_)
                     | Message::Hover(_)
+                    | Message::Pointer(_)
                     | Message::Activate
                     | Message::Pick(_)
                     | Message::SelectTab(_)
@@ -650,16 +728,24 @@ impl Launcher {
             return Task::none();
         }
         match message {
-            Message::Entries(stamp, entries) => {
+            Message::Entries(stamp, entries, icons) => {
                 self.stamp = stamp;
                 self.entries = entries;
                 // Indices changed: resolved icons are keyed by them.
-                self.icons.clear();
+                self.icons = icons;
                 self.rebuild();
+                Task::none()
+            }
+            Message::Icons(icons) => {
+                // Not if the entries were reloaded in the meantime.
+                if self.stamp == self.first_stamp {
+                    self.icons = icons;
+                }
                 Task::none()
             }
             Message::ReloadConfig => {
                 self.config = Config::load();
+                self.list_height = list_height(self.config.launcher.height as f32);
                 theme::apply(&self.config.appearance);
                 Task::none()
             }
@@ -694,14 +780,24 @@ impl Launcher {
                 if self.items.is_empty() {
                     return Task::none();
                 }
+                self.pointing = false;
                 let last = self.items.len() as isize - 1;
                 let pos = (self.selected as isize + delta).clamp(0, last) as usize;
                 self.select(pos)
             }
             Message::Hover(pos) => {
-                if pos < self.items.len() && pos != self.selected {
-                    self.selected = pos;
-                    self.highlight.set(Self::row_y(pos));
+                self.hovered = Some(pos);
+                self.follow_pointer();
+                Task::none()
+            }
+            Message::Pointer(position) => {
+                let moved = self
+                    .pointer
+                    .replace(position)
+                    .is_some_and(|p| p != position);
+                if moved && !self.pointing {
+                    self.pointing = true;
+                    self.follow_pointer();
                 }
                 Task::none()
             }
@@ -846,27 +942,6 @@ impl Launcher {
         if self.surface != Some(id) {
             return Space::new().into();
         }
-        let width = self.config.launcher.width as f32;
-        let height = self.config.launcher.height as f32;
-
-        let card = container(
-            column![
-                self.search_bar(),
-                self.tab_bar(),
-                self.result_list(),
-                self.status_bar()
-            ]
-            .spacing(12)
-            .padding(16),
-        )
-        .width(Length::Fixed(width))
-        .height(Length::Fixed(height))
-        .style(theme::shell_card);
-        // Opening: a short slide and scale at full opacity (a translucent
-        // first or last frame of a full-screen overlay reads as ghosting).
-        // Closing has no animation: the card vanishes with its surface.
-        let card = self.enter.view(opaque(card), (0.5, 0.5), 10.0);
-
         let backdrop = mouse_area(
             container(Space::new())
                 .width(Length::Fill)
@@ -874,8 +949,33 @@ impl Launcher {
                 .style(theme::dim_backdrop(1.0)),
         )
         .on_press(Message::Close);
+        stack![backdrop, responsive(|screen| self.card(screen.height))].into()
+    }
 
-        stack![backdrop, container(card).center(Length::Fill)].into()
+    /// The card, placed on a screen of `screen` px height.
+    fn card(&self, screen: f32) -> Element<'_, Message> {
+        let width = self.config.launcher.width as f32;
+        let height = self.config.launcher.height as f32;
+        let card = container(
+            column![
+                self.search_bar(),
+                self.tab_bar(),
+                self.result_list(),
+                self.status_bar()
+            ]
+            .spacing(GAP)
+            .padding(PAD),
+        )
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(height))
+        .style(theme::shell_card);
+        // Opening: a short slide and scale at full opacity (a translucent
+        // first or last frame of a full-screen overlay reads as ghosting).
+        // Closing has no animation: the card vanishes with its surface.
+        container(self.enter.view(opaque(card), (0.5, 0.0), -8.0))
+            .center_x(Length::Fill)
+            .padding(iced::padding::top(card_top(screen, height)))
+            .into()
     }
 
     fn mode_label(&self) -> &'static str {
@@ -895,62 +995,66 @@ impl Launcher {
         let input = text_input(strings::PLACEHOLDER, &self.query)
             .id(search_id())
             .on_input(Message::Query)
-            .padding([10, 4])
-            .size(18)
+            .padding(0)
+            .size(metrics::FONT_LG)
             .style(theme::bare_input);
 
         let badge = container(
             text(self.mode_label())
-                .size(11)
+                .size(metrics::FONT_XS)
                 .font(SEMIBOLD)
                 .color(palette::accent()),
         )
-        .padding([3, 10])
+        .padding([3.0, metrics::SPACE_2])
         .style(theme::badge);
 
         let mut bar = row![
-            icons::symbolic(symbolic::SEARCH, 20.0, palette::accent()),
+            icons::symbolic(symbolic::SEARCH, 18.0, palette::accent()),
             input,
             badge
         ]
-        .spacing(10)
+        .spacing(metrics::SPACE_3)
         .align_y(Alignment::Center);
         if !self.query.is_empty() {
             bar = bar.push(
-                button(icons::symbolic(
-                    symbolic::CLOSE,
-                    12.0,
-                    palette::TEXT_SECONDARY,
-                ))
-                .padding(7)
+                button(
+                    container(icons::symbolic(
+                        symbolic::CLOSE,
+                        12.0,
+                        palette::TEXT_SECONDARY,
+                    ))
+                    .center(Length::Fill),
+                )
+                .width(Length::Fixed(metrics::TARGET_PANEL))
+                .height(Length::Fixed(metrics::TARGET_PANEL))
+                .padding(0)
                 .style(theme::round_button)
                 .on_press(Message::Clear),
             );
         }
 
-        // The field always has keyboard focus here, so it always glows.
+        // The field always has keyboard focus here, so its edge is always
+        // in the accent.
         container(bar)
-            .padding([2, 12])
+            .center_y(Length::Fixed(SEARCH_H))
+            .padding([0.0, metrics::SPACE_3])
             .style(theme::field_frame(1.0, false))
             .into()
     }
 
     fn tab_bar(&self) -> Element<'_, Message> {
-        let mut tabs = row![].spacing(6).align_y(Alignment::Center);
+        let mut tabs = row![].spacing(metrics::SPACE_1).align_y(Alignment::Center);
         for tab in Tab::ALL {
             let t = self.tabs[tab.index()].value();
             tabs = tabs.push(
                 button(
-                    text(tab.label())
-                        .size(12)
-                        .font(SEMIBOLD)
-                        .color(anim::lerp_color(
-                            palette::TEXT_SECONDARY,
-                            palette::accent(),
-                            t,
-                        )),
+                    container(text(tab.label()).size(metrics::FONT_SM).font(MEDIUM).color(
+                        anim::lerp_color(palette::TEXT_SECONDARY, palette::accent(), t),
+                    ))
+                    .center_y(Length::Fill),
                 )
-                .padding([5, 12])
+                .height(Length::Fixed(TAB_H))
+                .padding([0.0, metrics::SPACE_3])
                 .style(theme::tab_pill(t))
                 .on_press(Message::SelectTab(tab)),
             );
@@ -965,7 +1069,7 @@ impl Launcher {
             } else {
                 strings::NO_RESULTS
             };
-            return container(text(hint).color(palette::TEXT_MUTED))
+            return container(text(hint).size(metrics::FONT_MD).color(palette::TEXT_MUTED))
                 .center(Length::Fill)
                 .into();
         }
@@ -992,7 +1096,9 @@ impl Launcher {
             rows,
         ];
 
-        scrollable(container(list).padding(iced::padding::right(6)))
+        // The scrollbar gets the gap beside the rows.
+        scrollable(container(list).padding(iced::padding::right(metrics::SPACE_2)))
+            .direction(widgets::thin_scrollbar())
             .id(list_id())
             .height(Length::Fill)
             .on_scroll(Message::Scrolled)
@@ -1002,9 +1108,8 @@ impl Launcher {
 
     fn result_row<'a>(&'a self, pos: usize, item: &'a Item) -> Element<'a, Message> {
         let selected = pos == self.selected;
-        let icon_box = |el: Element<'a, Message>| {
-            container(el).center(Length::Fixed(f32::from(ICON_SIZE) + 4.0))
-        };
+        let icon_box =
+            |el: Element<'a, Message>| container(el).center(Length::Fixed(f32::from(ICON_SIZE)));
         let (icon, title, subtitle, badge): (Element<'a, Message>, String, String, &str) =
             match item {
                 Item::App(idx) => {
@@ -1032,9 +1137,14 @@ impl Launcher {
                     (icon, entry.name.clone(), subtitle.to_string(), badge)
                 }
                 Item::Calc { expr, value } => (
-                    container(text("=").size(22).font(SEMIBOLD).color(palette::accent()))
-                        .center(Length::Fixed(f32::from(ICON_SIZE)))
-                        .into(),
+                    container(
+                        text("=")
+                            .size(metrics::FONT_XL)
+                            .font(SEMIBOLD)
+                            .color(palette::accent()),
+                    )
+                    .center(Length::Fixed(f32::from(ICON_SIZE)))
+                    .into(),
                     value.clone(),
                     format!("{expr} · {}", strings::CALC_SUBTITLE),
                     strings::MODE_CALC,
@@ -1052,7 +1162,7 @@ impl Launcher {
                             } else {
                                 symbolic::ARROW_RIGHT
                             },
-                            22.0,
+                            GLYPH,
                             palette::accent(),
                         ),
                         format!("{label}: {cmd}"),
@@ -1069,7 +1179,7 @@ impl Launcher {
                         palette::TEXT
                     };
                     (
-                        icons::symbolic(icon, 22.0, color),
+                        icons::symbolic(icon, GLYPH, color),
                         label.to_string(),
                         sub.to_string(),
                         strings::TAB_SYSTEM,
@@ -1077,37 +1187,46 @@ impl Launcher {
                 }
             };
 
-        let labels = column![
+        let mut labels = column![
             text(truncate(&title, 60))
-                .size(15)
-                .font(SEMIBOLD)
+                .size(metrics::FONT_MD)
+                .font(MEDIUM)
                 .color(palette::TEXT)
-                .wrapping(text::Wrapping::None),
-            text(truncate(&subtitle, 80))
-                .size(12)
-                .color(palette::TEXT_SECONDARY)
-                .wrapping(text::Wrapping::None),
+                .wrapping(text::Wrapping::None)
         ]
-        .spacing(2)
-        .width(Length::Fill);
+        .spacing(1)
+        .width(Length::Fill)
+        .clip(true);
+        // Without a comment the name is centred on its own.
+        if !subtitle.is_empty() {
+            labels = labels.push(
+                text(truncate(&subtitle, 80))
+                    .size(metrics::FONT_SM)
+                    .color(palette::TEXT_SECONDARY)
+                    .wrapping(text::Wrapping::None),
+            );
+        }
 
         let trailing: Element<'a, Message> = if selected {
-            kbd("Enter")
+            kbd(strings::KEY_ENTER)
         } else {
-            container(text(badge).size(11).color(palette::TEXT_MUTED))
-                .padding([3, 9])
-                .style(theme::pill)
+            text(badge)
+                .size(metrics::FONT_XS)
+                .color(palette::TEXT_MUTED)
                 .into()
         };
 
         let row = button(
-            row![icon_box(icon), labels, trailing]
-                .spacing(12)
-                .align_y(Alignment::Center),
+            container(
+                row![icon_box(icon), labels, trailing]
+                    .spacing(metrics::SPACE_3)
+                    .align_y(Alignment::Center),
+            )
+            .center_y(Length::Fill),
         )
         .width(Length::Fill)
         .height(Length::Fixed(ROW_HEIGHT))
-        .padding([6, 12])
+        .padding([0.0, metrics::SPACE_3])
         .style(theme::result_row)
         .on_press(Message::Pick(pos));
 
@@ -1115,42 +1234,55 @@ impl Launcher {
     }
 
     fn status_bar(&self) -> Element<'_, Message> {
-        let hint = |keys: &[&'static str], label: &'static str| {
-            let mut r = row![].spacing(4).align_y(Alignment::Center);
-            for k in keys {
-                r = r.push(kbd(k));
-            }
-            r.push(text(label).size(11).color(palette::TEXT_MUTED))
+        let hint = |key: &'static str, label: &'static str| {
+            row![
+                kbd(key),
+                text(label)
+                    .size(metrics::FONT_XS)
+                    .color(palette::TEXT_MUTED)
+            ]
+            .spacing(metrics::SPACE_1)
+            .align_y(Alignment::Center)
         };
-        let count = text(format!("{} {}", self.items.len(), strings::RESULTS))
-            .size(11)
+        let unit = if self.items.len() == 1 {
+            strings::RESULT
+        } else {
+            strings::RESULTS
+        };
+        let count = text(format!("{} {unit}", self.items.len()))
+            .size(metrics::FONT_XS)
             .color(palette::TEXT_MUTED);
         container(
             row![
-                hint(&["↑↓"], strings::NAVIGATE),
-                hint(&["Enter"], strings::OPEN),
-                hint(&["Tab"], strings::CATEGORY),
-                hint(&["Esc"], strings::CLOSE),
+                hint(strings::KEY_ARROWS, strings::NAVIGATE),
+                hint(strings::KEY_ENTER, strings::OPEN),
+                hint(strings::KEY_TAB, strings::CATEGORY),
+                hint(strings::KEY_ESC, strings::CLOSE),
                 Space::new().width(Length::Fill),
                 count,
             ]
-            .spacing(14)
+            .spacing(metrics::SPACE_4)
             .align_y(Alignment::Center),
         )
-        .padding(iced::padding::top(8))
+        .center_y(Length::Fixed(FOOTER_H))
         .into()
     }
+}
+
+fn load_icons(entries: &[DesktopEntry]) -> HashMap<usize, IconHandle> {
+    let icon = |e: &DesktopEntry| IconHandle::from_icon_name(e.icon.as_deref(), ICON_SIZE);
+    entries.iter().map(icon).enumerate().collect()
 }
 
 /// A keyboard-key chip.
 fn kbd(label: &str) -> Element<'_, Message> {
     container(
         text(label)
-            .size(10)
-            .font(SEMIBOLD)
+            .size(metrics::FONT_XS)
+            .font(MEDIUM)
             .color(palette::TEXT_SECONDARY),
     )
-    .padding([1, 6])
+    .padding([1.0, metrics::SPACE_2])
     .style(theme::kbd)
     .into()
 }
@@ -1167,6 +1299,20 @@ mod tests {
         assert!(!action_matches(label, words, "firefox"));
         let (_, label, _, words) = ACTIONS[0];
         assert!(action_matches(label, words, "lock"));
+    }
+
+    #[test]
+    fn card_sits_at_28_percent_and_stays_on_screen() {
+        assert_eq!(card_top(1080.0, 480.0), 1080.0 * TOP);
+        // Small screens: keep a margin below, then give up the top.
+        assert_eq!(card_top(600.0, 480.0), 600.0 - 480.0 - PAD);
+        assert_eq!(card_top(480.0, 480.0), 0.0);
+    }
+
+    #[test]
+    fn six_rows_fit_the_default_card() {
+        let rows = 6.0 * ROW_HEIGHT + 5.0 * ROW_SPACING;
+        assert!(list_height(480.0) >= rows);
     }
 
     #[test]

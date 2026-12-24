@@ -171,6 +171,13 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   keep the view and the height function in sync. Quick Settings grows its
   surface at once and shrinks it only after the card's height spring has
   settled, so it never resizes per frame.
+- Toasts are as tall as their text: `widgets::fit_lines` cuts and measures it
+  once when a notification arrives (never in `view`). The stack's layout is
+  static; cards move with `anim::transform`. Each expiring toast has one
+  `tokio::time::sleep`, no tick.
+- The launcher selects the row under the pointer only after the pointer has
+  moved (`Launcher::pointing`), so rows that appear or scroll beneath a
+  resting pointer don't steal the selection.
 - The dock's layer surface is larger than its card (room for the name
   bubble and context menu; margin 0, the bottom gap is inside the
   surface). `Dock::input_region` (`Message::SetInputRegion`) must cover

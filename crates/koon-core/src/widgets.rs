@@ -48,6 +48,67 @@ pub fn truncate(s: &str, max: usize) -> String {
     }
 }
 
+/// Line height of body text ([`fit_lines`] measures with it).
+pub fn line_height(size: f32) -> f32 {
+    // 11/14, 12/16, 13/18, 15/20, 20/26 (`DESIGN.md` § 3).
+    match size {
+        s if s <= metrics::FONT_XS => 14.0,
+        s if s <= metrics::FONT_SM => 16.0,
+        s if s <= metrics::FONT_MD => 18.0,
+        s if s <= metrics::FONT_LG => 20.0,
+        s => (s * 1.3).round(),
+    }
+}
+
+/// Shorten `s` (ending with `…` if cut) until it takes at most `max_lines`
+/// lines at `width`, and tell how many it takes. Lays the text out, so call
+/// it when the text arrives, not in `view`.
+pub fn fit_lines(s: &str, size: f32, font: Font, width: f32, max_lines: usize) -> (String, usize) {
+    let lines = |s: &str| {
+        let p = Paragraph::with_text(core_text::Text {
+            content: s,
+            bounds: iced::Size::new(width, f32::INFINITY),
+            size: size.into(),
+            line_height: core_text::LineHeight::Absolute(line_height(size).into()),
+            font,
+            align_x: core_text::Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: core_text::Shaping::Advanced,
+            wrapping: core_text::Wrapping::WordOrGlyph,
+        });
+        (p.min_bounds().height / line_height(size)).round() as usize
+    };
+    if s.is_empty() {
+        return (String::new(), 0);
+    }
+    // No line holds more than one character per 2 px.
+    let cap = (width / 2.0) as usize * max_lines;
+    let whole = truncate(s, cap);
+    let n = lines(&whole);
+    if n <= max_lines {
+        return (whole, n);
+    }
+    let (mut fits, mut over) = (1, whole.chars().count());
+    while over - fits > 1 {
+        let mid = usize::midpoint(fits, over);
+        if lines(&truncate(s, mid)) <= max_lines {
+            fits = mid;
+        } else {
+            over = mid;
+        }
+    }
+    (truncate(s, fits), max_lines)
+}
+
+/// The 4 px scrollbar that goes with [`theme::thin_scrollable`].
+pub fn thin_scrollbar() -> widget::scrollable::Direction {
+    widget::scrollable::Direction::Vertical(
+        widget::scrollable::Scrollbar::new()
+            .width(4)
+            .scroller_width(4),
+    )
+}
+
 /// Elevated card around `content` (popovers, menus, the drawer).
 pub fn popover_card<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> container::Container<'a, M> {
     container(content).style(theme::popover_card)
@@ -793,6 +854,21 @@ pub fn caps_lock_warning<'a, M: 'a>(label: &'a str) -> Element<'a, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_is_cut_to_the_lines_there_are() {
+        let fit = |s: &str, n| fit_lines(s, metrics::FONT_SM, Font::DEFAULT, 200.0, n);
+        assert_eq!(fit("", 2), (String::new(), 0));
+        assert_eq!(fit("Short", 2), ("Short".into(), 1));
+        let long = "word ".repeat(200);
+        let (cut, lines) = fit(&long, 2);
+        assert_eq!(lines, 2);
+        assert!(cut.ends_with('…') && cut.len() > 40, "{cut}");
+        // Cut text still takes exactly the lines it was cut to.
+        assert_eq!(fit(&cut, 3), (cut.clone(), 2));
+        // One word wider than the card wraps inside the word.
+        assert_eq!(fit(&"x".repeat(500), 1).1, 1);
+    }
 
     #[test]
     fn truncates_by_chars() {

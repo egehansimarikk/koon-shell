@@ -54,7 +54,7 @@ pub struct Notification {
     /// Don't keep in history (`transient` hint).
     pub transient: bool,
     pub received: DateTime<Local>,
-    /// When the popup was (last) shown; drives the timeout bar.
+    /// When the popup was (last) shown; the timeout counts from here.
     pub shown_at: Instant,
 }
 

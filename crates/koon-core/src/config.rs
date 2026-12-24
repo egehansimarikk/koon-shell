@@ -356,8 +356,8 @@ impl Default for DockConfig {
 impl Default for LauncherConfig {
     fn default() -> Self {
         Self {
-            width: 720,
-            height: 540,
+            width: 600,
+            height: 480,
             max_results: 50,
         }
     }

@@ -1687,6 +1687,7 @@ impl Panel {
         }
         scrollable(column(rows).spacing(LIST_GAP))
             .height(Length::Fixed(height))
+            .direction(widgets::thin_scrollbar())
             .style(theme::thin_scrollable)
             .into()
     }
@@ -1883,6 +1884,7 @@ impl Panel {
         .spacing(BT_GROUP_GAP);
         let list = scrollable(lists)
             .height(Length::Fixed(self.qs.bt_list_height()))
+            .direction(widgets::thin_scrollbar())
             .style(theme::thin_scrollable);
 
         let mut col = column![header, list].spacing(GAP);

@@ -321,6 +321,7 @@ impl Panel {
         } else {
             let rows = column(menu.entries.iter().map(entry_view));
             scrollable(rows)
+                .direction(widgets::thin_scrollbar())
                 .style(theme::thin_scrollable)
                 .height(Length::Fill)
                 .into()

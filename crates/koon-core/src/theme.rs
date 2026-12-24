@@ -242,8 +242,11 @@ pub mod metrics {
     pub const PANEL_HEIGHT: u32 = 34;
     /// Gap between the dock and the bottom screen edge.
     pub const DOCK_MARGIN: i32 = 8;
-    /// Gap between popovers (Quick Settings, toasts, drawer) and screen edges.
+    /// Gap between popovers (Quick Settings, menus, drawer) and screen edges.
     pub const POPOVER_MARGIN: i32 = 8;
+    /// Notification popups: card width and gap to the panel and screen edge.
+    pub const TOAST_WIDTH: u32 = 340;
+    pub const TOAST_MARGIN: i32 = 12;
     /// Width of Quick Settings and the notification drawer.
     pub const POPOVER_WIDTH: u32 = 380;
 }
@@ -1199,14 +1202,6 @@ pub fn glass_button_icon(armed: f32) -> Color {
 // ---------------------------------------------------------------------------
 // Panel
 // ---------------------------------------------------------------------------
-
-/// Rounded group that holds the panel's right-hand modules.
-pub fn module_group(_theme: &Theme) -> container::Style {
-    container::Style {
-        text_color: Some(TEXT),
-        ..container::Style::default()
-    }
-}
 
 /// Panel module. `hover` (0..1) fades in the fill; `active` (0..1, a tween)
 /// blends in the accent tint of a module whose popover is open.

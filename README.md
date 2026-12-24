@@ -45,6 +45,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 - **Redrawn top bar and Quick Settings.** Network, volume and battery share one capsule that opens Quick Settings; the Wi-Fi icon shows the signal strength and the battery icon its charge, while names and numbers are in Quick Settings. The power button moved there too. Every target in the bar is 28 px high, buttons in Quick Settings are 36 px. The volume / brightness OSD is smaller, fades and glides to the new level.
 - **The panel no longer polls.** Clock, volume, network and battery are followed as events (`timerfd`, `pactl subscribe`, NetworkManager and UPower signals). It used to redraw every second and start `wpctl` every 3 seconds. `status_interval_secs` only matters without `pactl`.
 - **Less blur in Wayfire.** `wayfire.ini` blurs only behind the panel, dock and launcher, and no window animation is longer than 240 ms. An existing `~/.config/koon/wayfire/wayfire.ini` keeps its values; to follow, set `blur_by_default = app_id is "koon-panel" | app_id is "koon-dock" | app_id is "koon-launcher"` under `[blur]`.
+- **Launcher and notifications redrawn.** The launcher is 600×480 by default (was 720×540; `[launcher]` still sets it) and sits 28 % from the top. A result is only selected by the mouse once the pointer moves. Notification popups are 340 px wide and as tall as their text, 12 px below the panel; the timeout bar is gone, so a waiting popup no longer redraws ten times a second. The drawer is as tall as its content.
 
 ## What's new in v0.1.11
 
@@ -256,7 +257,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | `pixdecor`, `wayfire-plugin-winshadows` | rounded window corners and shadows (used when installed) | optional |
 | PAM (`libpam0g` / `pam`) | `koon-lock` password check (present on every distribution) | yes |
 | Mesa (Vulkan or GL) | GPU rendering. Without it, the software renderer (tiny-skia) is used | recommended |
-| `wireplumber` (`wpctl`) or `pulseaudio-utils` (`pactl`) | volume and output devices | recommended |
+| `wireplumber` (`wpctl`) and `pulseaudio-utils` (`pactl`) | volume and output devices; `pactl` reports changes, without it the panel reads the volume every 3 s | recommended |
 | NetworkManager, UPower, systemd-logind | network, battery, power menu, brightness | recommended |
 | `bluez` | Bluetooth (hidden or shown as unavailable without it) | optional |
 | `tuned` or `power-profiles-daemon` | power profiles; `tuned` also covers machines without `platform_profile` | optional |
@@ -440,8 +441,8 @@ intelli_hide = false            # hide while a maximised/fullscreen window is fo
 magnification = true            # the pointer wave
 
 [launcher]
-width = 720
-height = 540
+width = 600
+height = 480
 max_results = 50
 
 [notify]
