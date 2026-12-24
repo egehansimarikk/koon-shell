@@ -33,6 +33,12 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## What's new in v0.1.9
+
+Install **`swayidle` with logind support** for automatic locking. After ten minutes idle, before suspend and on `loginctl lock-session`, `swayidle -w` runs `koon-lock --wait-locked`. It returns success only after compositor confirmation. Failure or a four-second timeout is logged and returns a nonzero status. Logind can still suspend when its delay expires. Manual `koon-lock` stays in the foreground until unlock.
+
+**Upgrade from v0.1.8** — In `${XDG_CONFIG_HOME:-$HOME/.config}/koon/wayfire/autostart`, replace only the block from `# Idle handling` through its closing `fi` with the block from `# Idle locking` through `fi` in `/usr/share/koon-shell/wayfire/autostart` (adjust the install prefix if needed). Keep your other entries and any custom timeout. Log out and back in.
+
 ## What's new in v0.1.8
 
 - **Complete Kōon Settings:** eleven pages in English and Turkish (`--page network|display|sound|power|input|appearance|panel|dock|startup|shortcuts|about`). New: sound, power, night light, touchpad, dark / light app style, startup apps, connection details and forgetting a Wi-Fi network.
@@ -226,7 +232,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 | `pipewire` tools (`pw-metadata`) | sound buffer size in `koon-settings` | optional |
 | `gsettings` (glib) and the GNOME desktop schemas | dark / light app style in `koon-settings` | optional |
 | `greetd` | login screen (`koon-greeter`) | optional |
-| `swayidle` | lock after 10 minutes idle and before suspend (runs `koon-lock`) | optional |
+| `swayidle` | Idle, pre-suspend and logind locking via `koon-lock --wait-locked` | required for automatic locking |
 | `swaybg` | wallpaper | optional |
 | `kitty` (or set `TERMINAL`) | terminal shortcut (`Super+Enter`), `Terminal=true` apps and the bundled Kōon colour config (`assets/kitty/kitty.conf`, copied to `~/.config/kitty/` on first login when missing; JetBrains Mono Nerd Font) | optional |
 | `nautilus` | file manager shortcut (`Super+E`; falls back to `xdg-open ~`) | optional |
@@ -472,9 +478,9 @@ Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests
 To release:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.8"
-git tag v0.1.8
-git push origin v0.1.8
+# Cargo.toml → [workspace.package] version = "0.1.9"
+git tag v0.1.9
+git push origin v0.1.9
 ```
 
 In the Kōon OS image's `recipe.yml` (BlueBuild):
@@ -501,7 +507,7 @@ modules:
   - type: script
     snippets:
       # Pin a tag instead of "latest" for reproducible images:
-      #   .../releases/download/v0.1.8/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.9/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz

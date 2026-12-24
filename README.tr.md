@@ -33,6 +33,12 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## v0.1.9’daki yenilikler
+
+Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem yapılmadığında, askıya almadan önce ve `loginctl lock-session` çağrıldığında `swayidle -w`, `koon-lock --wait-locked` komutunu çalıştırır. Komut yalnızca Wayfire kilidi onayladığında başarılı olur. Hata veya dört saniyelik zaman aşımı günlüğe kaydedilir ve komut sıfırdan farklı bir kodla çıkar. Logind bekleme süresi dolduğunda sistemi yine de askıya alabilir. Elle çalıştırılan `koon-lock`, kilit açılana kadar ön planda kalır.
+
+**v0.1.8’den yükseltme** — `${XDG_CONFIG_HOME:-$HOME/.config}/koon/wayfire/autostart` dosyasında yalnızca `# Idle handling` ile başlayıp `fi` ile biten bölümü, `/usr/share/koon-shell/wayfire/autostart` dosyasındaki `# Idle locking` ile başlayıp `fi` ile biten bölümle değiştirin (kurulum dizininiz farklıysa yolu uyarlayın). Diğer girdilerinizi ve özel zaman aşımı ayarınızı koruyun. Oturumu kapatıp yeniden açın.
+
 ## v0.1.8'deki yenilikler
 
 - **Eksiksiz Kōon Ayarları:** Türkçe ve İngilizce on bir sayfa (`--page network|display|sound|power|input|appearance|panel|dock|startup|shortcuts|about`). Yeni gelenler: ses, güç, gece ışığı, dokunmatik yüzey, koyu / açık uygulama stili, başlangıç uygulamaları, bağlantı ayrıntıları ve Wi-Fi ağını unutma.
@@ -226,7 +232,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 | `pipewire` araçları (`pw-metadata`) | `koon-settings` içinde ses tamponu boyutu | isteğe bağlı |
 | `gsettings` (glib) ve GNOME masaüstü şemaları | `koon-settings` içinde koyu / açık uygulama stili | isteğe bağlı |
 | `greetd` | giriş ekranı (`koon-greeter`) | isteğe bağlı |
-| `swayidle` | 10 dakika boşta kalınca ve askıya almadan önce kilitleme (`koon-lock`'u çalıştırır) | isteğe bağlı |
+| `swayidle` | Boştayken, askıya almadan önce ve logind üzerinden `koon-lock --wait-locked` ile kilitleme | otomatik kilitleme için gerekli |
 | `swaybg` | duvar kâğıdı | isteğe bağlı |
 | `kitty` (veya `TERMINAL` değişkeni) | terminal kısayolu (`Super+Enter`), `Terminal=true` uygulamalar ve Kōon renklerindeki hazır yapılandırma (`assets/kitty/kitty.conf`; yoksa ilk girişte `~/.config/kitty/` altına kopyalanır; JetBrains Mono Nerd Font) | isteğe bağlı |
 | `nautilus` | dosya yöneticisi kısayolu (`Super+E`; yoksa `xdg-open ~`) | isteğe bağlı |
@@ -472,9 +478,9 @@ Betikten Rahatsız Etme: `busctl --user call org.koon.Notify /org/koon/Notify or
 Yeni sürüm yayınlamak için:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.8"
-git tag v0.1.8
-git push origin v0.1.8
+# Cargo.toml → [workspace.package] version = "0.1.9"
+git tag v0.1.9
+git push origin v0.1.9
 ```
 
 Kōon OS imajının `recipe.yml` dosyasında (BlueBuild) kullanım:
@@ -501,7 +507,7 @@ modules:
   - type: script
     snippets:
       # Tekrarlanabilir imajlar için "latest" yerine sabit bir etiket kullanın:
-      #   .../releases/download/v0.1.8/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.9/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz

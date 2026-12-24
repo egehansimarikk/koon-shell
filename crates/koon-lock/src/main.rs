@@ -37,13 +37,13 @@ use koon_core::dbus::mpris::{self, MediaCommand, MediaInfo};
 use koon_core::dbus::network::{self, NetworkStatus};
 use koon_core::dbus::session::{self, SessionAction};
 use koon_core::icons::symbolic;
+use koon_core::keyboard as kb;
 use koon_core::pam::{self, Secret};
 use koon_core::theme::{self, palette};
 use koon_core::users::{self, UserAccount};
 use koon_core::widgets::{self, PasswordLook, truncate};
-use koon_core::{ipc, keyboard as kb};
 
-const IPC_NAME: &str = "lock";
+mod readiness;
 
 /// How long a power button waits for its confirming second click.
 const CONFIRM_WINDOW: Duration = Duration::from_secs(4);
@@ -76,20 +76,24 @@ fn input_id() -> iced::widget::Id {
     iced::widget::Id::new("koon-lock-password")
 }
 
-fn main() -> Result<(), iced_sessionlock::Error> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     koon_core::init_logging();
+    if std::env::args_os().nth(1).as_deref() == Some("--wait-locked".as_ref()) {
+        return readiness::wait_locked()
+            .map_err(|err| format!("koon-lock: lock confirmation failed: {err}").into());
+    }
+    let _instance = match readiness::Instance::acquire() {
+        Ok(None) => return Ok(()),
+        Ok(instance) => instance,
+        Err(err) => {
+            // Manual locking must still work if readiness IPC is unavailable.
+            log::warn!("lock IPC unavailable: {err}");
+            None
+        }
+    };
     iced_sessionlock::disable_clipboard();
 
-    // Single instance: if a lock is already up, there is nothing to do.
-    if ipc::send(IPC_NAME, "ping").is_ok() {
-        log::info!("session is already locked");
-        return Ok(());
-    }
-    if let Err(err) = ipc::serve(IPC_NAME, |_| {}) {
-        log::warn!("lock IPC unavailable: {err}");
-    }
-
-    let result = iced_sessionlock::application(Lock::new, Lock::update, Lock::view)
+    iced_sessionlock::application(Lock::new, Lock::update, Lock::view)
         .theme(|_: &Lock| theme::theme())
         .style(|_: &Lock, _| iced::theme::Style {
             background_color: palette::BASE,
@@ -101,9 +105,8 @@ fn main() -> Result<(), iced_sessionlock::Error> {
             antialiasing: true,
             ..Default::default()
         })
-        .run();
-    ipc::cleanup(IPC_NAME);
-    result
+        .run()?;
+    Ok(())
 }
 
 #[to_session_message]

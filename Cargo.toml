@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
@@ -83,3 +83,7 @@ lto = "thin"
 codegen-units = 1
 strip = true
 opt-level = 3
+
+# Upstream 0.19.1 ignores ext_session_lock_v1.locked and finished.
+[patch.crates-io]
+sessionlockev = { path = "vendor/sessionlockev" }

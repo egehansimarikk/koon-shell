@@ -35,18 +35,15 @@ if ! command -v koon-clip >/dev/null 2>&1 \
     wl-paste --watch cliphist store >/dev/null 2>&1 &
 fi
 
-# Idle handling with swayidle. Lock with koon-lock (Kōon colours: #0b0e17
-# background, #38bdf8 accent; it replaces swaylock) after 10 minutes, lock
-# before suspend and on `loginctl lock-session`. Wayfire's idle plugin
-# switches the outputs off after 15 minutes ([idle] dpms_timeout).
-# swayidle only detects idleness; koon-lock stays in the foreground until
-# unlocked, so it is backgrounded here (the short sleep lets the lock surface
-# appear before the machine suspends). A second koon-lock while locked exits
-# immediately.
-if command -v swayidle >/dev/null 2>&1 && command -v koon-lock >/dev/null 2>&1; then
-    set -- -w \
-        timeout 600 'koon-lock &' \
-        before-sleep 'koon-lock & sleep 1' \
-        lock 'koon-lock &'
-    swayidle "$@" >/dev/null 2>&1 &
+# Idle locking. Wayfire handles display power separately ([idle] dpms_timeout).
+# -w waits for the confirmation helper, not the entire locked session.
+if ! command -v swayidle >/dev/null 2>&1; then
+    echo "[koon] WARNING: swayidle missing. Idle and suspend locking disabled." >&2
+elif ! command -v koon-lock >/dev/null 2>&1; then
+    echo "[koon] WARNING: koon-lock missing. Idle and suspend locking disabled." >&2
+else
+    swayidle -w \
+        timeout 600 'koon-lock --wait-locked' \
+        before-sleep 'koon-lock --wait-locked' \
+        lock 'koon-lock --wait-locked' &
 fi
