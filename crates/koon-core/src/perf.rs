@@ -17,11 +17,14 @@
 //! Follow it with `Subscription::run(perf::stream)`: the first item is the
 //! current state, then one per change of the power profile or the config.
 
+use std::time::Duration;
+
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
 use zbus::{MatchRule, MessageStream};
 
 use crate::config::Config;
+use crate::dbus::follow;
 use crate::dbus::power_profiles::{self, PowerProfile};
 use crate::wayfire::Effects;
 
@@ -120,27 +123,13 @@ async fn profile_changes() -> zbus::Result<BoxStream<'static, ()>> {
 /// The light-mode state now and after every change of the power profile or
 /// of `shell.toml` (only changes are sent).
 pub fn stream() -> impl Stream<Item = bool> {
-    iced::stream::channel(4, async |mut output| {
-        use futures::SinkExt;
-
-        let mut last = light().await;
-        if output.send(last).await.is_err() {
-            return;
-        }
+    let changes = async {
         let profiles = profile_changes().await.unwrap_or_else(|err| {
             log::warn!("power profile changes unavailable: {err}");
             futures::stream::empty().boxed()
         });
         let config = crate::dbus::shell::reload_stream();
-        let mut signals = std::pin::pin!(futures::stream::select(profiles, config));
-        while signals.next().await.is_some() {
-            let now = light().await;
-            if now != last {
-                last = now;
-                if output.send(now).await.is_err() {
-                    return;
-                }
-            }
-        }
-    })
+        Ok(futures::stream::select(profiles, config).boxed())
+    };
+    follow("light mode", changes, Duration::ZERO, light, |a, b| a == b)
 }

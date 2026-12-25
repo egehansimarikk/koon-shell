@@ -239,7 +239,10 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 - D-Bus: zbus **5** (kept at one major version with the rest of the tree);
   use `dbus::system_bus` / `dbus::session_bus` and the uncached
   `dbus::proxy` / `property` / `set_property` helpers rather than new
-  connections.
+  connections. A `MessageStream` that isn't polled while its consumer awaits a
+  reply blocks the whole connection: go through `dbus::follow` or
+  `dbus::drain`. Calls time out after 10 s; ones that may wait for polkit or a
+  device use `dbus::patient_system_bus` (5 min).
 - Volume uses `wpctl`/`pactl` because PipeWire has no standard D-Bus volume API.
 - Power profiles: `dbus::power_profiles` merges power-profiles-daemon and
   TuneD. With TuneD running all three profiles are always offered (old

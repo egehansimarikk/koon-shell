@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
-use super::{proxy, set_property, static_path, system_bus};
+use super::{patient_system_bus, proxy, set_property, static_path, system_bus};
 
 const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
@@ -185,7 +185,7 @@ async fn call<B>(path: &str, interface: &str, method: &str, body: &B) -> Result<
 where
     B: serde::Serialize + zbus::zvariant::DynamicType,
 {
-    let conn = system_bus().await.map_err(|e| e.to_string())?;
+    let conn = patient_system_bus().await.map_err(|e| e.to_string())?;
     let path = ObjectPath::try_from(path).map_err(|e| e.to_string())?;
     proxy(conn, BLUEZ, path, interface)
         .await

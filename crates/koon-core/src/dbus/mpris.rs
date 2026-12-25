@@ -20,6 +20,8 @@ const PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const ROOT: &str = "org.mpris.MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
+/// A player that takes longer to describe itself is left out.
+const PLAYER_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PlaybackStatus {
@@ -96,8 +98,13 @@ pub async fn players() -> Vec<String> {
 /// or paused.
 pub async fn current() -> Option<MediaInfo> {
     let mut best: Option<MediaInfo> = None;
-    for player in players().await {
-        let Some(info) = query(&player).await else {
+    let players = players().await;
+    let queries = players
+        .iter()
+        .map(|player| tokio::time::timeout(PLAYER_TIMEOUT, query(player)));
+    for info in futures::future::join_all(queries).await {
+        // A frozen player doesn't hide the others.
+        let Ok(Some(info)) = info else {
             continue;
         };
         if info.status == PlaybackStatus::Stopped {

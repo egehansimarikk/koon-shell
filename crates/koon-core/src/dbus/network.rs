@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures::Stream;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
-use super::{property, proxy, set_property, static_path, system_bus, watch};
+use super::{patient_system_bus, property, proxy, set_property, static_path, system_bus, watch};
 
 const NM: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
@@ -411,7 +411,7 @@ pub async fn forget(ssid: &str) -> Result<(), String> {
 }
 
 async fn delete_profile(profile: &OwnedObjectPath) -> zbus::Result<()> {
-    let conn = system_bus().await?;
+    let conn = patient_system_bus().await?;
     proxy(conn, NM, profile.as_ref(), NM_CONNECTION)
         .await?
         .call_method("Delete", &())
@@ -464,7 +464,7 @@ fn wifi_ssid_of(cfg: &ConnectionSettings) -> Option<String> {
 /// network that fails to connect is deleted, so the next try asks for the
 /// password again.
 pub async fn connect(ap: &AccessPoint, password: Option<&str>) -> Result<(), String> {
-    let conn = system_bus().await.map_err(|e| e.to_string())?;
+    let conn = patient_system_bus().await.map_err(|e| e.to_string())?;
     let nm = proxy(conn, NM, static_path(NM_PATH), NM)
         .await
         .map_err(|e| e.to_string())?;

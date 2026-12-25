@@ -14,7 +14,7 @@ use zbus::fdo::DBusProxy;
 use zbus::names::BusName;
 use zbus::zvariant::{OwnedValue, Value};
 
-use super::{property, proxy, set_property, static_path, system_bus};
+use super::{patient_system_bus, property, proxy, set_property, static_path, system_bus};
 
 const TUNED: &str = "com.redhat.tuned";
 const TUNED_PATH: &str = "/Tuned";
@@ -220,7 +220,7 @@ pub async fn set(profile: PowerProfile) -> Result<(), String> {
 async fn set_tuned(profile: PowerProfile) -> Result<(), String> {
     let name = profile.tuned();
     let switch = async {
-        let conn = system_bus().await?;
+        let conn = patient_system_bus().await?;
         proxy(conn, TUNED, static_path(TUNED_PATH), TUNED_IFACE)
             .await?
             .call::<_, _, (bool, String)>("switch_profile", &(name,))

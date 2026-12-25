@@ -5,7 +5,7 @@
 //! configured locker; logging out ends Wayfire
 //! ([`crate::wayfire::exit_session`]), which ends the session.
 
-use super::system_bus;
+use super::patient_system_bus;
 
 const LOGIN1: &str = "org.freedesktop.login1";
 const LOGIN1_PATH: &str = "/org/freedesktop/login1";
@@ -57,7 +57,7 @@ pub async fn perform(action: SessionAction, lock_command: &str) -> Result<(), St
 }
 
 async fn login1(method: &str) -> Result<(), String> {
-    let conn = system_bus().await.map_err(|e| e.to_string())?;
+    let conn = patient_system_bus().await.map_err(|e| e.to_string())?;
     let proxy = zbus::Proxy::new(conn, LOGIN1, LOGIN1_PATH, LOGIN1_MANAGER)
         .await
         .map_err(|e| e.to_string())?;
