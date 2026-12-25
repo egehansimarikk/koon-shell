@@ -10,8 +10,10 @@ use std::io::{self, Read};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// What the child writes when the compositor has locked the session, and when
-/// it has unlocked it.
+/// What the child writes when it asks the compositor to lock the session, when
+/// that is refused, and when the session has been locked and unlocked.
+pub const REQUESTED: u8 = b'R';
+pub const REFUSED: u8 = b'F';
 pub const LOCKED: u8 = b'L';
 pub const UNLOCKED: u8 = b'U';
 
@@ -29,6 +31,8 @@ pub fn run(
     compositor: impl Fn() -> bool,
     mut pause: impl FnMut(Duration),
 ) -> io::Result<()> {
+    // Or may be: the compositor can have granted a request that the child
+    // didn't live to see answered. A later refusal says nothing about that.
     let mut locked = false;
     let mut failures = 0;
     loop {
@@ -39,7 +43,7 @@ pub fn run(
             // Another locker is already running.
             Ok((None, Ok(()))) => return Ok(()),
             Ok((state, result)) => {
-                locked |= state == Some(LOCKED);
+                locked |= matches!(state, Some(REQUESTED | LOCKED));
                 result.err().unwrap_or_else(|| "it ended".into())
             }
             Err(err) => err.to_string(),
@@ -116,6 +120,41 @@ mod tests {
         assert!(ok);
         assert_eq!(starts, 6);
         assert!(pauses.is_sorted() && pauses[0] < pauses[4], "{pauses:?}");
+    }
+
+    /// The compositor may have locked the session without the locker living
+    /// long enough to hear of it.
+    #[test]
+    fn a_locker_that_dies_while_locking_is_replaced() {
+        let crash = "printf R; kill -9 $$";
+        let (ok, starts, _) = supervise(&[crash, crash, crash, crash, "printf RLU"], true);
+        assert!(ok);
+        assert_eq!(starts, 5);
+    }
+
+    #[test]
+    fn a_refused_lock_is_given_up() {
+        let (ok, starts, _) = supervise(&["printf RF; exit 1"], true);
+        assert!(!ok);
+        assert_eq!(starts, 3);
+    }
+
+    #[test]
+    fn a_refusal_does_not_end_an_earlier_lock() {
+        let refused = "printf RF; exit 1";
+        let (ok, starts, _) = supervise(
+            &[
+                "printf RL; exit 1",
+                refused,
+                refused,
+                refused,
+                refused,
+                "printf RLU",
+            ],
+            true,
+        );
+        assert!(ok);
+        assert_eq!(starts, 6);
     }
 
     #[test]

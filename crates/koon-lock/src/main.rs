@@ -58,6 +58,7 @@ use koon_core::pam::{self, Progress, Secret};
 use koon_core::theme::{self, metrics, palette};
 use koon_core::users::{self, UserAccount};
 use koon_core::widgets::{self, PasswordLook};
+use sessionlockev::LockChange;
 
 mod readiness;
 mod supervise;
@@ -168,19 +169,20 @@ fn compositor_running() -> bool {
     UnixStream::connect(PathBuf::from(runtime).join(display)).is_ok()
 }
 
-/// Tell the supervisor on standard output when the session is locked and
-/// unlocked. Programs started from here (PAM modules) don't inherit the pipe:
+/// Tell the supervisor on standard output what becomes of the session lock.
+/// Programs started from here (PAM modules) don't inherit the pipe:
 /// it has to close when this process ends.
 fn report_lock_state() -> io::Result<()> {
     static REPORT: OnceLock<File> = OnceLock::new();
     let pipe = File::from(io::stdout().as_fd().try_clone_to_owned()?);
     rustix::stdio::dup2_stdout(File::options().write(true).open("/dev/null")?)?;
     let _ = REPORT.set(pipe);
-    sessionlockev::on_change(|locked| {
-        let state = if locked {
-            supervise::LOCKED
-        } else {
-            supervise::UNLOCKED
+    sessionlockev::on_change(|change| {
+        let state = match change {
+            LockChange::Requested => supervise::REQUESTED,
+            LockChange::Refused => supervise::REFUSED,
+            LockChange::Locked => supervise::LOCKED,
+            LockChange::Unlocked => supervise::UNLOCKED,
         };
         if let Some(mut pipe) = REPORT.get()
             && let Err(err) = pipe.write_all(&[state])

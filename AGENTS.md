@@ -360,8 +360,9 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   output, exits non-zero), so the supervisor starts them again. Try it in a
   nested Wayfire: `[output:NAME] mode = off` in its `wayfire.ini`.
 - `koon-lock` runs the lock screen as a child (`koon-lock --locker`,
-  `supervise.rs`) that reports locked/unlocked on its stdout (hook in
-  `vendor/sessionlockev`) and is replaced if it dies while locked. Test
+  `supervise.rs`) that reports requested/refused/locked/unlocked on its
+  stdout (hook in `vendor/sessionlockev`) and is replaced if it dies once it
+  has requested the lock: Wayfire may have locked before it heard. Test
   crashes with SIGABRT/SIGKILL: Rust's handler swallows a first `kill -SEGV`.
 - `crates/koon-core/tests/session_scripts.rs` runs the shipped session files
   with stand-in programs; extend it when you change one.

@@ -952,17 +952,28 @@ pub fn is_locked() -> bool {
     LOCKED.load(Ordering::Acquire)
 }
 
-static ON_CHANGE: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
+/// What became of the session lock ([`on_change`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockChange {
+    /// The lock is about to be requested. From here on the session may be
+    /// locked, even if this process ends before it hears of it.
+    Requested,
+    /// The compositor refused the request.
+    Refused,
+    Locked,
+    Unlocked,
+}
 
-/// Call `f` when the compositor has locked (true) or unlocked (false) the
-/// session. The first caller wins.
-pub fn on_change(f: fn(bool)) {
+static ON_CHANGE: std::sync::OnceLock<fn(LockChange)> = std::sync::OnceLock::new();
+
+/// Call `f` with every change of the session lock. The first caller wins.
+pub fn on_change(f: fn(LockChange)) {
     let _ = ON_CHANGE.set(f);
 }
 
-fn changed(locked: bool) {
+fn changed(change: LockChange) {
     if let Some(f) = ON_CHANGE.get() {
-        f(locked);
+        f(change);
     }
 }
 
@@ -979,13 +990,15 @@ impl<T> Dispatch<ExtSessionLockV1, ()> for WindowState<T> {
         match event {
             Event::Locked => {
                 LOCKED.store(true, Ordering::Release);
-                changed(true);
+                changed(LockChange::Locked);
             }
             Event::Finished => {
                 // Without a preceding Locked the request was refused.
-                if LOCKED.swap(false, Ordering::AcqRel) {
-                    changed(false);
-                }
+                changed(if LOCKED.swap(false, Ordering::AcqRel) {
+                    LockChange::Unlocked
+                } else {
+                    LockChange::Refused
+                });
                 state.lock_finished = true;
             }
             _ => {}
@@ -1045,6 +1058,7 @@ impl<T: 'static> WindowState<T> {
             .ok();
         let lock_manager = globals.bind::<ExtSessionLockManagerV1, _, _>(&qh, 1..=1, ())?;
         event_queue.blocking_dispatch(&mut self)?; // then make a dispatch
+        changed(LockChange::Requested);
         let lock = lock_manager.lock(&qh, ());
         let wl_outputs = self.outputs.clone();
         for wl_output in wl_outputs.iter() {
@@ -1252,7 +1266,7 @@ impl<T: 'static> WindowState<T> {
                                 connection
                                     .roundtrip()
                                     .expect("should roundtrip successfully");
-                                changed(false);
+                                changed(LockChange::Unlocked);
                                 signal.stop();
                                 return true;
                             }
@@ -1283,7 +1297,7 @@ impl<T: 'static> WindowState<T> {
                             LOCKED.store(false, Ordering::Release);
                             lock.unlock_and_destroy();
                             connection.roundtrip().expect("should go final roundtrip");
-                            changed(false);
+                            changed(LockChange::Unlocked);
                             signal.stop();
                             return true;
                         }
