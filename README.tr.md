@@ -50,6 +50,7 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 - **Tek parola formu.** Kilit ekranı, giriş ekranı ve kimlik doğrulama penceresi aynı 420 px kartı, parola alanını ve durum satırını (hata, Caps Lock, PAM soruları) kullanır. Saat 64 px'tir. Kilit ekranı saati, pili, ağı ve medya oynatıcılarını her saniye yoklamak yerine olaylarla izler.
 - **Kōon Ayarları:** bulanıklık için bir anahtar, kendi vurgu renginiz için bir alan, 36 px denetimler ve satırın herhangi bir yerine tıklayınca değişen anahtarlar. Görünüm, panel ve dock değişiklikleri çalışan kabuğa anında yansır; art arda yapılan değişiklikler artık birbirini ezmez. Görünüm sayfasında vurgu rengi, cam ve animasyonlar başta gelir; duvar kâğıdı önizlemeleri yüklenirken sayfa artık kaymaz.
 - **Karşılama penceresi** Kōon Ayarları ile aynı yazı boyutlarını, boşlukları ve denetimleri kullanır. Paneldeki çalışma alanı noktalarının her biri 28×28 px tıklama alanına sahiptir ve işaretçi üzerindeyken belirginleşir.
+- **Yanlış parola artık giriş ekranını kilitlemez.** greetd başarısız girişi iptal edilene kadar tutar; bu yüzden sonraki her deneme "a session is already being configured" yanıtını alıyordu. `koon-greeter` artık her hatadan sonra ve yeniden bağlandığında bu girişi iptal ediyor.
 
 ## v0.1.11’deki yenilikler
 

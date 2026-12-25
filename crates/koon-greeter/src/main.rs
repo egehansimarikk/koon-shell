@@ -428,8 +428,11 @@ impl Greeter {
             std::thread::spawn(move || {
                 if let Ok(mut guard) = client.lock()
                     && let Some(c) = guard.as_mut()
+                    && let Err(err) = c.cancel()
                 {
-                    c.cancel();
+                    log::warn!("cannot cancel the login: {err}");
+                    // Reconnect next time.
+                    *guard = None;
                 }
             });
         }

@@ -50,6 +50,7 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 - **One password form.** Lock screen, login screen and the authentication dialog share the same 420 px card, password field and status line (error, Caps Lock, questions from PAM). The clock is 64 px. The lock screen follows clock, battery, network and media players as events instead of polling every second.
 - **Kōon Settings:** a switch for the blur, a field for your own accent colour, 36 px controls, and switches that react to a click anywhere in their row. Appearance, panel and dock changes reach the running shell at once; changes made in quick succession no longer overwrite each other. Accent, glass and animations come first on the Appearance page, and wallpaper previews no longer move the page while they load.
 - **Welcome window** in the same text sizes, spacing and controls as Kōon Settings. Workspace dots in the panel have a 28×28 px click target each and light up under the pointer.
+- **A wrong password no longer blocks the login screen.** greetd keeps a failed login until it is cancelled, so every further attempt answered "a session is already being configured". `koon-greeter` now cancels it after each error, and when it reconnects.
 
 ## What's new in v0.1.11
 
