@@ -64,6 +64,7 @@ impl Session {
             .env("WAYLAND_DISPLAY", "wayland-t")
             .env("KOON_WAYFIRE_PID", self.compositor.id().to_string())
             .env("KOON_SESSION_SCRIPT", asset("session/start-koon-desktop"))
+            .env("KOON_SUPERVISOR", asset("session/start-koon-desktop"))
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         command
@@ -172,6 +173,43 @@ fn idle_locking_comes_back_after_a_crash() {
         starts[1].contains("before-sleep koon-lock --wait-locked"),
         "{starts:?}"
     );
+}
+
+/// The user's copies of these files outlive an image rollback. A session
+/// script that doesn't know `--supervise` starts a whole session instead.
+#[test]
+fn an_older_session_script_is_not_asked_to_supervise() {
+    let mut session = Session::new("rollback");
+    for name in ["old-script", "agent", "swayidle", "koon-lock"] {
+        session.program(name, "exit 1");
+    }
+    let polkit = autostart("wayfire/wayfire.ini", "polkit");
+    let idle = format!(". '{}'; wait", asset("wayfire/autostart").display());
+    for entry in [polkit, idle] {
+        let mut command = session.command(&entry);
+        command
+            .env("KOON_SESSION_SCRIPT", "old-script")
+            .env("KOON_POLKIT_AGENT", "agent")
+            .env_remove("KOON_SUPERVISOR");
+        session.run(command);
+    }
+    assert!(session.starts("old-script").is_empty());
+    assert_eq!(session.starts("agent"), [""]);
+    assert_eq!(session.starts("swayidle").len(), 1);
+}
+
+#[test]
+fn an_unknown_option_starts_no_session() {
+    let mut session = Session::new("option");
+    session.program("wayfire", "");
+    for (option, starts) in [("", 1), ("--from-the-future x", 1)] {
+        let mut command = session.command(&format!("\"$KOON_SESSION_SCRIPT\" {option}"));
+        command
+            .env("KOON_WAYFIRE_DIR", &session.dir)
+            .env("WLR_DRM_DEVICES", "none");
+        session.run(command);
+        assert_eq!(session.starts("wayfire").len(), starts, "{option}");
+    }
 }
 
 #[test]

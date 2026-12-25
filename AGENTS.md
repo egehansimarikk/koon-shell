@@ -333,9 +333,11 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   first-start default.
 - `koon-polkit-agent` is started only by the `polkit` entry of wayfire.ini's
   `[autostart]` (`$KOON_POLKIT_AGENT`, resolved by the session script),
-  through `start-koon-desktop --supervise`, like swayidle in `autostart`:
-  exit 0 ends the supervision, anything else is restarted with a growing
-  pause and never given up. The agent exits non-zero when it can't serve.
+  through `$KOON_SUPERVISOR --supervise` (the session script; unset in older
+  ones, which must not be passed options they don't know: the user's Wayfire
+  files outlive an image rollback), like swayidle in `autostart`: exit 0 ends
+  the supervision, anything else is restarted with a growing pause and never
+  given up. The agent exits non-zero when it can't serve.
   polkitd allows one agent per session: a second one logs a warning and exits
   0. It never checks a password itself: that is `polkit-agent-helper-1`
   (systemd socket, else setuid). Events carry the conversation number, so a
