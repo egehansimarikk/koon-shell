@@ -33,7 +33,9 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-## Unreleased
+## What's new in v0.1.12
+
+A new look for the whole shell, and a session that recovers when one of its parts fails. If you already use Kōon Shell, see [Updating an existing installation](#updating-an-existing-installation).
 
 - **Kōon's own administrator prompt.** `koon-polkit-agent` is now a polkit authentication agent with a Kōon dialog: what will run, which program asked and who authorises it, a password field with show/hide, Enter/Esc, clear errors, one-time codes and fingerprint hints. `polkit-kde` and `procps` are no longer needed; remove `polkit-kde` from the image so only one agent is installed. The `polkit =` line of an existing `wayfire.ini` keeps working. To keep another agent, set `KOON_POLKIT_AGENT=/path/to/agent` in `~/.config/koon/wayfire/environment`.
 - Avatars from AccountsService (files without an extension) are shown again.
@@ -51,10 +53,34 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 - **Kōon Settings:** a switch for the blur, a field for your own accent colour, 36 px controls, and switches that react to a click anywhere in their row. Appearance, panel and dock changes reach the running shell at once; changes made in quick succession no longer overwrite each other. Accent, glass and animations come first on the Appearance page, and wallpaper previews no longer move the page while they load.
 - **Welcome window** in the same text sizes, spacing and controls as Kōon Settings. Workspace dots in the panel have a 28×28 px click target each and light up under the pointer.
 - **A wrong password no longer blocks the login screen.** greetd keeps a failed login until it is cancelled, so every further attempt answered "a session is already being configured". `koon-greeter` now cancels it after each error, and when it reconnects.
-- **What guards the session is restarted after a crash.** The lock screen runs in a child process that `koon-lock` replaces if it dies while the session is locked; before, the screen stayed locked with nothing to unlock it. The login screen, `koon-polkit-agent` and `swayidle` are started again too (`start-koon-desktop --supervise PROGRAM`), and no component is given up after five crashes any more. **Existing installations:** copy the `polkit =` line of the new `/usr/share/koon-shell/wayfire/wayfire.ini` and the `swayidle` block of `/usr/share/koon-shell/wayfire/autostart` to your files in `~/.config/koon/wayfire/`, and `/usr/share/koon/wayfire-greeter.ini` to `/etc/greetd/`.
+- **What guards the session is restarted after a crash.** The lock screen runs in a child process that `koon-lock` replaces if it dies while the session is locked; before, the screen stayed locked with nothing to unlock it. The login screen, `koon-polkit-agent` and `swayidle` are started again too (`start-koon-desktop --supervise PROGRAM`), and no component is given up after five crashes any more. A program from an old session is not restarted in the next one, and your Wayfire files still start a normal session after an image rollback.
 - **A burst of D-Bus signals no longer freezes the panel.** One busy or frozen app (a tray icon that changes hundreds of times, a media player that stops answering) could block every D-Bus call of the panel for good: network, battery, Bluetooth, tray. Signals are now read independently of the queries they cause, and a service that does not answer within 10 seconds counts as failed (5 minutes where you may have to enter a password first).
 - **Panel and dock come back after a monitor is unplugged.** They used to stay away until the next login when the monitor they were on was switched off or disconnected, even once it returned. Now they reappear within a few seconds on a monitor that is left.
-- **Locking no longer fails silently.** If the screen cannot be locked, a critical notification says so, whether you used `Super+L`, Quick Settings, the launcher or idle locking. `koon-lock --wait-locked` also locks right after an unlock, which used to time out. The lock screen shows what PAM waits for (a finger on the reader, say), and after 5 seconds `Esc` gives up a check that hangs so you can enter the password again; that does not count as a failed login. After too many wrong passwords it says that the account is locked. On Fedora with fingerprint login, `pam_service = "password-auth"` under `[lock]` skips the reader.
+- **Locking no longer fails silently.** If the screen cannot be locked, a critical notification says so, whether you used `Super+L`, Quick Settings, the launcher or idle locking. `koon-lock --wait-locked` also locks right after an unlock, which used to time out. The lock screen shows what PAM waits for (a finger on the reader, say), and after 5 seconds `Esc` gives up a check that hangs so you can enter the password again; the password check runs in a process of its own that is ended then, so it does not count as a failed login (`pam_faillock`). After too many wrong passwords it says that the account is locked. On Fedora with fingerprint login, `pam_service = "password-auth"` under `[lock]` skips the reader.
+
+### Updating an existing installation
+
+An update never touches your own copies of these files. Until you change them everything keeps working, but the polkit agent, `swayidle` and the login screen are not restarted after a crash.
+
+1. `~/.config/koon/wayfire/wayfire.ini`, under `[autostart]`: replace the `polkit =` line (keep your own if you start another agent).
+
+   ```ini
+   polkit = exec ${KOON_SUPERVISOR:+"$KOON_SUPERVISOR" --supervise} "${KOON_POLKIT_AGENT:-koon-polkit-agent}"
+   ```
+
+2. `~/.config/koon/wayfire/autostart`: replace the line `swayidle -w \` with the one below; the lines after it stay the same.
+
+   ```sh
+   ${KOON_SUPERVISOR:+"$KOON_SUPERVISOR" --supervise} swayidle -w \
+   ```
+
+3. `/etc/greetd/wayfire-greeter.ini`: copy the new file over it.
+
+   ```sh
+   sudo cp /usr/share/koon/wayfire-greeter.ini /etc/greetd/wayfire-greeter.ini
+   ```
+
+Then log out and back in; the login screen uses its new file the next time greetd starts it. The new files are in `/usr/share/koon-shell/wayfire/`. Both lines also work after rolling back to an older version.
 
 ## What's new in v0.1.11
 
@@ -526,9 +552,9 @@ Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests
 To release:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.11"
-git tag v0.1.11
-git push origin v0.1.11
+# Cargo.toml → [workspace.package] version = "0.1.12"
+git tag v0.1.12
+git push origin v0.1.12
 ```
 
 In the Kōon OS image's `recipe.yml` (BlueBuild):
@@ -560,7 +586,7 @@ modules:
   - type: script
     snippets:
       # Pin a tag instead of "latest" for reproducible images:
-      #   .../releases/download/v0.1.11/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.12/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz

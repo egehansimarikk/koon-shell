@@ -33,7 +33,9 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-## Yayımlanmadı
+## v0.1.12’deki yenilikler
+
+Kabuğun tamamı için yeni bir görünüm ve bir parçası aksadığında kendini toparlayan bir oturum. Kōon Shell’i zaten kullanıyorsanız [Mevcut kurulumu güncelleme](#mevcut-kurulumu-güncelleme) bölümüne bakın.
 
 - **Kōon'un kendi yönetici penceresi.** `koon-polkit-agent` artık Kōon tasarımlı bir polkit kimlik doğrulama aracısı: ne çalışacağını, hangi programın istediğini ve kimin onayladığını gösterir; parola alanında göster/gizle düğmesi, Enter/Esc desteği, açık hata iletileri, tek kullanımlık kod ve parmak izi yönlendirmeleri vardır. `polkit-kde` ve `procps` artık gerekmez; yalnızca tek aracı kurulu olsun diye `polkit-kde` paketini imajdan çıkarın. Var olan `wayfire.ini` içindeki `polkit =` satırı çalışmaya devam eder. Başka bir aracı kullanmak için `~/.config/koon/wayfire/environment` dosyasına `KOON_POLKIT_AGENT=/aracı/yolu` yazın.
 - AccountsService profil resimleri (uzantısı olmayan dosyalar) yeniden görünür.
@@ -51,10 +53,34 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 - **Kōon Ayarları:** bulanıklık için bir anahtar, kendi vurgu renginiz için bir alan, 36 px denetimler ve satırın herhangi bir yerine tıklayınca değişen anahtarlar. Görünüm, panel ve dock değişiklikleri çalışan kabuğa anında yansır; art arda yapılan değişiklikler artık birbirini ezmez. Görünüm sayfasında vurgu rengi, cam ve animasyonlar başta gelir; duvar kâğıdı önizlemeleri yüklenirken sayfa artık kaymaz.
 - **Karşılama penceresi** Kōon Ayarları ile aynı yazı boyutlarını, boşlukları ve denetimleri kullanır. Paneldeki çalışma alanı noktalarının her biri 28×28 px tıklama alanına sahiptir ve işaretçi üzerindeyken belirginleşir.
 - **Yanlış parola artık giriş ekranını kilitlemez.** greetd başarısız girişi iptal edilene kadar tutar; bu yüzden sonraki her deneme "a session is already being configured" yanıtını alıyordu. `koon-greeter` artık her hatadan sonra ve yeniden bağlandığında bu girişi iptal ediyor.
-- **Oturumu koruyan parçalar çökünce yeniden başlatılır.** Kilit ekranı bir alt süreçte çalışır; oturum kilitliyken ölürse `koon-lock` yenisini başlatır. Önceden ekran kilitli kalıyor, kilidi açacak bir şey olmuyordu. Giriş ekranı, `koon-polkit-agent` ve `swayidle` da yeniden başlatılır (`start-koon-desktop --supervise PROGRAM`) ve artık hiçbir bileşenden beş çökmeden sonra vazgeçilmez. **Mevcut kurulumlar:** yeni `/usr/share/koon-shell/wayfire/wayfire.ini` dosyasındaki `polkit =` satırını ve `/usr/share/koon-shell/wayfire/autostart` dosyasındaki `swayidle` bloğunu `~/.config/koon/wayfire/` içindeki dosyalarınıza, `/usr/share/koon/wayfire-greeter.ini` dosyasını da `/etc/greetd/` dizinine kopyalayın.
+- **Oturumu koruyan parçalar çökünce yeniden başlatılır.** Kilit ekranı bir alt süreçte çalışır; oturum kilitliyken ölürse `koon-lock` yenisini başlatır. Önceden ekran kilitli kalıyor, kilidi açacak bir şey olmuyordu. Giriş ekranı, `koon-polkit-agent` ve `swayidle` da yeniden başlatılır (`start-koon-desktop --supervise PROGRAM`) ve artık hiçbir bileşenden beş çökmeden sonra vazgeçilmez. Eski oturumdan kalan bir program sonraki oturumda yeniden başlatılmaz; imaj geri alındığında da Wayfire dosyalarınız normal bir oturum başlatmaya devam eder.
 - **Yoğun D-Bus sinyalleri artık paneli dondurmaz.** Tek bir yoğun veya donmuş uygulama (yüzlerce kez değişen bir tepsi simgesi, yanıt vermeyen bir medya oynatıcı) panelin tüm D-Bus çağrılarını kalıcı olarak durdurabiliyordu: ağ, pil, Bluetooth, tepsi. Sinyaller artık yol açtıkları sorgulardan bağımsız okunur; 10 saniye içinde yanıt vermeyen hizmet başarısız sayılır (önce parola girmeniz gerekebilecek işlemlerde 5 dakika).
 - **Monitör çıkarıldığında panel ve dock geri gelir.** Bulundukları monitör kapatılınca veya çıkarılınca, monitör geri gelse bile bir sonraki oturuma kadar kayboluyorlardı. Artık birkaç saniye içinde kalan bir monitörde yeniden görünüyorlar.
-- **Kilitleme artık sessizce başarısız olmaz.** Ekran kilitlenemezse, `Super+L`, Hızlı Ayarlar, başlatıcı veya boşta kilitleme fark etmeksizin kritik bir bildirim bunu söyler. `koon-lock --wait-locked` kilit açıldıktan hemen sonra da kilitler; önceden zaman aşımına uğruyordu. Kilit ekranı PAM'in neyi beklediğini gösterir (örneğin okuyucuda parmak) ve takılan bir denetimden 5 saniye sonra `Esc` ile vazgeçip parolayı yeniden girebilirsiniz; bu, başarısız giriş sayılmaz. Çok fazla yanlış paroladan sonra hesabın kilitli olduğunu söyler. Parmak iziyle giriş açık Fedora'da `[lock]` altındaki `pam_service = "password-auth"` okuyucuyu atlar.
+- **Kilitleme artık sessizce başarısız olmaz.** Ekran kilitlenemezse, `Super+L`, Hızlı Ayarlar, başlatıcı veya boşta kilitleme fark etmeksizin kritik bir bildirim bunu söyler. `koon-lock --wait-locked` kilit açıldıktan hemen sonra da kilitler; önceden zaman aşımına uğruyordu. Kilit ekranı PAM'in neyi beklediğini gösterir (örneğin okuyucuda parmak) ve takılan bir denetimden 5 saniye sonra `Esc` ile vazgeçip parolayı yeniden girebilirsiniz; parola denetimi ayrı bir süreçte çalışır ve o anda sonlandırılır, bu yüzden başarısız giriş sayılmaz (`pam_faillock`). Çok fazla yanlış paroladan sonra hesabın kilitli olduğunu söyler. Parmak iziyle giriş açık Fedora'da `[lock]` altındaki `pam_service = "password-auth"` okuyucuyu atlar.
+
+### Mevcut kurulumu güncelleme
+
+Güncelleme bu dosyaların sizdeki kopyalarına dokunmaz. Siz değiştirene kadar her şey çalışmaya devam eder, ancak polkit aracısı, `swayidle` ve giriş ekranı çökünce yeniden başlatılmaz.
+
+1. `~/.config/koon/wayfire/wayfire.ini`, `[autostart]` bölümü: `polkit =` satırını değiştirin (başka bir aracı başlatıyorsanız kendi satırınızı koruyun).
+
+   ```ini
+   polkit = exec ${KOON_SUPERVISOR:+"$KOON_SUPERVISOR" --supervise} "${KOON_POLKIT_AGENT:-koon-polkit-agent}"
+   ```
+
+2. `~/.config/koon/wayfire/autostart`: `swayidle -w \` satırını aşağıdakiyle değiştirin; sonraki satırlar aynı kalır.
+
+   ```sh
+   ${KOON_SUPERVISOR:+"$KOON_SUPERVISOR" --supervise} swayidle -w \
+   ```
+
+3. `/etc/greetd/wayfire-greeter.ini`: yeni dosyayı üzerine kopyalayın.
+
+   ```sh
+   sudo cp /usr/share/koon/wayfire-greeter.ini /etc/greetd/wayfire-greeter.ini
+   ```
+
+Ardından oturumu kapatıp yeniden açın; giriş ekranı yeni dosyasını greetd onu bir sonraki başlatışında kullanır. Yeni dosyalar `/usr/share/koon-shell/wayfire/` içindedir. İki satır da eski bir sürüme geri dönüldüğünde çalışır.
 
 ## v0.1.11’deki yenilikler
 
@@ -526,9 +552,9 @@ Betikten Rahatsız Etme: `busctl --user call org.koon.Notify /org/koon/Notify or
 Yeni sürüm yayınlamak için:
 
 ```sh
-# Cargo.toml → [workspace.package] version = "0.1.11"
-git tag v0.1.11
-git push origin v0.1.11
+# Cargo.toml → [workspace.package] version = "0.1.12"
+git tag v0.1.12
+git push origin v0.1.12
 ```
 
 Kōon OS imajının `recipe.yml` dosyasında (BlueBuild) kullanım:
@@ -560,7 +586,7 @@ modules:
   - type: script
     snippets:
       # Tekrarlanabilir imajlar için "latest" yerine sabit bir etiket kullanın:
-      #   .../releases/download/v0.1.11/koon-shell-linux-x86_64.tar.gz
+      #   .../releases/download/v0.1.12/koon-shell-linux-x86_64.tar.gz
       - >-
         curl -fsSL -o /tmp/koon-shell.tar.gz
         https://github.com/egehansimarikk/koon-shell/releases/latest/download/koon-shell-linux-x86_64.tar.gz
