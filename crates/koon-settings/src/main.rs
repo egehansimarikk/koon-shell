@@ -14,7 +14,7 @@
 //!   the screen-off timeout (Wayfire's `[idle]`).
 //! * `input`: keyboard layout, mouse and touchpad (Wayfire's `[input]`).
 //! * `appearance`: performance mode, wallpaper, light / dark apps, accent,
-//!   glass opacity, animations and the language.
+//!   blur, glass opacity, animations and the language.
 //! * `panel`: clock, top-bar modules, Do Not Disturb (live, over
 //!   `org.koon.Notify`), popup duration and corner.
 //! * `dock`: icon size, wave magnification, intelli-hide and pinned apps.
@@ -402,6 +402,9 @@ pub enum Message {
     ChooseFile,
     FileChosen(Option<PathBuf>),
     Accent(Accent),
+    AccentInput(String),
+    AccentSubmit,
+    Blur(bool),
     Glass(f32),
     GlassRelease,
     Motion(Motion),
@@ -507,6 +510,9 @@ pub struct App {
     /// `zenity` or `kdialog`, whichever is installed.
     pub file_chooser: Option<&'static str>,
 
+    /// The custom accent field (`#rrggbb`).
+    pub accent_input: String,
+
     /// Apps prefer their dark style; `None` without `gsettings`.
     pub dark: Option<bool>,
 
@@ -562,6 +568,10 @@ impl App {
         theme::apply(&config.appearance);
         koon_core::accent::init();
         let pins = dock_pins::load().unwrap_or_else(|| config.dock.pinned.clone());
+        let accent_input = match config.appearance.accent {
+            accent @ Accent::Custom(_) => accent.as_str().into_owned(),
+            _ => String::new(),
+        };
         let mut app = App {
             page,
             page_in: Tween::spring(1.0, spring::SMOOTH),
@@ -577,6 +587,7 @@ impl App {
             file_chooser: ["zenity", "kdialog"]
                 .into_iter()
                 .find(|c| launch::find_in_path(c).is_some()),
+            accent_input,
             dark: None,
             center: None,
             entries: Arc::default(),
@@ -705,6 +716,22 @@ impl App {
                 tokio::task::spawn_blocking(move || config::save_patch(&edits))
                     .await
                     .map_err(|e| e.to_string())??;
+                koon_core::dbus::shell::emit_reload().await
+            },
+            Message::Saved,
+        )
+    }
+
+    /// [`App::save`] for a setting that also switches compositor effects.
+    /// koon-panel does that too when it gets the signal; here it also works
+    /// without a running panel.
+    fn save_effects(edit: ConfigEdit) -> Task<Message> {
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || config::save_patch(&[edit]))
+                    .await
+                    .map_err(|e| e.to_string())??;
+                perf::sync_compositor().await?;
                 koon_core::dbus::shell::emit_reload().await
             },
             Message::Saved,
@@ -923,21 +950,22 @@ impl App {
                     motion.as_str(),
                 )])
             }
+            Message::AccentInput(value) => {
+                self.accent_input = value;
+                Task::none()
+            }
+            Message::AccentSubmit => match koon_core::accent::parse_hex(&self.accent_input) {
+                Some(rgb) => Task::done(Message::Accent(Accent::Custom(rgb))),
+                None => Task::none(),
+            },
+            Message::Blur(on) => {
+                self.config.appearance.blur = on;
+                theme::apply(&self.config.appearance);
+                Self::save_effects(ConfigEdit::new("appearance", "blur", on))
+            }
             Message::PerformanceMode(on) => {
                 self.config.appearance.performance_mode = on;
-                let edit = ConfigEdit::new("appearance", "performance_mode", on);
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || config::save_patch(&[edit]))
-                            .await
-                            .map_err(|e| e.to_string())??;
-                        // koon-panel does this too when it gets the signal;
-                        // here it also works without a running panel.
-                        perf::sync_compositor().await?;
-                        koon_core::dbus::shell::emit_reload().await
-                    },
-                    Message::Saved,
-                )
+                Self::save_effects(ConfigEdit::new("appearance", "performance_mode", on))
             }
             Message::DarkLoaded(dark) => {
                 self.dark = dark;

@@ -1,16 +1,18 @@
 //! Shared building blocks for the Kōon desktop shell.
 //!
 //! Every shell component (`koon-panel`, `koon-dock`, `koon-launcher`,
-//! `koon-notify`, `koon-lock`, `koon-greeter`, `koon-welcome`, `koon-settings`) depends on this crate so that
-//! colours, widget styles, desktop-entry handling and system integration
-//! behave identically everywhere.
+//! `koon-notify`, `koon-lock`, `koon-greeter`, `koon-polkit-agent`,
+//! `koon-welcome`, `koon-settings`) depends on this crate so that colours,
+//! widget styles, desktop-entry handling and system integration behave
+//! identically everywhere.
 //!
 //! | Module         | Responsibility                                              |
 //! |----------------|-------------------------------------------------------------|
 //! | [`autostart`]  | Apps started at login (the session's `autostart` script)  |
 //! | [`accent`]     | Wallpaper accent from `koon-wall` (`theme.json` + signal)   |
 //! | [`anim`]       | Tweens, easing curves, frame subscription, `Transform` widget |
-//! | [`theme`]      | Kōon Dark palette, iced `Theme` and widget style functions  |
+//! | [`theme`]      | Design tokens, iced `Theme` and widget style functions      |
+//! | [`fonts`]      | UI and monospace font selection                             |
 //! | [`widgets`]    | Reusable tiles, sliders, clock header, avatar, media card   |
 //! | [`icons`]      | Built-in symbolic SVG icons + freedesktop icon-theme lookup |
 //! | [`desktop`]    | `.desktop` file discovery, parsing and fuzzy search scoring |
@@ -45,11 +47,13 @@ pub mod audio;
 pub mod autostart;
 pub mod brightness;
 pub mod calc;
+pub mod clock;
 pub mod config;
 pub mod dbus;
 pub mod desktop;
 pub mod display;
 pub mod dock_pins;
+pub mod fonts;
 pub mod history;
 pub mod icons;
 pub mod ipc;
@@ -58,6 +62,7 @@ pub mod keyboard;
 pub mod launch;
 pub mod locale;
 pub mod night_light;
+pub mod outputs;
 pub mod pam;
 pub mod perf;
 pub mod sessions;
@@ -77,7 +82,7 @@ pub fn init_logging() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(
         "warn,koon_core=info,koon_panel=info,koon_dock=info,koon_launcher=info,\
          koon_notify=info,koon_lock=info,koon_greeter=info,koon_welcome=info,\
-         koon_settings=info",
+         koon_settings=info,koon_polkit_agent=info",
     ))
     .init();
 }

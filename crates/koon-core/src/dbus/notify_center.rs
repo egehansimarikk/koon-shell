@@ -13,11 +13,15 @@
 //! koon-notify runs and fresh state whenever it appears, Do Not Disturb
 //! changes (`DoNotDisturbChanged`) or the history count changes.
 
+use std::collections::HashMap;
+use std::time::Duration;
+
 use futures::{Stream, StreamExt, stream};
 use zbus::fdo::DBusProxy;
+use zbus::zvariant::Value;
 use zbus::{MatchRule, MessageStream};
 
-use super::{proxy, session_bus, static_path};
+use super::{follow, proxy, session_bus, static_path};
 
 /// Well-known bus name owned by `koon-notify`.
 pub const BUS_NAME: &str = "org.koon.Notify";
@@ -45,6 +49,34 @@ pub async fn state() -> Option<CenterState> {
     let dnd: bool = p.call("GetDoNotDisturb", &()).await.ok()?;
     let count: u32 = p.get_property("Count").await.unwrap_or(0);
     Some(CenterState { dnd, count })
+}
+
+/// Show a critical notification through whichever daemon owns
+/// `org.freedesktop.Notifications` (koon-notify). A failure is only logged.
+pub async fn alert(icon: &str, summary: &str, body: &str) {
+    const NAME: &str = "org.freedesktop.Notifications";
+    const PATH: &str = "/org/freedesktop/Notifications";
+    let hints: HashMap<&str, Value<'_>> = HashMap::from([("urgency", Value::U8(2))]);
+    let actions = Vec::<&str>::new();
+    let notification = (
+        "Kōon Shell",
+        0u32,
+        icon,
+        summary,
+        body,
+        actions,
+        hints,
+        -1i32,
+    );
+    let reply = async {
+        proxy(session_bus().await?, NAME, static_path(PATH), NAME)
+            .await?
+            .call_method("Notify", &notification)
+            .await
+    };
+    if let Err(err) = reply.await {
+        log::warn!("cannot show the notification \"{summary}\": {err}");
+    }
 }
 
 /// Turn Do Not Disturb on or off.
@@ -87,31 +119,13 @@ where
 /// appears or leaves the bus or emits a change; consecutive duplicates are
 /// skipped.
 pub fn stream() -> impl Stream<Item = Option<CenterState>> {
-    iced::stream::channel(8, async |mut output| {
-        use futures::SinkExt;
-
-        let mut triggers = match triggers().await {
-            Ok(t) => t,
-            Err(err) => {
-                log::warn!("notification centre: cannot watch the session bus: {err}");
-                let _ = output.send(state().await).await;
-                return;
-            }
-        };
-        let mut last: Option<Option<CenterState>> = None;
-        loop {
-            let now = state().await;
-            if last != Some(now) {
-                last = Some(now);
-                if output.send(now).await.is_err() {
-                    return;
-                }
-            }
-            if triggers.next().await.is_none() {
-                return;
-            }
-        }
-    })
+    follow(
+        "the notification centre",
+        triggers(),
+        Duration::ZERO,
+        state,
+        |a, b| a == b,
+    )
 }
 
 /// Every event that may change [`state`]: our name changing owner and any

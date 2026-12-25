@@ -6,9 +6,10 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use futures::Stream;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
-use super::{property, proxy, set_property, static_path, system_bus};
+use super::{patient_system_bus, property, proxy, set_property, static_path, system_bus, watch};
 
 const NM: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
@@ -61,6 +62,30 @@ impl NetworkStatus {
             NetworkStatus::Unknown => "Network".into(),
         }
     }
+
+    /// Looks the same in a panel: the signal strength moves by a few percent
+    /// all the time and only counts in steps of [`signal_level`].
+    fn looks_like(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                NetworkStatus::Wifi { ssid, strength },
+                NetworkStatus::Wifi {
+                    ssid: ssid2,
+                    strength: strength2,
+                },
+            ) => ssid == ssid2 && signal_level(*strength) == signal_level(*strength2),
+            (a, b) => a == b,
+        }
+    }
+}
+
+/// Bars to show for a signal strength in percent: 1 (weak) to 3 (good).
+pub fn signal_level(strength: u8) -> u8 {
+    match strength {
+        0..=33 => 1,
+        34..=60 => 2,
+        _ => 3,
+    }
 }
 
 /// Query the primary connection.
@@ -72,6 +97,19 @@ pub async fn status() -> NetworkStatus {
             NetworkStatus::Unknown
         }
     }
+}
+
+/// The primary connection now and whenever it changes. The strength of a
+/// Wi-Fi connection is only refreshed in steps of [`signal_level`].
+pub fn stream() -> impl Stream<Item = NetworkStatus> {
+    watch(
+        NM,
+        NM_PATH,
+        // NetworkManager steps through several states per (dis)connect.
+        Duration::from_millis(300),
+        status,
+        NetworkStatus::looks_like,
+    )
 }
 
 async fn query() -> zbus::Result<NetworkStatus> {
@@ -373,7 +411,7 @@ pub async fn forget(ssid: &str) -> Result<(), String> {
 }
 
 async fn delete_profile(profile: &OwnedObjectPath) -> zbus::Result<()> {
-    let conn = system_bus().await?;
+    let conn = patient_system_bus().await?;
     proxy(conn, NM, profile.as_ref(), NM_CONNECTION)
         .await?
         .call_method("Delete", &())
@@ -426,7 +464,7 @@ fn wifi_ssid_of(cfg: &ConnectionSettings) -> Option<String> {
 /// network that fails to connect is deleted, so the next try asks for the
 /// password again.
 pub async fn connect(ap: &AccessPoint, password: Option<&str>) -> Result<(), String> {
-    let conn = system_bus().await.map_err(|e| e.to_string())?;
+    let conn = patient_system_bus().await.map_err(|e| e.to_string())?;
     let nm = proxy(conn, NM, static_path(NM_PATH), NM)
         .await
         .map_err(|e| e.to_string())?;

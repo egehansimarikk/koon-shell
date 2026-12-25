@@ -30,7 +30,8 @@ pub enum Step {
 
 pub struct Client {
     stream: UnixStream,
-    /// A session was created and not yet started or cancelled.
+    /// greetd may hold a session that was not started or cancelled. It
+    /// refuses to create another one until that is cancelled.
     pending: bool,
 }
 
@@ -42,10 +43,15 @@ impl Client {
         let stream = UnixStream::connect(&path).map_err(|e| format!("{path}: {e}"))?;
         // Generous: PAM may sleep after failures, sssd may be slow.
         let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
-        Ok(Client {
+        Ok(Client::new(stream))
+    }
+
+    fn new(stream: UnixStream) -> Self {
+        Client {
             stream,
-            pending: false,
-        })
+            // A lost connection (or a crashed greeter) leaves its session.
+            pending: true,
+        }
     }
 
     fn request(&mut self, req: Request) -> Result<Response, String> {
@@ -64,8 +70,8 @@ impl Client {
                     error_type,
                     description,
                 } => {
-                    // greetd tears the session down itself after an error.
-                    self.pending = false;
+                    // greetd keeps a failed session until it is cancelled.
+                    self.cancel()?;
                     return Err(match error_type {
                         ErrorType::AuthError => {
                             if description.trim().is_empty() {
@@ -103,7 +109,7 @@ impl Client {
     /// Start logging in `username`, answering the first password prompt
     /// with `password`.
     pub fn begin(&mut self, username: &str, password: String) -> Result<Step, String> {
-        self.cancel();
+        self.cancel()?;
         let response = self.request(Request::CreateSession {
             username: username.to_string(),
         })?;
@@ -146,12 +152,15 @@ impl Client {
         }
     }
 
-    /// Abandon the current login attempt, if any.
-    pub fn cancel(&mut self) {
+    /// Abandon the current login attempt, if any. An error means the
+    /// connection is unusable.
+    pub fn cancel(&mut self) -> Result<(), String> {
         if self.pending {
-            let _ = self.request(Request::CancelSession);
+            // greetd forgets the session whatever it replies.
+            self.request(Request::CancelSession)?;
             self.pending = false;
         }
+        Ok(())
     }
 }
 
@@ -175,6 +184,74 @@ pub fn session_command(session: &koon_core::sessions::Session) -> (Vec<String>, 
 mod tests {
     use super::*;
     use koon_core::sessions::Session;
+
+    /// greetd as the client sees it: a failed session stays configured until
+    /// it is cancelled, even by a later connection (greetd 0.9 and 0.10).
+    fn fake_greetd(mut stream: UnixStream, mut configured: bool) {
+        std::thread::spawn(move || {
+            let error = |error_type, description: &str| Response::Error {
+                error_type,
+                description: description.into(),
+            };
+            while let Ok(request) = Request::read_from(&mut stream) {
+                let response = match request {
+                    Request::CreateSession { .. } if configured => {
+                        error(ErrorType::Error, "a session is already being configured")
+                    }
+                    Request::CreateSession { .. } => {
+                        configured = true;
+                        Response::AuthMessage {
+                            auth_message_type: AuthMessageType::Secret,
+                            auth_message: "Password: ".into(),
+                        }
+                    }
+                    Request::PostAuthMessageResponse { response }
+                        if response.as_deref() == Some("right") =>
+                    {
+                        Response::Success
+                    }
+                    Request::PostAuthMessageResponse { .. } => error(ErrorType::AuthError, ""),
+                    Request::CancelSession => {
+                        configured = false;
+                        Response::Success
+                    }
+                    Request::StartSession { .. } => Response::Success,
+                };
+                if response.write_to(&mut stream).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn client(configured: bool) -> Client {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        fake_greetd(theirs, configured);
+        Client::new(ours)
+    }
+
+    #[test]
+    fn right_password_works_after_wrong_ones() {
+        let mut client = client(false);
+        for _ in 0..2 {
+            assert_eq!(
+                client.begin("koon", "wrong".into()),
+                Err("Authentication failed".into())
+            );
+        }
+        assert!(matches!(
+            client.begin("koon", "right".into()),
+            Ok(Step::Authenticated { .. })
+        ));
+    }
+
+    #[test]
+    fn new_connection_replaces_the_session_a_lost_one_left() {
+        assert!(matches!(
+            client(true).begin("koon", "right".into()),
+            Ok(Step::Authenticated { .. })
+        ));
+    }
 
     #[test]
     fn builds_session_command() {

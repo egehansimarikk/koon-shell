@@ -6,6 +6,7 @@
 //! nested sessions.
 
 use std::path::Path;
+use std::time::Duration;
 
 /// State of the Caps Lock LED; `None` if the machine exposes none.
 pub fn caps_lock_led() -> Option<bool> {
@@ -21,6 +22,18 @@ pub fn caps_lock_led() -> Option<bool> {
         found = Some(found.unwrap_or(false) || lit);
     }
     found
+}
+
+/// How long the LED takes to follow the Caps Lock key.
+pub const CAPS_LED_DELAY: Duration = Duration::from_millis(60);
+
+/// [`caps_lock_led`] after `delay`, off the calling thread.
+pub async fn caps_lock(delay: Duration) -> Option<bool> {
+    tokio::time::sleep(delay).await;
+    tokio::task::spawn_blocking(caps_lock_led)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Infer Caps Lock from a typed character: an uppercase letter without Shift

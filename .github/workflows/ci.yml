@@ -8,7 +8,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # Every binary scripts/install.sh ships; keep in sync with it.
-  BINARIES: koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-welcome koon-settings
+  BINARIES: koon-panel koon-dock koon-launcher koon-notify koon-lock koon-greeter koon-polkit-agent koon-welcome koon-settings
 
 jobs:
   check:
@@ -30,7 +30,6 @@ jobs:
         run: |
           bash -n assets/session/start-koon-desktop scripts/install.sh
           sh -n assets/wayfire/autostart
-          sh -n assets/session/koon-polkit-agent
       - name: Validate INI and TOML
         # Plugin names, options and key codes of wayfire.ini are checked by
         # `cargo test` (keybinds::tests::shipped_config_is_valid); this only
@@ -42,7 +41,7 @@ jobs:
             assets/config/shell.toml assets/greeter/greetd.toml
 
   build:
-    name: Release build (7 binaries)
+    name: Release build (9 binaries)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

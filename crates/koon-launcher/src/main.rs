@@ -5,6 +5,8 @@
 //! * **Search** with fuzzy matching over `Name`, `GenericName`, `Keywords`
 //!   and `Comment`, ranked by launch frecency (most used apps first when
 //!   the query is empty; history in `~/.local/state/koon-shell`).
+//! * **Sections**: the most used apps, all apps, system actions and
+//!   calculator results each sit under a heading.
 //! * **Category tabs** (All, Frequent, Internet, Development, Multimedia,
 //!   System); `Tab` / `Shift+Tab` cycle them.
 //! * **Calculator**: typing an expression (`128 * 4`, `15% of 240`) shows
@@ -13,8 +15,8 @@
 //! * **System actions**: Lock, Log Out, Suspend, Restart, Shut Down.
 //!
 //! ↑/↓, Ctrl+N/Ctrl+P and PageUp/PageDown move the selection (the
-//! highlight glides to it), Enter activates. The card slides in over
-//! 130 ms at full opacity; Esc or a click on the dimmed backdrop closes it
+//! highlight glides to it), Enter activates. The card slides in at full
+//! opacity; Esc or a click on the dimmed backdrop closes it
 //! instantly, together with its surface.
 //! Running `koon-launcher` while it is open closes it, so one keybinding
 //! toggles it.
@@ -32,10 +34,11 @@ use std::time::Instant;
 
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{
-    Space, button, column, container, mouse_area, opaque, row, scrollable, stack, text, text_input,
+    Space, button, column, container, mouse_area, opaque, responsive, row, scrollable, stack, text,
+    text_input,
 };
 use iced::window::Id;
-use iced::{Alignment, Element, Event, Length, Subscription, Task, event};
+use iced::{Alignment, Element, Event, Length, Point, Subscription, Task, event, mouse};
 use iced_layershell::build_pattern::daemon;
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
@@ -46,37 +49,96 @@ use koon_core::dbus::session::{self, SessionAction};
 use koon_core::desktop::{self, DesktopEntry};
 use koon_core::history::{self, History};
 use koon_core::icons::{self, IconHandle, symbolic};
-use koon_core::theme::{self, palette};
-use koon_core::widgets::{SEMIBOLD, truncate};
+use koon_core::theme::{self, metrics, palette};
+use koon_core::widgets::{self, MEDIUM, SEMIBOLD, truncate};
 use koon_core::{calc, ipc};
 
 const IPC_NAME: &str = "launcher";
 /// Set by `--daemon`: stay resident after the launcher closes.
 static DAEMON: AtomicBool = AtomicBool::new(false);
-const ROW_HEIGHT: f32 = 56.0;
-const ROW_SPACING: f32 = 4.0;
-const ICON_SIZE: u16 = 32;
+/// Between the card's edge and everything in it, so that the corners of the
+/// search field and the rows are concentric with the card's (18 = 10 + 8).
+const PAD: f32 = metrics::SPACE_2;
+const GAP: f32 = metrics::SPACE_2;
+const SEARCH_H: f32 = 52.0;
+const TAB_H: f32 = metrics::TARGET_PANEL;
+/// Section heading; with the spacing below it, a grid step of 28 px.
+const HEADER_H: f32 = 24.0;
+const ROW_HEIGHT: f32 = 48.0;
+const ROW_SPACING: f32 = metrics::SPACE_1;
+const FOOTER_H: f32 = 36.0;
+/// Width of the scrollbar, centred in the gap beside the rows.
+const SCROLLBAR: f32 = 4.0;
+/// The rim of the card, which the footer strip stays inside of.
+const RIM: f32 = 1.0;
+const ICON_SIZE: u16 = 28;
+/// The tile an icon sits on.
+const TILE: f32 = 36.0;
+/// Icons drawn by us (actions, commands) on the same tile.
+const GLYPH: f32 = 20.0;
+/// Left edge of the text column: row titles and the search text line up.
+const TEXT_X: f32 = metrics::SPACE_2 + TILE + metrics::SPACE_3;
+/// Accent mark between the selected row's edge and its tile: gap to the
+/// edge, width and height.
+const MARK: (f32, f32, f32) = (2.0, 3.0, 20.0);
+/// Darkness of the backdrop: enough to lift the card off the desktop while
+/// the wallpaper keeps its colours.
+const DIM: f32 = 0.65;
+/// Top edge of the card, as a fraction of the screen height.
+const TOP: f32 = 0.28;
+
+/// Height left for the results in a card of `height`.
+fn list_height(height: f32) -> f32 {
+    let chrome = 2.0 * RIM + PAD + SEARCH_H + GAP + TAB_H + GAP + FOOTER_H;
+    (height - chrome).max(ROW_HEIGHT)
+}
+
+/// Section heading of row `pos`, if one starts there.
+fn header_at(sections: &[Section], pos: usize) -> Option<&'static str> {
+    sections.iter().find(|s| s.0 == pos).map(|s| s.1)
+}
+
+/// Distance of row `pos` from the top of the list: the rows and the
+/// headings above it.
+fn row_y(sections: &[Section], pos: usize) -> f32 {
+    let headers = sections.iter().filter(|s| s.0 <= pos).count();
+    pos as f32 * (ROW_HEIGHT + ROW_SPACING) + headers as f32 * (HEADER_H + ROW_SPACING)
+}
+
+/// Distance of a card of `height` from the top of a screen of `screen`:
+/// [`TOP`], less where it wouldn't fit.
+fn card_top(screen: f32, height: f32) -> f32 {
+    (screen * TOP).min(screen - height - PAD).max(0.0)
+}
 
 /// UI strings.
 mod strings {
-    pub const PLACEHOLDER: &str = "Search apps, calculate, or type > to run a command…";
+    pub const PLACEHOLDER: &str = "Search apps or calculate…";
     pub const NO_RESULTS: &str = "No results";
     pub const COMMAND_HINT: &str = "Type a command after >, e.g. > htop";
-    pub const MODE_APPS: &str = "Apps";
     pub const MODE_CALC: &str = "Calculator";
     pub const MODE_RUN: &str = "Run";
-    pub const CALC_SUBTITLE: &str = "Press Enter to copy the result";
     pub const RUN: &str = "Run";
     pub const RUN_SUBTITLE: &str = "Run the command directly";
     pub const RUN_TERMINAL: &str = "Run in terminal";
     pub const RUN_TERMINAL_SUBTITLE: &str = "Open the terminal and keep the output";
     pub const BADGE_COMMAND: &str = "Command";
-    pub const BADGE_APP: &str = "Application";
     pub const NAVIGATE: &str = "Navigate";
     pub const OPEN: &str = "Open";
+    pub const COPY: &str = "Copy";
     pub const CATEGORY: &str = "Category";
     pub const CLOSE: &str = "Close";
-    pub const RESULTS: &str = "results";
+    pub const RUN_COMMAND: &str = "Run a command";
+    pub const KEY_ARROWS: &str = "↑↓";
+    pub const KEY_ENTER: &str = "↵";
+    pub const KEY_TAB: &str = "Tab";
+    pub const KEY_ESC: &str = "Esc";
+    pub const KEY_RUN: &str = ">";
+
+    pub const SECTION_FREQUENT: &str = "Frequent";
+    pub const SECTION_ALL: &str = "All apps";
+    pub const SECTION_APPS: &str = "Apps";
+    pub const SECTION_ACTIONS: &str = "Actions";
 
     pub const TAB_ALL: &str = "All";
     pub const TAB_FREQUENT: &str = "Frequent";
@@ -342,11 +404,28 @@ enum Item {
     App(usize),
 }
 
+impl Item {
+    /// What Enter does with it.
+    fn verb(&self) -> &'static str {
+        match self {
+            Item::Calc { .. } => strings::COPY,
+            Item::Command { .. } | Item::Action(_) => strings::RUN,
+            Item::App(_) => strings::OPEN,
+        }
+    }
+}
+
+/// First row and heading of a section of the results.
+type Section = (usize, &'static str);
+
 #[to_layer_message(multi)]
 #[derive(Debug, Clone)]
 enum Message {
-    /// Application directories changed: freshly parsed entries.
-    Entries(u64, Vec<DesktopEntry>),
+    /// Application directories changed: freshly parsed entries and their
+    /// icons.
+    Entries(u64, Vec<DesktopEntry>, HashMap<usize, IconHandle>),
+    /// Icons of the entries loaded at start.
+    Icons(HashMap<usize, IconHandle>),
     /// The launcher's surface was destroyed by the compositor.
     SurfaceClosed(Id),
     /// `org.koon.Shell.ReloadConfig`.
@@ -359,6 +438,8 @@ enum Message {
     Clear,
     Move(isize),
     Hover(usize),
+    /// The pointer is at this position.
+    Pointer(Point),
     Activate,
     Pick(usize),
     SelectTab(Tab),
@@ -378,10 +459,12 @@ struct Launcher {
     query: String,
     tab: Tab,
     items: Vec<Item>,
+    /// Sections `items` falls into, in order.
+    sections: Vec<Section>,
     /// Position within `items`.
     selected: usize,
     icons: HashMap<usize, IconHandle>,
-    /// Opening slide of the card (130 ms ease-out, never translucent).
+    /// Opening slide of the card (never translucent).
     enter: Entrance,
     /// Y offset of the selection highlight inside the list.
     highlight: Tween,
@@ -397,6 +480,14 @@ struct Launcher {
     surface: Option<Id>,
     /// [`desktop::apps_stamp`] of the loaded `entries`.
     stamp: u64,
+    /// [`Launcher::stamp`] at start.
+    first_stamp: u64,
+    /// Where the pointer was last seen, and the row under it.
+    pointer: Option<Point>,
+    hovered: Option<usize>,
+    /// The pointer moved since the launcher opened or a key was used. Rows
+    /// that merely appear or scroll under a resting pointer aren't selected.
+    pointing: bool,
     /// Frames left in which to re-focus the search box after opening (the
     /// surface does not exist yet when the open task runs).
     focus_frames: u8,
@@ -409,7 +500,8 @@ impl Launcher {
         koon_core::accent::init();
         let mut tabs = [Tween::ease_out(0.0); 6];
         tabs[0].snap(1.0);
-        let list_height = config.launcher.height as f32 - 190.0;
+        let list_height = list_height(config.launcher.height as f32);
+        let stamp = desktop::apps_stamp();
         let mut launcher = Launcher {
             entries: desktop::load_all(),
             history: History::load(),
@@ -417,6 +509,7 @@ impl Launcher {
             query: String::new(),
             tab: Tab::All,
             items: Vec::new(),
+            sections: Vec::new(),
             selected: 0,
             icons: HashMap::new(),
             enter: Entrance::new(),
@@ -426,13 +519,27 @@ impl Launcher {
             scroll_y: 0.0,
             list_height,
             surface: None,
-            stamp: desktop::apps_stamp(),
+            stamp,
+            first_stamp: stamp,
+            pointer: None,
+            hovered: None,
+            pointing: false,
             focus_frames: 0,
         };
         launcher.rebuild();
-        // A daemon waits hidden; a one-shot launcher opens straight away.
+        // A daemon waits hidden and looks up every icon meanwhile, so
+        // typing never waits for the icon theme; a one-shot launcher opens
+        // straight away.
         let open = if DAEMON.load(Ordering::Relaxed) {
-            Task::none()
+            let entries = launcher.entries.clone();
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || load_icons(&entries))
+                        .await
+                        .unwrap_or_default()
+                },
+                Message::Icons,
+            )
         } else {
             launcher.show()
         };
@@ -451,24 +558,31 @@ impl Launcher {
             t.snap(if i == 0 { 1.0 } else { 0.0 });
         }
         self.scroll_y = 0.0;
+        self.pointer = None;
+        self.hovered = None;
+        self.pointing = false;
         self.enter.start();
         self.focus_frames = 3;
         self.rebuild();
-        self.highlight.snap(0.0);
+        self.highlight.snap(self.row_y(0));
 
         let known = self.stamp;
         let refresh = Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
                     let stamp = desktop::apps_stamp();
-                    (stamp != known).then(|| (stamp, desktop::load_all()))
+                    (stamp != known).then(|| {
+                        let entries = desktop::load_all();
+                        let icons = load_icons(&entries);
+                        (stamp, entries, icons)
+                    })
                 })
                 .await
                 .ok()
                 .flatten()
             },
             |loaded| match loaded {
-                Some((stamp, entries)) => Message::Entries(stamp, entries),
+                Some((stamp, entries, icons)) => Message::Entries(stamp, entries, icons),
                 None => Message::Done(Ok(())),
             },
         );
@@ -506,6 +620,9 @@ impl Launcher {
                     Key::Character("p") if modifiers.control() => Some(Message::Move(-1)),
                     _ => None,
                 }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                Some(Message::Pointer(position))
             }
             _ => None,
         });
@@ -592,24 +709,68 @@ impl Launcher {
             }
         }
         self.items = items;
+        self.sections = self.find_sections(raw.is_empty());
+        self.pointing = false;
         self.selected = 0;
-        self.highlight.set(0.0);
+        self.highlight.set(self.row_y(0));
     }
 
-    fn row_y(pos: usize) -> f32 {
-        pos as f32 * (ROW_HEIGHT + ROW_SPACING)
+    /// Headings of `items`: one wherever the kind of row changes. Without a
+    /// query the ranking puts the used apps first, so they get their own.
+    fn find_sections(&self, idle: bool) -> Vec<Section> {
+        let now = history::now_secs();
+        let mut sections: Vec<Section> = Vec::new();
+        for (pos, item) in self.items.iter().enumerate() {
+            let label = match item {
+                Item::Calc { .. } => strings::MODE_CALC,
+                Item::Command { .. } => strings::BADGE_COMMAND,
+                Item::Action(_) => strings::SECTION_ACTIONS,
+                Item::App(_) if !idle => strings::SECTION_APPS,
+                Item::App(i) if self.history.score(&self.entries[*i].id, now) > 0.0 => {
+                    strings::SECTION_FREQUENT
+                }
+                Item::App(_) if self.tab == Tab::All => strings::SECTION_ALL,
+                Item::App(_) => self.tab.label(),
+            };
+            if sections.last().is_none_or(|s| s.1 != label) {
+                sections.push((pos, label));
+            }
+        }
+        sections
+    }
+
+    fn row_y(&self, pos: usize) -> f32 {
+        row_y(&self.sections, pos)
     }
 
     fn select(&mut self, pos: usize) -> Task<Message> {
         self.selected = pos;
-        self.highlight.set(Self::row_y(pos));
+        self.highlight.set(self.row_y(pos));
         self.ensure_visible()
     }
 
-    /// Scroll just enough to keep the selected row in view.
+    /// Select the row under the pointer, if the pointer is in use.
+    fn follow_pointer(&mut self) {
+        if let Some(pos) = self.hovered
+            && self.pointing
+            && pos < self.items.len()
+            && pos != self.selected
+        {
+            self.selected = pos;
+            self.highlight.set(self.row_y(pos));
+        }
+    }
+
+    /// Scroll just enough to keep the selected row in view and clear of the
+    /// footer, with the heading
+    /// above it if it is the first of its section.
     fn ensure_visible(&mut self) -> Task<Message> {
-        let top = Self::row_y(self.selected);
-        let bottom = top + ROW_HEIGHT;
+        let row = self.row_y(self.selected);
+        let bottom = row + ROW_HEIGHT + PAD;
+        let top = match header_at(&self.sections, self.selected) {
+            Some(_) => row - HEADER_H - ROW_SPACING,
+            None => row - ROW_SPACING,
+        };
         let view = self.list_height.max(ROW_HEIGHT);
         let y = if top < self.scroll_y {
             top
@@ -640,6 +801,7 @@ impl Launcher {
                     | Message::Clear
                     | Message::Move(_)
                     | Message::Hover(_)
+                    | Message::Pointer(_)
                     | Message::Activate
                     | Message::Pick(_)
                     | Message::SelectTab(_)
@@ -650,16 +812,24 @@ impl Launcher {
             return Task::none();
         }
         match message {
-            Message::Entries(stamp, entries) => {
+            Message::Entries(stamp, entries, icons) => {
                 self.stamp = stamp;
                 self.entries = entries;
                 // Indices changed: resolved icons are keyed by them.
-                self.icons.clear();
+                self.icons = icons;
                 self.rebuild();
+                Task::none()
+            }
+            Message::Icons(icons) => {
+                // Not if the entries were reloaded in the meantime.
+                if self.stamp == self.first_stamp {
+                    self.icons = icons;
+                }
                 Task::none()
             }
             Message::ReloadConfig => {
                 self.config = Config::load();
+                self.list_height = list_height(self.config.launcher.height as f32);
                 theme::apply(&self.config.appearance);
                 Task::none()
             }
@@ -694,14 +864,24 @@ impl Launcher {
                 if self.items.is_empty() {
                     return Task::none();
                 }
+                self.pointing = false;
                 let last = self.items.len() as isize - 1;
                 let pos = (self.selected as isize + delta).clamp(0, last) as usize;
                 self.select(pos)
             }
             Message::Hover(pos) => {
-                if pos < self.items.len() && pos != self.selected {
-                    self.selected = pos;
-                    self.highlight.set(Self::row_y(pos));
+                self.hovered = Some(pos);
+                self.follow_pointer();
+                Task::none()
+            }
+            Message::Pointer(position) => {
+                let moved = self
+                    .pointer
+                    .replace(position)
+                    .is_some_and(|p| p != position);
+                if moved && !self.pointing {
+                    self.pointing = true;
+                    self.follow_pointer();
                 }
                 Task::none()
             }
@@ -846,48 +1026,46 @@ impl Launcher {
         if self.surface != Some(id) {
             return Space::new().into();
         }
-        let width = self.config.launcher.width as f32;
-        let height = self.config.launcher.height as f32;
-
-        let card = container(
-            column![
-                self.search_bar(),
-                self.tab_bar(),
-                self.result_list(),
-                self.status_bar()
-            ]
-            .spacing(12)
-            .padding(16),
-        )
-        .width(Length::Fixed(width))
-        .height(Length::Fixed(height))
-        .style(theme::glass_card);
-        // Opening: a short slide and scale at full opacity (a translucent
-        // first or last frame of a full-screen overlay reads as ghosting).
-        // Closing has no animation: the card vanishes with its surface.
-        let card = self.enter.view(opaque(card), (0.5, 0.5), 10.0);
-
         let backdrop = mouse_area(
             container(Space::new())
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .style(theme::dim_backdrop(1.0)),
+                .style(theme::dim_backdrop(DIM)),
         )
         .on_press(Message::Close);
-
-        stack![backdrop, container(card).center(Length::Fill)].into()
+        stack![backdrop, responsive(|screen| self.card(screen.height))].into()
     }
 
-    fn mode_label(&self) -> &'static str {
-        let q = self.query.trim();
-        if q.starts_with('>') {
-            strings::MODE_RUN
+    /// The card, placed on a screen of `screen` px height.
+    fn card(&self, screen: f32) -> Element<'_, Message> {
+        let width = self.config.launcher.width as f32;
+        let height = self.config.launcher.height as f32;
+        let head = column![self.search_bar(), self.tab_bar()]
+            .spacing(GAP)
+            .padding(PAD);
+        let card = container(column![head, self.result_list(), self.status_bar()])
+            .padding(RIM)
+            .width(Length::Fixed(width))
+            .height(Length::Fixed(height))
+            .style(theme::shell_card);
+        let card = opaque(widgets::glass(card, theme::launcher_shadow));
+        // Opening: a short slide and scale at full opacity (a translucent
+        // first or last frame of a full-screen overlay reads as ghosting).
+        // Closing has no animation: the card vanishes with its surface.
+        container(self.enter.view(card, (0.5, 0.0), -8.0))
+            .center_x(Length::Fill)
+            .padding(iced::padding::top(card_top(screen, height)))
+            .into()
+    }
+
+    /// What Enter does while the query is not an app search.
+    fn mode_label(&self) -> Option<&'static str> {
+        if self.query.trim().starts_with('>') {
+            Some(strings::MODE_RUN)
         } else if matches!(self.items.first(), Some(Item::Calc { .. })) {
-            strings::MODE_CALC
-        } else if self.tab == Tab::All {
-            strings::MODE_APPS
+            Some(strings::MODE_CALC)
         } else {
-            self.tab.label()
+            None
         }
     }
 
@@ -895,54 +1073,69 @@ impl Launcher {
         let input = text_input(strings::PLACEHOLDER, &self.query)
             .id(search_id())
             .on_input(Message::Query)
-            .padding([10, 4])
-            .size(18)
-            .style(theme::launcher_search);
+            .padding(0)
+            .size(metrics::FONT_XL)
+            .style(theme::launcher_input);
 
-        let badge = container(
-            text(self.mode_label())
-                .size(11)
-                .font(SEMIBOLD)
-                .color(palette::accent()),
-        )
-        .padding([3, 10])
-        .style(theme::badge);
-
-        let mut bar = row![
-            icons::symbolic(symbolic::SEARCH, 20.0, palette::accent()),
-            input,
-            badge
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-        if !self.query.is_empty() {
+        // The icon is centred above the tiles, the text above the titles.
+        let icon = container(icons::symbolic(symbolic::SEARCH, 20.0, palette::accent()))
+            .width(Length::Fixed(TEXT_X))
+            .padding(iced::padding::left(metrics::SPACE_4));
+        let mut bar = row![icon, input].align_y(Alignment::Center);
+        if let Some(mode) = self.mode_label() {
             bar = bar.push(
-                button(icons::symbolic(symbolic::CLOSE, 12.0, palette::TEXT_MUTED))
-                    .padding(7)
-                    .style(theme::round_button)
-                    .on_press(Message::Clear),
+                container(
+                    text(mode)
+                        .size(metrics::FONT_XS)
+                        .font(SEMIBOLD)
+                        .color(palette::accent()),
+                )
+                .padding([3.0, metrics::SPACE_2])
+                .style(theme::badge),
+            );
+        }
+        if !self.query.is_empty() {
+            bar = bar.push(Space::new().width(Length::Fixed(metrics::SPACE_2)));
+            bar = bar.push(
+                button(
+                    container(icons::symbolic(
+                        symbolic::CLOSE,
+                        12.0,
+                        palette::TEXT_SECONDARY,
+                    ))
+                    .center(Length::Fill),
+                )
+                .width(Length::Fixed(metrics::TARGET_PANEL))
+                .height(Length::Fixed(metrics::TARGET_PANEL))
+                .padding(0)
+                .style(theme::round_button)
+                .on_press(Message::Clear),
             );
         }
 
-        // The field always has keyboard focus here, so it always glows.
         container(bar)
-            .padding([2, 12])
-            .style(theme::focus_glow(1.0, false))
+            .center_y(Length::Fixed(SEARCH_H))
+            .padding(iced::padding::right(metrics::SPACE_3))
+            .style(theme::launcher_search)
             .into()
     }
 
     fn tab_bar(&self) -> Element<'_, Message> {
-        let mut tabs = row![].spacing(6).align_y(Alignment::Center);
+        let mut tabs = row![].spacing(metrics::SPACE_1).align_y(Alignment::Center);
         for tab in Tab::ALL {
             let t = self.tabs[tab.index()].value();
             tabs = tabs.push(
                 button(
-                    text(tab.label())
-                        .size(12)
-                        .font(SEMIBOLD)
-                        .color(anim::lerp_color(palette::TEXT_MUTED, palette::accent(), t)),
+                    container(
+                        text(tab.label())
+                            .size(metrics::FONT_SM)
+                            .font(MEDIUM)
+                            .color(anim::lerp_color(palette::TEXT_SECONDARY, palette::TEXT, t)),
+                    )
+                    .center_y(Length::Fill),
                 )
-                .padding([5, 12])
+                .height(Length::Fixed(TAB_H))
+                .padding([0.0, metrics::SPACE_3])
                 .style(theme::tab_pill(t))
                 .on_press(Message::SelectTab(tab)),
             );
@@ -957,23 +1150,30 @@ impl Launcher {
             } else {
                 strings::NO_RESULTS
             };
-            return container(text(hint).color(palette::TEXT_DIM))
+            return container(text(hint).size(metrics::FONT_MD).color(palette::TEXT_MUTED))
                 .center(Length::Fill)
                 .into();
         }
 
         let mut rows = column![].spacing(ROW_SPACING);
         for (pos, item) in self.items.iter().enumerate() {
+            if let Some(label) = header_at(&self.sections, pos) {
+                rows = rows.push(section_header(label));
+            }
             rows = rows.push(self.result_row(pos, item));
         }
 
-        let n = self.items.len() as f32;
-        let total = n * ROW_HEIGHT + (n - 1.0).max(0.0) * ROW_SPACING;
+        let total = self.row_y(self.items.len() - 1) + ROW_HEIGHT;
+        let mark = container(Space::new())
+            .width(Length::Fixed(MARK.1))
+            .height(Length::Fixed(MARK.2))
+            .style(theme::selection_edge);
         let highlight = column![
             Space::new().height(Length::Fixed(self.highlight.value().max(0.0))),
-            container(Space::new())
+            container(mark)
                 .width(Length::Fill)
-                .height(Length::Fixed(ROW_HEIGHT))
+                .center_y(Length::Fixed(ROW_HEIGHT))
+                .padding(iced::padding::left(MARK.0))
                 .style(theme::selection_highlight),
         ];
         let list = stack![
@@ -984,7 +1184,14 @@ impl Launcher {
             rows,
         ];
 
-        scrollable(container(list).padding(iced::padding::right(6)))
+        // The scrollbar gets the gap between the rows and the card's edge.
+        scrollable(container(list).padding(iced::padding::horizontal(PAD).bottom(PAD)))
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new()
+                    .width(SCROLLBAR)
+                    .scroller_width(SCROLLBAR)
+                    .margin((PAD - SCROLLBAR) / 2.0),
+            ))
             .id(list_id())
             .height(Length::Fill)
             .on_scroll(Message::Scrolled)
@@ -994,155 +1201,198 @@ impl Launcher {
 
     fn result_row<'a>(&'a self, pos: usize, item: &'a Item) -> Element<'a, Message> {
         let selected = pos == self.selected;
-        let icon_box = |el: Element<'a, Message>| {
-            container(el).center(Length::Fixed(f32::from(ICON_SIZE) + 4.0))
+        let app_tile = |el: Element<'a, Message>| {
+            container(el)
+                .center(Length::Fixed(TILE))
+                .style(theme::app_tile)
         };
-        let (icon, title, subtitle, badge): (Element<'a, Message>, String, String, &str) =
-            match item {
-                Item::App(idx) => {
-                    let entry = &self.entries[*idx];
-                    let icon = self
-                        .icons
-                        .get(idx)
-                        .map(|h| h.view(f32::from(ICON_SIZE)))
-                        .unwrap_or_else(|| {
-                            icons::symbolic(
-                                symbolic::APP_FALLBACK,
-                                f32::from(ICON_SIZE),
-                                palette::TEXT_MUTED,
-                            )
-                        });
-                    let subtitle = entry
-                        .comment
-                        .as_deref()
-                        .or(entry.generic_name.as_deref())
-                        .unwrap_or("");
-                    let badge = Tab::ALL[2..]
-                        .iter()
-                        .find(|t| entry.has_category(t.categories()))
-                        .map_or(strings::BADGE_APP, |t| t.label());
-                    (icon, entry.name.clone(), subtitle.to_string(), badge)
-                }
-                Item::Calc { expr, value } => (
-                    container(text("=").size(22).font(SEMIBOLD).color(palette::accent()))
-                        .center(Length::Fixed(f32::from(ICON_SIZE)))
-                        .into(),
-                    value.clone(),
-                    format!("{expr} · {}", strings::CALC_SUBTITLE),
-                    strings::MODE_CALC,
-                ),
-                Item::Command { cmd, terminal } => {
-                    let (label, sub) = if *terminal {
-                        (strings::RUN_TERMINAL, strings::RUN_TERMINAL_SUBTITLE)
-                    } else {
-                        (strings::RUN, strings::RUN_SUBTITLE)
-                    };
-                    (
+        let glyph_tile = |icon, color| {
+            container(icons::symbolic(icon, GLYPH, color))
+                .center(Length::Fixed(TILE))
+                .style(theme::action_tile(color))
+        };
+        let (tile, title, subtitle): (_, String, String) = match item {
+            Item::App(idx) => {
+                let entry = &self.entries[*idx];
+                let icon = self
+                    .icons
+                    .get(idx)
+                    .map(|h| h.view(f32::from(ICON_SIZE)))
+                    .unwrap_or_else(|| {
                         icons::symbolic(
-                            if *terminal {
-                                symbolic::KEYBOARD
-                            } else {
-                                symbolic::ARROW_RIGHT
-                            },
-                            22.0,
-                            palette::accent(),
-                        ),
-                        format!("{label}: {cmd}"),
-                        sub.to_string(),
-                        strings::BADGE_COMMAND,
-                    )
-                }
-                Item::Action(action) => {
-                    let (label, sub, icon) = action_info(*action);
-                    let color = if matches!(action, SessionAction::PowerOff | SessionAction::Reboot)
-                    {
-                        palette::DANGER
-                    } else {
-                        palette::TEXT
-                    };
-                    (
-                        icons::symbolic(icon, 22.0, color),
-                        label.to_string(),
-                        sub.to_string(),
-                        strings::TAB_SYSTEM,
-                    )
-                }
-            };
+                            symbolic::APP_FALLBACK,
+                            f32::from(ICON_SIZE),
+                            palette::TEXT_SECONDARY,
+                        )
+                    });
+                let category = || {
+                    let tab = |t: &&Tab| entry.has_category(t.categories());
+                    Tab::ALL[2..].iter().find(tab).map(|t| t.label())
+                };
+                // What it is, or at least which kind of app.
+                let subtitle = entry
+                    .comment
+                    .as_deref()
+                    .or(entry.generic_name.as_deref())
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(category)
+                    .unwrap_or("");
+                (app_tile(icon), entry.name.clone(), subtitle.to_string())
+            }
+            Item::Calc { expr, value } => (
+                container(
+                    text("=")
+                        .size(metrics::FONT_XL)
+                        .font(SEMIBOLD)
+                        .color(palette::accent()),
+                )
+                .center(Length::Fixed(TILE))
+                .style(theme::action_tile(palette::accent())),
+                value.clone(),
+                expr.clone(),
+            ),
+            Item::Command { cmd, terminal } => {
+                let (label, sub) = if *terminal {
+                    (strings::RUN_TERMINAL, strings::RUN_TERMINAL_SUBTITLE)
+                } else {
+                    (strings::RUN, strings::RUN_SUBTITLE)
+                };
+                (
+                    glyph_tile(
+                        if *terminal {
+                            symbolic::KEYBOARD
+                        } else {
+                            symbolic::ARROW_RIGHT
+                        },
+                        palette::accent(),
+                    ),
+                    format!("{label}: {cmd}"),
+                    sub.to_string(),
+                )
+            }
+            Item::Action(action) => {
+                let (label, sub, icon) = action_info(*action);
+                let color = if matches!(action, SessionAction::PowerOff | SessionAction::Reboot) {
+                    palette::DANGER
+                } else {
+                    palette::TEXT
+                };
+                (glyph_tile(icon, color), label.to_string(), sub.to_string())
+            }
+        };
 
-        let labels = column![
+        let mut labels = column![
             text(truncate(&title, 60))
-                .size(15)
+                .size(metrics::FONT_MD)
                 .font(SEMIBOLD)
                 .color(palette::TEXT)
-                .wrapping(text::Wrapping::None),
-            text(truncate(&subtitle, 80))
-                .size(12)
-                .color(palette::TEXT_MUTED)
-                .wrapping(text::Wrapping::None),
+                .wrapping(text::Wrapping::None)
         ]
-        .spacing(2)
-        .width(Length::Fill);
-
-        let trailing: Element<'a, Message> = if selected {
-            kbd("Enter")
-        } else {
-            container(text(badge).size(11).color(palette::TEXT_DIM))
-                .padding([3, 9])
-                .style(theme::pill)
-                .into()
-        };
-
-        let row = button(
-            row![icon_box(icon), labels, trailing]
-                .spacing(12)
-                .align_y(Alignment::Center),
-        )
+        .spacing(1)
         .width(Length::Fill)
-        .height(Length::Fixed(ROW_HEIGHT))
-        .padding([6, 12])
-        .style(theme::result_row)
-        .on_press(Message::Pick(pos));
+        .clip(true);
+        // Without a comment the name is centred on its own.
+        if !subtitle.is_empty() {
+            labels = labels.push(
+                text(truncate(&subtitle, 80))
+                    .size(metrics::FONT_SM)
+                    .color(if selected {
+                        palette::TEXT_GLASS
+                    } else {
+                        palette::TEXT_SECONDARY
+                    })
+                    .wrapping(text::Wrapping::None),
+            );
+        }
+
+        let mut content = row![tile, labels]
+            .spacing(metrics::SPACE_3)
+            .align_y(Alignment::Center);
+        if selected {
+            content = content.push(
+                row![label(item.verb()), kbd(strings::KEY_ENTER)]
+                    .spacing(metrics::SPACE_2)
+                    .align_y(Alignment::Center),
+            );
+        }
+
+        let row = button(container(content).center_y(Length::Fill))
+            .width(Length::Fill)
+            .height(Length::Fixed(ROW_HEIGHT))
+            .padding(iced::Padding {
+                left: metrics::SPACE_2,
+                right: metrics::SPACE_3,
+                ..iced::Padding::ZERO
+            })
+            .style(theme::result_row)
+            .on_press(Message::Pick(pos));
 
         mouse_area(row).on_enter(Message::Hover(pos)).into()
     }
 
     fn status_bar(&self) -> Element<'_, Message> {
-        let hint = |keys: &[&'static str], label: &'static str| {
-            let mut r = row![].spacing(4).align_y(Alignment::Center);
-            for k in keys {
-                r = r.push(kbd(k));
-            }
-            r.push(text(label).size(11).color(palette::TEXT_DIM))
-        };
-        let count = text(format!("{} {}", self.items.len(), strings::RESULTS))
-            .size(11)
-            .color(palette::TEXT_DIM);
-        container(
+        let line = Space::new().width(Length::Fill).height(Length::Fixed(1.0));
+        let hints = container(
             row![
-                hint(&["↑↓"], strings::NAVIGATE),
-                hint(&["Enter"], strings::OPEN),
-                hint(&["Tab"], strings::CATEGORY),
-                hint(&["Esc"], strings::CLOSE),
+                hint(strings::KEY_ARROWS, strings::NAVIGATE),
+                hint(strings::KEY_ENTER, strings::OPEN),
+                hint(strings::KEY_TAB, strings::CATEGORY),
+                hint(strings::KEY_ESC, strings::CLOSE),
                 Space::new().width(Length::Fill),
-                count,
+                hint(strings::KEY_RUN, strings::RUN_COMMAND),
             ]
-            .spacing(14)
+            .spacing(metrics::SPACE_4)
             .align_y(Alignment::Center),
         )
-        .padding(iced::padding::top(8))
-        .into()
+        .center_y(Length::Fixed(FOOTER_H))
+        .padding([0.0, metrics::SPACE_3])
+        .style(theme::launcher_footer);
+        stack![hints, container(line).style(theme::divider)].into()
     }
+}
+
+fn load_icons(entries: &[DesktopEntry]) -> HashMap<usize, IconHandle> {
+    let icon = |e: &DesktopEntry| IconHandle::from_icon_name(e.icon.as_deref(), ICON_SIZE);
+    entries.iter().map(icon).enumerate().collect()
+}
+
+/// Heading above the first row of a section.
+fn section_header(label: &str) -> Element<'_, Message> {
+    container(
+        text(label)
+            .size(metrics::FONT_XS)
+            .font(SEMIBOLD)
+            .color(palette::TEXT_SECONDARY),
+    )
+    .align_bottom(Length::Fixed(HEADER_H))
+    .padding([metrics::SPACE_1, metrics::SPACE_2])
+    .into()
+}
+
+/// A key and what it does.
+fn hint<'a>(key: &'a str, label: &'a str) -> iced::widget::Row<'a, Message> {
+    row![kbd(key), self::label(label)]
+        .spacing(metrics::SPACE_2)
+        .align_y(Alignment::Center)
+}
+
+/// Quiet text beside a key.
+fn label(label: &str) -> iced::widget::Text<'_> {
+    text(label)
+        .size(metrics::FONT_XS)
+        .font(MEDIUM)
+        .color(palette::TEXT_SECONDARY)
 }
 
 /// A keyboard-key chip.
 fn kbd(label: &str) -> Element<'_, Message> {
     container(
         text(label)
-            .size(10)
-            .font(SEMIBOLD)
-            .color(palette::TEXT_MUTED),
+            .size(metrics::FONT_XS)
+            .font(MEDIUM)
+            .color(palette::TEXT),
     )
-    .padding([1, 6])
+    .padding([1.0, 6.0])
     .style(theme::kbd)
     .into()
 }
@@ -1159,6 +1409,40 @@ mod tests {
         assert!(!action_matches(label, words, "firefox"));
         let (_, label, _, words) = ACTIONS[0];
         assert!(action_matches(label, words, "lock"));
+    }
+
+    #[test]
+    fn card_sits_at_28_percent_and_stays_on_screen() {
+        assert_eq!(card_top(1080.0, 480.0), 1080.0 * TOP);
+        // Small screens: keep a margin below, then give up the top.
+        assert_eq!(card_top(600.0, 480.0), 600.0 - 480.0 - PAD);
+        assert_eq!(card_top(480.0, 480.0), 0.0);
+    }
+
+    #[test]
+    fn six_rows_and_a_heading_fit_the_default_card() {
+        let one = [(0, "")];
+        assert!(list_height(480.0) >= row_y(&one, 5) + ROW_HEIGHT);
+    }
+
+    #[test]
+    fn headings_push_the_rows_below_them_down() {
+        let step = ROW_HEIGHT + ROW_SPACING;
+        let header = HEADER_H + ROW_SPACING;
+        let sections = [(0, "a"), (2, "b")];
+        assert_eq!(row_y(&sections, 0), header);
+        assert_eq!(row_y(&sections, 1), header + step);
+        assert_eq!(row_y(&sections, 2), 2.0 * header + 2.0 * step);
+        assert_eq!(header_at(&sections, 2), Some("b"));
+        assert_eq!(header_at(&sections, 1), None);
+    }
+
+    #[test]
+    fn search_text_lines_up_with_the_titles() {
+        // Both are inset by PAD; the tile and its gaps make up the rest.
+        assert_eq!(TEXT_X, 56.0);
+        // The icon is centred above the tiles.
+        assert_eq!(metrics::SPACE_4 + 10.0, metrics::SPACE_2 + TILE / 2.0);
     }
 
     #[test]

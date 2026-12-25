@@ -29,7 +29,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ),
         buffer(s.quantum),
     ]
-    .spacing(16)
+    .spacing(metrics::SPACE_4)
     .into()
 }
 
@@ -40,15 +40,13 @@ fn device_card<'a>(
     volume: Option<Volume>,
     devices: &'a [Sink],
 ) -> Element<'a, Message> {
-    let mut col = column![].spacing(12);
+    let mut col = column![].spacing(metrics::SPACE_3);
     if let Some(v) = volume {
         col = col
             .push(level_slider(strings::SOUND_VOLUME.get(), level, v.percent))
-            .push(widgets::switch_row(
-                strings::MUTED.get(),
-                v.muted,
-                move |_| Message::System(M::Mute(level)),
-            ));
+            .push(switch(strings::MUTED.get(), v.muted, move |_| {
+                Message::System(M::Mute(level))
+            }));
     }
     if devices.is_empty() {
         col = col.push(hint(none));
@@ -84,7 +82,7 @@ fn buffer<'a>(quantum: Option<Option<u32>>) -> Element<'a, Message> {
             None
         ),
     ]
-    .spacing(6);
+    .spacing(metrics::SPACE_2);
     for quantum in QUANTA {
         let text = match quantum {
             256 => strings::BUFFER_256,

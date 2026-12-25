@@ -23,20 +23,21 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::{Space, button, checkbox, column, container, row, scrollable, svg, text};
+use iced::widget::{Space, checkbox, column, container, mouse_area, row, scrollable, svg, text};
 use iced::window;
 use iced::{Alignment, Element, Font, Length, Size, Subscription, Task};
 use koon_core::config::Config;
 use koon_core::icons::{self, symbolic};
 use koon_core::setup;
-use koon_core::theme::{self, palette};
-use koon_core::widgets::{LIGHT, SEMIBOLD};
+use koon_core::theme::{self, metrics, palette};
+use koon_core::widgets::{self, MEDIUM, SEMIBOLD, accent_button, choice, sized_button};
 use koon_core::{ipc, launch};
 
 const IPC_NAME: &str = "welcome";
 const APP_ID: &str = "koon-welcome";
 const WIDTH: f32 = 820.0;
-const HEIGHT: f32 = 600.0;
+/// The least that shows every page without scrolling.
+const HEIGHT: f32 = 568.0;
 const SECURE_BOOT_COMMAND: &str = "ujust enroll-secure-boot-key";
 const FLATHUB_URL: &str = "https://flathub.org";
 /// Software centres tried in order for "Open software centre".
@@ -337,14 +338,14 @@ impl Welcome {
             Page::System => self.system_page(),
         };
         let card = container(page)
-            .padding(22)
+            .padding(metrics::SPACE_4)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::section);
+            .style(theme::popover_card);
 
         column![header(), self.tabs(), card, self.footer()]
-            .spacing(18)
-            .padding(28)
+            .spacing(metrics::SPACE_4)
+            .padding(metrics::SPACE_6)
             .into()
     }
 
@@ -354,46 +355,51 @@ impl Welcome {
             let color = if selected {
                 palette::TEXT
             } else {
-                palette::TEXT_MUTED
+                palette::TEXT_SECONDARY
             };
-            button(
+            sized_button(
                 row![
                     icons::symbolic(page.icon(), 16.0, color),
-                    text(page.label()).color(color)
+                    text(page.label()).size(metrics::FONT_MD).color(color)
                 ]
-                .spacing(8)
+                .spacing(metrics::SPACE_2)
                 .align_y(Alignment::Center),
             )
-            .padding([8, 14])
             .style(theme::list_row(selected))
             .on_press(Message::Page(page))
             .into()
         });
-        row(tabs).spacing(6).into()
+        row(tabs).spacing(metrics::SPACE_2).into()
     }
 
     fn footer(&self) -> Element<'_, Message> {
         let last = self.page.index() + 1 == Page::ALL.len();
-        let back = button(text(strings::BACK))
-            .padding([8, 16])
+        let back = sized_button(text(strings::BACK).size(metrics::FONT_MD))
+            .padding([0.0, metrics::SPACE_4])
             .style(theme::ghost_button)
             .on_press_maybe((self.page.index() > 0).then_some(Message::Back));
-        let next = button(text(if last { strings::FINISH } else { strings::NEXT }).font(SEMIBOLD))
-            .padding([8, 18])
-            .style(theme::accent_button)
-            .on_press(Message::Next);
-        row![
-            checkbox(self.show_at_startup)
-                .label(strings::SHOW_AT_STARTUP)
-                .style(theme::checkbox)
-                .on_toggle(Message::ShowAtStartup),
-            Space::new().width(Length::Fill),
-            back,
-            next,
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .into()
+        let next = primary(
+            if last { strings::FINISH } else { strings::NEXT },
+            Some(Message::Next),
+        );
+        // As high as the buttons, all of it clickable.
+        let startup = mouse_area(
+            container(
+                checkbox(self.show_at_startup)
+                    .label(strings::SHOW_AT_STARTUP)
+                    .size(16)
+                    .text_size(metrics::FONT_MD)
+                    .spacing(metrics::SPACE_2)
+                    .style(theme::checkbox)
+                    .on_toggle(Message::ShowAtStartup),
+            )
+            .center_y(Length::Fixed(metrics::TARGET)),
+        )
+        .on_press(Message::ShowAtStartup(!self.show_at_startup));
+        row![startup, Space::new().width(Length::Fill), back, next]
+            .spacing(metrics::SPACE_2)
+            .align_y(Alignment::Center)
+            .into()
     }
 
     fn welcome_page(&self) -> Element<'_, Message> {
@@ -411,7 +417,7 @@ impl Welcome {
                 Message::Language(Language::English),
             ),
         ]
-        .spacing(10);
+        .spacing(metrics::SPACE_3);
         let layouts = row![
             choice(
                 strings::LAYOUT_TR,
@@ -426,146 +432,177 @@ impl Welcome {
                 Message::Layout(Layout::Us),
             ),
         ]
-        .spacing(10);
+        .spacing(metrics::SPACE_3);
 
         let saving = matches!(self.save, SaveState::Saving);
-        let apply = button(
+        // Tonal: the primary button of the window is Next.
+        let apply = sized_button(
             text(if saving {
                 strings::SAVING
             } else {
                 strings::APPLY
             })
+            .size(metrics::FONT_MD)
             .font(SEMIBOLD),
         )
-        .padding([8, 18])
-        .style(theme::accent_button)
+        .padding([0.0, metrics::SPACE_4])
+        .style(theme::tonal_button)
         .on_press_maybe((!saving).then_some(Message::Apply));
         let status: Element<'_, Message> = match &self.save {
             SaveState::Saved(path) => column![
-                text(strings::SAVED).color(palette::SUCCESS),
+                text(strings::SAVED)
+                    .size(metrics::FONT_MD)
+                    .color(palette::SUCCESS),
                 text(path.display().to_string())
-                    .size(12)
-                    .color(palette::TEXT_DIM),
+                    .size(metrics::FONT_SM)
+                    .color(palette::TEXT_MUTED),
             ]
-            .spacing(2)
             .into(),
-            SaveState::Failed(err) => text(err.as_str()).color(palette::DANGER).into(),
+            SaveState::Failed(err) => failure(err),
             SaveState::Idle | SaveState::Saving => Space::new().into(),
         };
 
         scrollable(
             column![
-                text(strings::INTRO).color(palette::TEXT_MUTED),
-                label(strings::LANGUAGE),
-                languages,
-                label(strings::KEYBOARD),
-                layouts,
-                row![apply, status].spacing(14).align_y(Alignment::Center),
+                body(strings::INTRO),
+                column![label(strings::LANGUAGE), languages].spacing(metrics::SPACE_2),
+                column![label(strings::KEYBOARD), layouts].spacing(metrics::SPACE_2),
+                row![apply, status]
+                    .spacing(metrics::SPACE_3)
+                    .align_y(Alignment::Center),
             ]
-            .spacing(12),
+            .spacing(metrics::SPACE_6),
         )
+        .direction(widgets::thin_scrollbar())
         .style(theme::thin_scrollable)
         .into()
     }
 
     fn system_page(&self) -> Element<'_, Message> {
-        let enroll = button(text(strings::ENROLL).font(SEMIBOLD))
-            .padding([8, 18])
-            .style(theme::accent_button)
-            .on_press_maybe(self.has_ujust.then_some(Message::EnrollKey));
+        let enroll = primary(
+            strings::ENROLL,
+            self.has_ujust.then_some(Message::EnrollKey),
+        );
         let mut secure_boot = column![
+            title(symbolic::LOCK, strings::SECURE_BOOT),
+            body(strings::SECURE_BOOT_BODY),
             row![
-                icons::symbolic(symbolic::LOCK, 20.0, palette::accent()),
-                text(strings::SECURE_BOOT).size(16).font(SEMIBOLD),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-            text(strings::SECURE_BOOT_BODY).color(palette::TEXT_MUTED),
-            row![
-                container(text(SECURE_BOOT_COMMAND).font(Font::MONOSPACE).size(13))
-                    .padding([4, 10])
-                    .style(theme::pill),
+                container(
+                    text(SECURE_BOOT_COMMAND)
+                        .font(Font::MONOSPACE)
+                        .size(metrics::FONT_SM)
+                )
+                .padding([metrics::SPACE_1, metrics::SPACE_3])
+                .style(theme::pill),
                 container(
                     row![
-                        text(strings::MOK_PASSWORD_LABEL).size(12),
+                        text(strings::MOK_PASSWORD_LABEL).size(metrics::FONT_SM),
                         text(strings::MOK_PASSWORD)
                             .font(Font::MONOSPACE)
-                            .size(13)
+                            .size(metrics::FONT_SM)
                             .color(palette::accent()),
                     ]
-                    .spacing(6)
+                    .spacing(metrics::SPACE_2)
                     .align_y(Alignment::Center),
                 )
-                .padding([4, 10])
+                .padding([metrics::SPACE_1, metrics::SPACE_3])
                 .style(theme::badge),
             ]
-            .spacing(8)
+            .spacing(metrics::SPACE_2)
             .align_y(Alignment::Center),
             enroll,
         ]
-        .spacing(10);
+        .spacing(metrics::SPACE_3);
         if !self.has_ujust {
-            secure_boot = secure_boot.push(text(strings::NO_UJUST).color(palette::TEXT_DIM));
-        }
-
-        let mut app_buttons = row![].spacing(8);
-        if self.software_centre.is_some() {
-            app_buttons = app_buttons.push(
-                button(text(strings::SOFTWARE_CENTRE).font(SEMIBOLD))
-                    .padding([8, 18])
-                    .style(theme::accent_button)
-                    .on_press(Message::OpenSoftwareCentre),
+            secure_boot = secure_boot.push(
+                text(strings::NO_UJUST)
+                    .size(metrics::FONT_SM)
+                    .color(palette::TEXT_MUTED),
             );
         }
+
+        let mut app_buttons = row![].spacing(metrics::SPACE_2);
+        if self.software_centre.is_some() {
+            app_buttons = app_buttons.push(primary(
+                strings::SOFTWARE_CENTRE,
+                Some(Message::OpenSoftwareCentre),
+            ));
+        }
         app_buttons = app_buttons.push(
-            button(text(strings::FLATHUB))
-                .padding([8, 18])
-                .style(theme::tile(false))
+            sized_button(text(strings::FLATHUB).size(metrics::FONT_MD))
+                .padding([0.0, metrics::SPACE_4])
+                .style(theme::neutral_button)
                 .on_press(Message::OpenFlathub),
         );
         let apps = column![
-            row![
-                icons::symbolic(symbolic::APPS, 20.0, palette::INDIGO),
-                text(strings::APPS).size(16).font(SEMIBOLD),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-            text(strings::APPS_BODY).color(palette::TEXT_MUTED),
+            title(symbolic::APPS, strings::APPS),
+            body(strings::APPS_BODY),
             app_buttons,
         ]
-        .spacing(10);
+        .spacing(metrics::SPACE_3);
 
-        let mut page = column![secure_boot, divider(), apps].spacing(18);
+        let mut page = column![secure_boot, divider(), apps].spacing(metrics::SPACE_4);
         if let Some(err) = &self.system_error {
-            page = page.push(text(err.as_str()).color(palette::DANGER));
+            page = page.push(failure(err));
         }
-        scrollable(page).style(theme::thin_scrollable).into()
+        scrollable(page)
+            .direction(widgets::thin_scrollbar())
+            .style(theme::thin_scrollable)
+            .into()
     }
 }
 
 fn header<'a>() -> Element<'a, Message> {
     let logo = svg(svg::Handle::from_memory(symbolic::LOGO))
-        .width(Length::Fixed(44.0))
-        .height(Length::Fixed(44.0));
+        .width(Length::Fixed(40.0))
+        .height(Length::Fixed(40.0));
     row![
         logo,
         column![
-            text(strings::HEADING).size(26).font(LIGHT),
-            text(strings::SUBHEADING).color(palette::TEXT_MUTED),
-        ]
-        .spacing(2),
+            text(strings::HEADING).size(metrics::FONT_XL).font(SEMIBOLD),
+            body(strings::SUBHEADING),
+        ],
     ]
-    .spacing(14)
+    .spacing(metrics::SPACE_3)
     .align_y(Alignment::Center)
     .into()
 }
 
 fn label<'a>(s: &'a str) -> Element<'a, Message> {
     text(s)
-        .size(12)
+        .size(metrics::FONT_SM)
         .font(SEMIBOLD)
-        .color(palette::TEXT_DIM)
+        .color(palette::TEXT_MUTED)
         .into()
+}
+
+fn body<'a>(s: &'a str) -> Element<'a, Message> {
+    text(s)
+        .size(metrics::FONT_MD)
+        .color(palette::TEXT_SECONDARY)
+        .into()
+}
+
+fn failure(err: &str) -> Element<'_, Message> {
+    text(err)
+        .size(metrics::FONT_MD)
+        .color(palette::DANGER)
+        .into()
+}
+
+/// Icon and title of a group on the System page.
+fn title<'a>(icon: &'static [u8], s: &'a str) -> Element<'a, Message> {
+    row![
+        icons::symbolic(icon, 20.0, palette::accent()),
+        text(s).size(metrics::FONT_LG).font(SEMIBOLD),
+    ]
+    .spacing(metrics::SPACE_3)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn primary<'a>(label: &'a str, on_press: Option<Message>) -> Element<'a, Message> {
+    accent_button(text(label).size(metrics::FONT_MD).font(SEMIBOLD), on_press)
 }
 
 fn divider<'a>() -> Element<'a, Message> {
@@ -576,75 +613,42 @@ fn divider<'a>() -> Element<'a, Message> {
         .into()
 }
 
-/// A selectable option card: title, technical value, check mark if chosen.
-fn choice<'a>(
-    title: &'a str,
-    hint: &'a str,
-    selected: bool,
-    on_press: Message,
-) -> Element<'a, Message> {
-    let mark: Element<'a, Message> = if selected {
-        icons::symbolic(symbolic::CHECK, 16.0, palette::accent())
-    } else {
-        Space::new().width(Length::Fixed(16.0)).into()
-    };
-    button(
-        row![
-            column![
-                text(title).font(SEMIBOLD),
-                text(hint).size(12).color(palette::TEXT_DIM),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-            mark,
-        ]
-        .align_y(Alignment::Center),
-    )
-    .padding([10, 14])
-    .width(Length::Fill)
-    .style(theme::list_row(selected))
-    .on_press(on_press)
-    .into()
-}
-
 fn shortcuts_page<'a>() -> Element<'a, Message> {
     let half = strings::SHORTCUTS.len().div_ceil(2);
     let column_of = |items: &'a [(&'a [&'a str], &'a str)]| {
         column(items.iter().map(|(keys, what)| shortcut_row(keys, what)))
-            .spacing(8)
+            .spacing(metrics::SPACE_2)
             .width(Length::Fill)
     };
     let (left, right) = strings::SHORTCUTS.split_at(half);
     scrollable(
         column![
-            text(strings::SHORTCUTS_INTRO).color(palette::TEXT_MUTED),
-            row![column_of(left), column_of(right)].spacing(16),
+            body(strings::SHORTCUTS_INTRO),
+            row![column_of(left), column_of(right)].spacing(metrics::SPACE_4),
         ]
-        .spacing(14),
+        .spacing(metrics::SPACE_3),
     )
+    .direction(widgets::thin_scrollbar())
     .style(theme::thin_scrollable)
     .into()
 }
 
 fn shortcut_row<'a>(keys: &'a [&'a str], what: &'a str) -> Element<'a, Message> {
-    let mut caps = row![].spacing(4).align_y(Alignment::Center);
+    let mut caps = row![].spacing(metrics::SPACE_1).align_y(Alignment::Center);
     for (i, key) in keys.iter().enumerate() {
         if i > 0 {
-            caps = caps.push(text("+").size(12).color(palette::TEXT_DIM));
+            caps = caps.push(text("+").size(metrics::FONT_SM).color(palette::TEXT_MUTED));
         }
         caps = caps.push(
-            container(text(*key).size(12).font(SEMIBOLD))
-                .padding([3, 9])
-                .style(theme::pill),
+            container(text(*key).size(metrics::FONT_SM).font(MEDIUM))
+                .padding([metrics::SPACE_1, metrics::SPACE_2])
+                .style(theme::kbd),
         );
     }
-    row![
-        container(caps).width(Length::Fixed(170.0)),
-        text(what).color(palette::TEXT_MUTED),
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center)
-    .into()
+    row![container(caps).width(Length::Fixed(168.0)), body(what),]
+        .spacing(metrics::SPACE_3)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 #[cfg(test)]

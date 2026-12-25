@@ -8,8 +8,12 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
 
-use tokio::process::Command;
+use futures::{FutureExt, SinkExt, Stream};
+use tokio::io::{AsyncBufReadExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdout, Command};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Volume {
@@ -18,8 +22,15 @@ pub struct Volume {
     pub muted: bool,
 }
 
+/// `program` with untranslated output (its text is parsed).
+fn command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.env("LC_ALL", "C.UTF-8");
+    command
+}
+
 async fn output(program: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(program).args(args).output().await.ok()?;
+    let out = command(program).args(args).output().await.ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -55,6 +66,83 @@ pub async fn get() -> Option<Volume> {
     Some(Volume {
         percent: parse_pactl_percent(&vol)?,
         muted: mute.contains("yes"),
+    })
+}
+
+/// `pactl subscribe`: a line per event of the sound server.
+struct Events {
+    lines: Lines<BufReader<ChildStdout>>,
+    /// Killed when dropped.
+    _child: Child,
+}
+
+impl Events {
+    fn open() -> Option<Self> {
+        let mut child = command("pactl")
+            .arg("subscribe")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .ok()?;
+        let lines = BufReader::new(child.stdout.take()?).lines();
+        Some(Self {
+            lines,
+            _child: child,
+        })
+    }
+
+    /// Wait for an event that may change the output volume; `false` when
+    /// the sound server went away.
+    async fn volume_event(&mut self) -> bool {
+        while let Ok(Some(line)) = self.lines.next_line().await {
+            if concerns_volume(&line) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Is a `pactl subscribe` line about an output device or the choice of the
+/// default one? (Not about a playing stream, a `sink-input`.)
+fn concerns_volume(line: &str) -> bool {
+    line.contains(" on sink #") || line.contains(" on server")
+}
+
+/// The output volume now and after every change, whoever made it. Without
+/// `pactl` (or while the sound server is down) it is read every `poll`.
+pub fn stream(poll: Duration) -> impl Stream<Item = Option<Volume>> {
+    iced::stream::channel(4, async move |mut output| {
+        let mut events = Events::open();
+        if events.is_none() {
+            log::warn!("pactl not found: reading the volume every {poll:?}");
+        }
+        let mut last = None;
+        loop {
+            let now = get().await;
+            if last != Some(now) {
+                last = Some(now);
+                if output.send(now).await.is_err() {
+                    return;
+                }
+            }
+            let alive = match &mut events {
+                Some(events) => events.volume_event().await,
+                None => false,
+            };
+            if alive {
+                // One key press or slider step is several events.
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                while let Some(events) = &mut events
+                    && events.volume_event().now_or_never() == Some(true)
+                {}
+            } else {
+                tokio::time::sleep(poll).await;
+                events = Events::open();
+            }
+        }
     })
 }
 
@@ -430,6 +518,15 @@ pub async fn set_quantum(quantum: Option<u32>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_output_events_refresh_the_volume() {
+        assert!(concerns_volume("Event 'change' on sink #54"));
+        assert!(concerns_volume("Event 'change' on server #4294967295"));
+        assert!(!concerns_volume("Event 'change' on sink-input #181"));
+        assert!(!concerns_volume("Event 'new' on client #181"));
+        assert!(!concerns_volume("Event 'change' on source #55"));
+    }
 
     #[test]
     fn parses_sample_rate() {

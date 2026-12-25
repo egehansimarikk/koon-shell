@@ -2,22 +2,22 @@
 //! surfaces it opens.
 //!
 //! Left: Kōon logo (opens the launcher), workspace pills (`ext-workspace-v1`;
-//! the active pill stretches and lights up with an animation) and the
-//! focused window's title.
+//! the accent pill glides to the active one) and the focused window's title.
 //! Centre: date and clock.
-//! Right: one rounded group of capsules: system tray icons
-//! (StatusNotifierItem, see [`tray`]), the notification bell, volume
-//! (scroll to change it), network, battery (percentage and charging icon)
-//! and power. Capsules fade in a fill and a brighter edge on hover, dip
-//! slightly when pressed and glow in the accent while their popover is open;
-//! the system capsules open **Quick Settings**, which slides in over 130 ms
-//! at full opacity and disappears instantly with its surface. Tray menus spring open out of the top-right
-//! corner and play the reverse before their surface goes ([`anim::Popover`]).
+//! Right: system tray icons (StatusNotifierItem, see [`tray`]), the
+//! notification bell and one system capsule with network, volume (scroll to
+//! change it) and battery, which opens **Quick Settings**. Everything is a
+//! 28 px target in the 34 px bar and fills in on hover; the item whose
+//! popover is open is tinted with the accent.
 //!
 //! The koon-apps services ([`koon_core::dbus::apps`]) add a recording dot
-//! (replay buffer), a sky badge with the pending update count, a power
-//! profile / GPU mode badge and an `EQ` tag on the volume capsule. Clicking a
-//! dot or badge opens its app.
+//! (replay buffer), the pending update count, a power profile / GPU mode
+//! badge and an `EQ` tag next to the volume. Clicking a dot or badge opens
+//! its app.
+//!
+//! Nothing here polls: the clock ticks when its text changes
+//! ([`koon_core::clock`]), and volume, network, battery, tray, notifications
+//! and the window title arrive as events. A bar at rest doesn't redraw.
 //!
 //! The panel runs as an iced_layershell daemon so it can own several
 //! layer surfaces: the bar itself, the Quick Settings popover or a tray
@@ -40,13 +40,14 @@ use chrono::{DateTime, Local, Locale};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{Space, button, container, mouse_area, row, stack, svg, text};
 use iced::window::Id;
-use iced::{Alignment, Element, Event, Length, Subscription, Task, event, mouse};
+use iced::{Alignment, Element, Event, Length, Padding, Subscription, Task, event, mouse};
 use iced_layershell::build_pattern::daemon;
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
 use koon_core::anim::{self, Easing, Popover, Tween, spring};
 use koon_core::audio::{self, Volume};
+use koon_core::clock;
 use koon_core::config::Config;
 use koon_core::dbus::apps;
 use koon_core::dbus::battery::{self, Battery};
@@ -61,37 +62,37 @@ use koon_core::icons::{self, symbolic};
 use koon_core::ipc;
 use koon_core::theme::{self, metrics, palette};
 use koon_core::toplevel::{self, Toplevel, ToplevelEvent};
-use koon_core::widgets::{SEMIBOLD, truncate};
+use koon_core::widgets::{self, MEDIUM, SEMIBOLD, truncate};
 use koon_core::workspace::{self, Workspace, WorkspaceControl, WorkspaceEvent};
 
 use ctl::Command;
-use osd::OsdKind;
+use osd::{OsdAnim, OsdKind};
 use quick_settings::{Hot, QuickSettings, SliderKind, Snapshot};
 
-const TEXT_SIZE: f32 = 13.0;
-const ICON_SIZE: f32 = 16.0;
+const TEXT_SIZE: f32 = metrics::FONT_SM;
+pub(crate) const ICON_SIZE: f32 = 16.0;
 const TITLE_MAX_CHARS: usize = 72;
-/// Workspace pill widths (inactive → active).
-const PILL_MIN: f32 = 8.0;
-const PILL_MAX: f32 = 26.0;
-const PILL_HEIGHT: f32 = 8.0;
-const PILL_SPACING: f32 = 5.0;
+/// Every workspace has a square slot of this size: its click target.
+const WS_SLOT: f32 = metrics::TARGET_PANEL;
+/// The dot in the middle of a slot, and the height of the accent pill.
+const WS_DOT: f32 = 8.0;
+/// Width of the accent pill over the active slot.
+const WS_PILL: f32 = 20.0;
 /// Scale of a pressed bar capsule or tray icon (small targets dip a little
 /// more than Quick Settings tiles).
 pub(crate) const CAPSULE_PRESS_SCALE: f32 = 0.94;
 pub(crate) const IPC_NAME: &str = "panel";
-/// Accent glow of the bell capsule while Do Not Disturb is on (an open
-/// popover glows at 1.0).
-const DND_GLOW: f32 = 0.35;
 /// Diameter of the recording and update dots.
-const DOT_SIZE: f32 = 7.0;
+const DOT_SIZE: f32 = 6.0;
 
 /// UI strings.
 mod strings {
     pub const EQ: &str = "EQ";
+    /// Title without a focused window.
+    pub const DESKTOP: &str = "Desktop";
 }
 
-fn main() -> Result<(), iced_layershell::Error> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     koon_core::init_logging();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -118,7 +119,8 @@ fn main() -> Result<(), iced_layershell::Error> {
             antialiasing: true,
             ..Default::default()
         })
-        .run()
+        .run()?;
+    Err(koon_core::outputs::surface_lost())
 }
 
 /// `koon-panel --output DP-1` pins the panel to one monitor.
@@ -134,21 +136,12 @@ fn start_mode_from_args(args: &[String]) -> StartMode {
     StartMode::Active
 }
 
-#[derive(Debug, Clone)]
+/// What the system capsule shows. Nothing until the first report.
+#[derive(Debug, Clone, Default)]
 struct Status {
     volume: Option<Volume>,
-    network: NetworkStatus,
+    network: Option<NetworkStatus>,
     battery: Option<Battery>,
-}
-
-async fn fetch_status() -> Status {
-    let (volume, network, battery) =
-        futures::join!(audio::get(), network::status(), battery::status());
-    Status {
-        volume,
-        network,
-        battery,
-    }
 }
 
 /// Hoverable capsules of the bar.
@@ -156,10 +149,7 @@ async fn fetch_status() -> Status {
 pub(crate) enum Module {
     Logo,
     Bell,
-    Volume,
-    Network,
-    Battery,
-    Power,
+    System,
     Replay,
     Updates,
     Perf,
@@ -168,13 +158,16 @@ pub(crate) enum Module {
 #[to_layer_message(multi)]
 #[derive(Debug, Clone)]
 enum Message {
-    Tick,
+    Clock(DateTime<Local>),
+    /// A system call finished and there is nothing left to do.
+    Finished,
     Frame(Instant),
     Hover(Module, bool),
     Workspace(WorkspaceEvent),
     WorkspaceActivate(u32),
-    Refresh,
-    Status(Status),
+    Volume(Option<Volume>),
+    Network(NetworkStatus),
+    Battery(Option<Battery>),
     Toplevel(ToplevelEvent),
     OpenLauncher,
     VolumeScroll(mouse::ScrollDelta),
@@ -271,7 +264,7 @@ struct Panel {
     locale: Locale,
     now: DateTime<Local>,
     windows: Arc<Vec<Toplevel>>,
-    status: Option<Status>,
+    status: Status,
     /// Latch for the low-battery notification.
     battery_warned: bool,
     /// The notification centre, followed live over D-Bus.
@@ -297,6 +290,7 @@ struct Panel {
     tray_pop: Popover,
     tray_glow: Tween,
     osd_surface: Option<Id>,
+    osd_anim: OsdAnim,
     /// Surfaces asked to go ([`Panel::remove_surface`]) that the
     /// compositor hasn't closed yet; they draw nothing meanwhile.
     removing: Vec<Id>,
@@ -305,8 +299,6 @@ struct Panel {
     last_live_apply: Instant,
     workspaces: Arc<Vec<Workspace>>,
     workspace_control: Option<WorkspaceControl>,
-    /// Per-workspace 0 → 1 "active" spring (slot width).
-    pills: HashMap<u32, Tween>,
     /// The accent pill that glides between slots: x offset and width.
     pill_x: Tween,
     pill_w: Tween,
@@ -323,7 +315,7 @@ impl Panel {
             locale: koon_core::locale::system_locale(),
             now: Local::now(),
             windows: Arc::default(),
-            status: None,
+            status: Status::default(),
             battery_warned: false,
             center: None,
             updates: 0,
@@ -340,26 +332,33 @@ impl Panel {
             tray_pop: Popover::new(),
             tray_glow: Tween::new(0.0, anim::QUICK, Easing::Smooth),
             osd_surface: None,
+            osd_anim: OsdAnim::default(),
             removing: Vec::new(),
             osd: None,
             osd_generation: 0,
             last_live_apply: Instant::now(),
             workspaces: Arc::default(),
             workspace_control: None,
-            pills: HashMap::new(),
             pill_x: Tween::spring(0.0, spring::GLIDE),
             pill_w: Tween::spring(0.0, spring::GLIDE),
             hover: HashMap::new(),
         };
-        (panel, Task::done(Message::Refresh))
+        (panel, Task::none())
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let interval = Duration::from_secs(self.config.panel.status_interval_secs.max(1));
+        let panel = &self.config.panel;
+        // Only without `pactl`; everything else reports its own changes.
+        let volume_poll = Duration::from_secs(panel.status_interval_secs.max(1));
         let mut subs = vec![
-            iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
-            iced::time::every(interval).map(|_| Message::Refresh),
-            Subscription::run(toplevel::stream).map(Message::Toplevel),
+            Subscription::run_with(clock::Precision::of(&panel.clock_format), |precision| {
+                clock::stream(*precision)
+            })
+            .map(Message::Clock),
+            Subscription::run_with(volume_poll, |poll| audio::stream(*poll)).map(Message::Volume),
+            Subscription::run(network::stream).map(Message::Network),
+            Subscription::run(battery::stream).map(Message::Battery),
+            Subscription::run(toplevel::active_stream).map(Message::Toplevel),
             Subscription::run(workspace::stream).map(Message::Workspace),
             anim::frames(self.animating(), Message::Frame),
             Subscription::run(koon_core::dbus::tray::stream).map(Message::Tray),
@@ -389,18 +388,14 @@ impl Panel {
     }
 
     fn animating(&self) -> bool {
-        self.pills.values().any(Tween::is_animating)
-            || self.pill_x.is_animating()
+        self.pill_x.is_animating()
             || self.pill_w.is_animating()
             || self.hover.values().any(Tween::is_animating)
             || self.qs_glow.is_animating()
             || self.tray_glow.is_animating()
             || self.tray_pop.is_animating()
+            || self.osd_anim.is_animating()
             || self.qs.is_animating()
-    }
-
-    fn hover_value(&self, module: Module) -> f32 {
-        self.hover.get(&module).map_or(0.0, Tween::value)
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -422,19 +417,24 @@ impl Panel {
 
     fn dispatch(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Tick => {
-                self.now = Local::now();
+            Message::Clock(now) => {
+                self.now = now;
                 Task::none()
             }
+            Message::Finished => Task::none(),
             Message::Frame(now) => {
-                for t in self.pills.values_mut().chain(self.hover.values_mut()) {
+                for t in self.hover.values_mut() {
                     t.tick(now);
                 }
                 self.pill_x.tick(now);
                 self.pill_w.tick(now);
                 self.qs_glow.tick(now);
                 self.tray_glow.tick(now);
-                Task::batch([self.quick_settings_frame(now), self.tray_menu_frame(now)])
+                Task::batch([
+                    self.quick_settings_frame(now),
+                    self.tray_menu_frame(now),
+                    self.osd_frame(now),
+                ])
             }
             Message::Hover(module, inside) => {
                 self.hover
@@ -448,30 +448,9 @@ impl Panel {
                 Task::none()
             }
             Message::Workspace(WorkspaceEvent::Changed(list)) => {
-                let first = self.pills.is_empty();
-                // Where the accent pill lands: the active slot in the
-                // final layout (slots reflow on the same spring).
-                let mut x = 0.0;
-                let mut active_x = None;
-                for ws in list.iter() {
-                    let pill = self
-                        .pills
-                        .entry(ws.id)
-                        .or_insert_with(|| Tween::spring(0.0, spring::GLIDE));
-                    let target = if ws.active { 1.0 } else { 0.0 };
-                    if first {
-                        pill.snap(target);
-                    } else {
-                        pill.set(target);
-                    }
-                    if ws.active && active_x.is_none() {
-                        active_x = Some(x);
-                    }
-                    x += anim::lerp(PILL_MIN, PILL_MAX, target) + PILL_SPACING;
-                }
-                self.pills.retain(|id, _| list.iter().any(|w| w.id == *id));
-                let (target_x, target_w) = match active_x {
-                    Some(x) => (x, PILL_MAX),
+                let first = self.workspaces.is_empty();
+                let (target_x, target_w) = match list.iter().position(|w| w.active) {
+                    Some(i) => (i as f32 * WS_SLOT, WS_PILL),
                     // No active workspace: shrink in place.
                     None => (self.pill_x.target(), 0.0),
                 };
@@ -500,19 +479,19 @@ impl Panel {
                 }
                 Task::none()
             }
-            Message::Refresh => Task::perform(fetch_status(), Message::Status),
-            Message::Status(status) => {
-                // Volume changed elsewhere (bar wheel, media keys): the open
-                // Quick Settings slider glides there now, not at its next
-                // refresh. Not while the user drags it.
-                if self.qs_surface.is_some() && self.qs.volume_drag_idle() {
-                    self.qs.set_volume(status.volume);
-                }
-                let warn = battery::should_warn(status.battery, &mut self.battery_warned);
-                let percent = status.battery.map_or(0, |b| b.percent);
-                self.status = Some(status);
-                if warn {
-                    return Task::perform(battery::notify_low(percent), |()| Message::Tick);
+            Message::Volume(volume) => {
+                self.set_volume(volume);
+                Task::none()
+            }
+            Message::Network(network) => {
+                self.status.network = Some(network);
+                Task::none()
+            }
+            Message::Battery(battery) => {
+                self.status.battery = battery;
+                if battery::should_warn(battery, &mut self.battery_warned) {
+                    let percent = battery.map_or(0, |b| b.percent);
+                    return Task::perform(battery::notify_low(percent), |()| Message::Finished);
                 }
                 Task::none()
             }
@@ -551,23 +530,15 @@ impl Panel {
                 log::info!("reloading config");
                 self.config = Config::load();
                 theme::apply(&self.config.appearance);
-                Task::done(Message::Refresh)
+                // `[appearance].blur` may have changed; writes nothing if not.
+                Task::perform(koon_core::perf::sync_compositor(), Message::Done)
             }
             Message::Light(on) => {
                 log::info!("light mode {}", if on { "on" } else { "off" });
                 anim::set_light(on);
                 // The panel is the one long-running component that owns the
                 // compositor side: blur and window animations off / back.
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            koon_core::wayfire::set_light_effects(on).map_err(|e| e.to_string())
-                        })
-                        .await
-                        .map_err(|e| e.to_string())?
-                    },
-                    Message::Done,
-                )
+                Task::perform(koon_core::perf::sync_compositor(), Message::Done)
             }
             Message::Center(center) => {
                 self.center = center;
@@ -610,21 +581,23 @@ impl Panel {
                 }
             },
             Message::Osd(kind, level, muted) => {
-                let refresh = Task::done(Message::Refresh);
                 let Some(level) = level else {
-                    return refresh;
+                    return Task::none();
                 };
-                Task::batch([self.show_osd(kind, level, muted), refresh])
+                match kind {
+                    OsdKind::Volume => self.set_volume(Some(Volume {
+                        percent: level,
+                        muted,
+                    })),
+                    OsdKind::Brightness => self.qs.set_brightness(level),
+                }
+                self.show_osd(kind, level, muted)
             }
             Message::OsdTimeout(generation) => {
-                if generation != self.osd_generation {
-                    return Task::none();
+                if generation == self.osd_generation {
+                    self.osd_anim.hide();
                 }
-                self.osd = None;
-                match self.osd_surface.take() {
-                    Some(id) => self.remove_surface(id),
-                    None => Task::none(),
-                }
+                Task::none()
             }
             Message::Escape(id) if Some(id) == self.qs_surface => self.close_quick_settings(),
             Message::Escape(id) if Some(id) == self.tray_surface => self.close_tray_menu(),
@@ -655,7 +628,7 @@ impl Panel {
                 if let Err(err) = result {
                     log::warn!("{err}");
                 }
-                Task::batch([Task::done(Message::Refresh), Task::done(Message::QsRefresh)])
+                Task::done(Message::QsRefresh)
             }
             Message::ClosePopovers => {
                 // Quick Settings first: it keeps the catcher while a tray
@@ -687,6 +660,19 @@ impl Panel {
         }
     }
 
+    /// A new output volume from whoever noticed first. The open Quick
+    /// Settings slider glides there, except while the user drags it.
+    fn set_volume(&mut self, volume: Option<Volume>) {
+        // A query that fails once doesn't mean the output is gone.
+        if volume.is_none() {
+            return;
+        }
+        self.status.volume = volume;
+        if self.qs.volume_drag_idle() {
+            self.qs.set_volume(volume);
+        }
+    }
+
     /// Volume, mute and EQ state from koon-audio. A slider being dragged
     /// keeps its own value.
     fn apply_app_audio(&mut self, audio: Option<apps::Audio>) {
@@ -697,16 +683,10 @@ impl Panel {
         if !self.qs.volume_drag_idle() {
             return;
         }
-        let volume = Some(Volume {
+        self.set_volume(Some(Volume {
             percent: audio.volume.min(150) as u8,
             muted: audio.muted,
-        });
-        if let Some(status) = &mut self.status {
-            status.volume = volume;
-        }
-        if self.qs_surface.is_some() {
-            self.qs.set_volume(volume);
-        }
+        }));
     }
 
     // -----------------------------------------------------------------------
@@ -751,7 +731,9 @@ impl Panel {
 
     fn bar_view(&self) -> Element<'_, Message> {
         let panel = &self.config.panel;
-        let mut left = row![self.logo()].spacing(8).align_y(Alignment::Center);
+        let mut left = row![self.logo()]
+            .spacing(metrics::SPACE_1)
+            .align_y(Alignment::Center);
         if panel.show_workspaces
             && let Some(pills) = self.workspace_pills()
         {
@@ -759,62 +741,58 @@ impl Panel {
         }
         left = left.push(self.window_title());
 
-        let time = self.now.format(&panel.clock_format).to_string();
-        let mut center = row![].spacing(8).align_y(Alignment::Center);
+        let mut center = row![].spacing(metrics::SPACE_2).align_y(Alignment::Center);
         if panel.show_date {
             let date = self
                 .now
                 .format_localized(&panel.date_format, self.locale)
                 .to_string();
-            center = center.push(text(date).color(palette::TEXT_MUTED));
+            center = center.push(text(date).font(MEDIUM).color(palette::TEXT_GLASS));
         }
-        let center = center.push(text(time).font(SEMIBOLD));
+        let time = self.now.format(&panel.clock_format).to_string();
+        let center = center.push(widgets::tabular(&time, TEXT_SIZE, SEMIBOLD, palette::TEXT));
 
-        let mut modules = row![].spacing(2).align_y(Alignment::Center);
+        let mut right = row![].align_y(Alignment::Center);
         if self.replay {
-            modules = modules.push(self.replay_dot());
+            right = right.push(self.replay_dot());
         }
         if panel.show_tray
             && let Some(tray) = self.tray_strip()
         {
-            modules = modules.push(tray);
+            right = right.push(tray);
         }
         if let Some(badge) = self.updates_badge() {
-            modules = modules.push(badge);
+            right = right.push(badge);
         }
         if let Some(badge) = self.perf_badge() {
-            modules = modules.push(badge);
+            right = right.push(badge);
         }
         if let Some(bell) = self.bell() {
-            modules = modules.push(bell);
+            right = right.push(bell);
         }
-        for capsule in self.status_capsules() {
-            modules = modules.push(capsule);
-        }
-        let right = container(modules)
-            .padding([2, 3])
-            .style(theme::module_group);
+        let right = right.push(self.system_capsule());
 
         let bar = row![
-            container(left).width(Length::Fill).align_left(Length::Fill),
+            container(left).align_left(Length::Fill).clip(true),
             center,
-            container(right)
-                .width(Length::Fill)
-                .align_right(Length::Fill),
+            container(right).align_right(Length::Fill),
         ]
+        .spacing(metrics::SPACE_4)
         .align_y(Alignment::Center)
-        .padding([0, 8])
+        .padding([0.0, metrics::SPACE_1])
         .height(Length::Fill);
 
-        container(bar)
+        let bar = container(bar)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::panel_bar)
-            .into()
+            .style(theme::panel_bar);
+        let line = Space::new().width(Length::Fill).height(Length::Fixed(1.0));
+        let edge = container(container(line).style(theme::panel_edge)).align_bottom(Length::Fill);
+        stack![bar, edge].into()
     }
 
-    /// A hover-animated capsule button that reports enter/leave and dips
-    /// when pressed. `active` (0..1) is the accent glow of an open popover.
+    /// A hover-animated button of the bar that dips when pressed. `active`
+    /// (0..1) is the accent tint of an open popover.
     fn capsule<'a>(
         &self,
         module: Module,
@@ -822,12 +800,14 @@ impl Panel {
         active: f32,
         on_press: Message,
     ) -> Element<'a, Message> {
-        let hover = self.hover_value(module);
+        let hover = self.hover.get(&module).map_or(0.0, Tween::value);
+        let raised = module == Module::System;
         anim::press(
             mouse_area(
-                button(content)
-                    .padding([3, 10])
-                    .style(theme::capsule(hover, active))
+                button(container(content).center_y(Length::Fill))
+                    .height(Length::Fixed(metrics::TARGET_PANEL))
+                    .padding([0.0, metrics::SPACE_2])
+                    .style(theme::capsule(raised, hover, active))
                     .on_press(on_press),
             )
             .on_enter(Message::Hover(module, true))
@@ -839,89 +819,96 @@ impl Panel {
 
     fn logo(&self) -> Element<'_, Message> {
         let logo = svg(svg::Handle::from_memory(symbolic::LOGO))
-            .width(Length::Fixed(18.0))
-            .height(Length::Fixed(18.0));
+            .width(Length::Fixed(ICON_SIZE))
+            .height(Length::Fixed(ICON_SIZE));
         self.capsule(Module::Logo, logo, 0.0, Message::OpenLauncher)
     }
 
-    /// One dot per workspace; the active slot is wide, and a single accent
-    /// pill glides (spring on x offset and width) from slot to slot on top.
+    /// One dot per workspace, each in a [`WS_SLOT`] square that is its click
+    /// target. A single accent pill glides (spring on x offset and width)
+    /// from slot to slot on top; the slots themselves never move.
     fn workspace_pills(&self) -> Option<Element<'_, Message>> {
         if self.workspaces.len() < 2 {
             return None;
         }
-        let mut pills = row![].spacing(PILL_SPACING).align_y(Alignment::Center);
-        let mut total = -PILL_SPACING;
-        for ws in self.workspaces.iter() {
-            let t = self.pills.get(&ws.id).map_or(0.0, Tween::value);
-            let width = anim::lerp(PILL_MIN, PILL_MAX, t).max(PILL_MIN * 0.6);
-            total += width + PILL_SPACING;
-            pills = pills.push(
-                button(Space::new())
-                    .width(Length::Fixed(width))
-                    .height(Length::Fixed(PILL_HEIGHT))
-                    .padding(0)
-                    .style(theme::workspace_pill(0.0, ws.urgent))
-                    .on_press(Message::WorkspaceActivate(ws.id)),
-            );
-        }
+        let slots = row(self.workspaces.iter().map(|ws| {
+            let color = if ws.urgent {
+                palette::WARNING
+            } else {
+                palette::TEXT_MUTED
+            };
+            let dot = container(Space::new())
+                .width(Length::Fixed(WS_DOT))
+                .height(Length::Fixed(WS_DOT))
+                .style(theme::status_dot(color));
+            button(container(dot).center(Length::Fill))
+                .width(Length::Fixed(WS_SLOT))
+                .height(Length::Fixed(WS_SLOT))
+                .padding(0)
+                .style(theme::tray_icon(0.0, false))
+                .on_press(Message::WorkspaceActivate(ws.id))
+                .into()
+        }));
 
         // Clamp to the row so a spring overshoot never resizes the bar.
-        let x = self.pill_x.value().clamp(0.0, total.max(0.0));
-        let w = self.pill_w.value().clamp(0.0, (total - x).max(0.0));
-        let glow = (w / PILL_MAX).clamp(0.0, 1.0);
-        let accent = row![
-            Space::new().width(Length::Fixed(x)),
+        let last = (self.workspaces.len() - 1) as f32 * WS_SLOT;
+        let x = self.pill_x.value().clamp(0.0, last);
+        let w = self.pill_w.value().clamp(0.0, WS_SLOT);
+        let accent = container(
             container(Space::new())
                 .width(Length::Fixed(w))
-                .height(Length::Fixed(PILL_HEIGHT))
-                .style(theme::workspace_indicator(glow)),
-        ]
-        .height(Length::Fixed(PILL_HEIGHT));
+                .height(Length::Fixed(WS_DOT))
+                .style(theme::workspace_indicator),
+        )
+        .padding(Padding {
+            top: (WS_SLOT - WS_DOT) / 2.0,
+            left: x + (WS_SLOT - w) / 2.0,
+            ..Padding::ZERO
+        });
 
         // Always a stack (even with a zero-width pill) so the widget tree,
         // and the slots' hover state, stays stable.
-        Some(container(stack![pills, accent]).padding([0, 6]).into())
+        Some(stack![slots, accent].into())
     }
 
     fn window_title(&self) -> Element<'_, Message> {
         let active = self.windows.iter().find(|w| w.activated);
-        let label = match active {
-            Some(w) if !w.title.is_empty() => truncate(&w.title, TITLE_MAX_CHARS),
-            Some(w) => w.app_id.clone(),
-            None => "Desktop".to_string(),
+        let (label, color) = match active {
+            Some(w) if !w.title.is_empty() => (truncate(&w.title, TITLE_MAX_CHARS), palette::TEXT),
+            Some(w) => (w.app_id.clone(), palette::TEXT),
+            None => (strings::DESKTOP.to_string(), palette::TEXT_GLASS),
         };
-        let color = if active.is_some() {
-            palette::TEXT
-        } else {
-            palette::TEXT_DIM
-        };
-        text(label)
-            .color(color)
-            .wrapping(iced::widget::text::Wrapping::None)
-            .into()
+        container(
+            text(label)
+                .font(MEDIUM)
+                .color(color)
+                .wrapping(iced::widget::text::Wrapping::None),
+        )
+        .padding([0.0, metrics::SPACE_1])
+        .into()
     }
 
     /// Bell for the notification drawer; hidden unless koon-notify runs.
-    /// With Do Not Disturb on it is a struck-through bell on a soft accent
-    /// glow.
+    /// Struck through while Do Not Disturb is on.
     fn bell(&self) -> Option<Element<'_, Message>> {
         let center = self.center?;
-        let (icon, color) = if center.dnd {
-            (symbolic::BELL_OFF, palette::accent())
-        } else if center.count > 0 {
-            (symbolic::BELL, palette::accent())
+        let color = if center.count > 0 && !center.dnd {
+            palette::accent()
         } else {
-            (symbolic::BELL, palette::TEXT)
+            palette::TEXT
+        };
+        let icon = if center.dnd {
+            symbolic::BELL_OFF
+        } else {
+            symbolic::BELL
         };
         let mut content = row![icons::symbolic(icon, ICON_SIZE, color)]
-            .spacing(4)
+            .spacing(metrics::SPACE_1)
             .align_y(Alignment::Center);
         if center.count > 0 {
-            content = content.push(text(center.count.to_string()).size(11).color(color));
+            content = content.push(count(center.count as usize, color));
         }
-        let glow = if center.dnd { DND_GLOW } else { 0.0 };
-        Some(self.capsule(Module::Bell, content, glow, Message::Bell))
+        Some(self.capsule(Module::Bell, content, 0.0, Message::Bell))
     }
 
     /// Shown while the instant replay buffer records.
@@ -934,16 +921,16 @@ impl Panel {
         )
     }
 
-    /// Sky dot and count while updates are pending.
+    /// Dot and count while updates are pending.
     fn updates_badge(&self) -> Option<Element<'_, Message>> {
         if self.updates == 0 {
             return None;
         }
         let content = row![
-            dot(palette::SKY),
-            text(self.updates.to_string()).size(11).color(palette::SKY)
+            dot(palette::accent()),
+            count(self.updates as usize, palette::accent())
         ]
-        .spacing(5)
+        .spacing(metrics::SPACE_1)
         .align_y(Alignment::Center);
         Some(self.capsule(Module::Updates, content, 0.0, Message::Launch("koon-hub")))
     }
@@ -955,7 +942,7 @@ impl Panel {
         let color = if perf.action_required {
             palette::WARNING
         } else {
-            palette::TEXT_MUTED
+            palette::TEXT_SECONDARY
         };
         let icon = if perf.profile == Some(PowerProfile::PowerSaver) {
             symbolic::LEAF
@@ -968,103 +955,87 @@ impl Panel {
             .collect::<Vec<_>>()
             .join(" · ");
         let mut content = row![icons::symbolic(icon, ICON_SIZE, color)]
-            .spacing(5)
+            .spacing(metrics::SPACE_1)
             .align_y(Alignment::Center);
         if !label.is_empty() {
-            content = content.push(text(label).size(12).color(color));
+            content = content.push(text(label).font(MEDIUM).color(color));
         }
         Some(self.capsule(Module::Perf, content, 0.0, Message::Launch("koon-perf")))
     }
 
-    /// Volume (scrollable), network, battery and power capsules; each
-    /// opens Quick Settings.
-    fn status_capsules(&self) -> Vec<Element<'_, Message>> {
-        let active = self.qs_glow.value();
+    /// Network, volume and battery at a glance. Opens Quick Settings, which
+    /// has the names and numbers; scrolling changes the volume.
+    fn system_capsule(&self) -> Element<'_, Message> {
         let panel = &self.config.panel;
-        let mut out = Vec::new();
+        let status = &self.status;
+        let glyph = |icon, color| icons::symbolic(icon, ICON_SIZE, color);
+        let mut items: Vec<Element<'_, Message>> = Vec::new();
 
-        if let Some(status) = &self.status {
-            if panel.show_volume
-                && let Some(vol) = status.volume
-            {
-                let (icon, color) = if vol.muted {
-                    (symbolic::VOLUME_MUTED, palette::TEXT_DIM)
-                } else {
-                    (symbolic::VOLUME, palette::TEXT)
-                };
-                let mut content = row![
-                    icons::symbolic(icon, ICON_SIZE, color),
-                    text(format!("{}%", vol.percent)).color(color)
-                ]
-                .spacing(5)
-                .align_y(Alignment::Center);
-                if self.qs.eq() {
-                    content = content.push(text(strings::EQ).size(10).color(palette::accent()));
+        if panel.show_network
+            && let Some(network) = &status.network
+        {
+            items.push(match network {
+                NetworkStatus::Wifi { strength, .. } => {
+                    glyph(symbolic::wifi(*strength), palette::TEXT)
                 }
-                out.push(
-                    mouse_area(self.capsule(
-                        Module::Volume,
-                        content,
-                        active,
-                        Message::ToggleQuickSettings,
-                    ))
-                    .on_scroll(Message::VolumeScroll)
-                    .into(),
-                );
-            }
-
-            let (icon, color) = match &status.network {
-                NetworkStatus::Wifi { .. } => (symbolic::WIFI, palette::TEXT),
                 NetworkStatus::Wired { .. } | NetworkStatus::Other { .. } => {
-                    (symbolic::ETHERNET, palette::TEXT)
+                    glyph(symbolic::ETHERNET, palette::TEXT)
                 }
-                NetworkStatus::Disconnected => (symbolic::OFFLINE, palette::WARNING),
-                NetworkStatus::Unknown => (symbolic::OFFLINE, palette::TEXT_DIM),
-            };
-            let mut label = status.network.label();
-            if let NetworkStatus::Wifi { strength, .. } = status.network {
-                label = format!("{} · {strength}%", truncate(&label, 18));
-            }
-            if panel.show_network {
-                out.push(
-                    self.capsule(
-                        Module::Network,
-                        row![
-                            icons::symbolic(icon, ICON_SIZE, color),
-                            text(label).color(palette::TEXT_MUTED)
-                        ]
-                        .spacing(5)
-                        .align_y(Alignment::Center),
-                        active,
-                        Message::ToggleQuickSettings,
-                    ),
+                NetworkStatus::Disconnected => glyph(symbolic::OFFLINE, palette::WARNING),
+                NetworkStatus::Unknown => glyph(symbolic::OFFLINE, palette::TEXT_MUTED),
+            });
+        }
+        if panel.show_volume
+            && let Some(volume) = status.volume
+        {
+            items.push(if volume.muted {
+                glyph(symbolic::VOLUME_MUTED, palette::TEXT_MUTED)
+            } else {
+                glyph(symbolic::VOLUME, palette::TEXT)
+            });
+            if self.qs.eq() {
+                items.push(
+                    text(strings::EQ)
+                        .size(metrics::FONT_XS)
+                        .font(MEDIUM)
+                        .color(palette::accent())
+                        .into(),
                 );
-            }
-
-            if let Some(bat) = status.battery {
-                let (icon, color) = battery_look(bat);
-                let mut content = row![icons::symbolic(icon, ICON_SIZE, color)]
-                    .spacing(5)
-                    .align_y(Alignment::Center);
-                if panel.show_battery_percent {
-                    content = content.push(text(format!("{}%", bat.percent)).color(color));
-                }
-                out.push(self.capsule(
-                    Module::Battery,
-                    content,
-                    active,
-                    Message::ToggleQuickSettings,
-                ));
             }
         }
+        if let Some(battery) = status.battery {
+            let (icon, color) = battery_look(battery);
+            let mut item = row![glyph(icon, color)]
+                .spacing(metrics::SPACE_1)
+                .align_y(Alignment::Center);
+            if panel.show_battery_percent {
+                // The icon says "charging"; only a low level colours the text.
+                let text_color = if battery.charging {
+                    palette::TEXT
+                } else {
+                    color
+                };
+                let label = format!("{}%", battery.percent);
+                item = item.push(widgets::tabular(&label, TEXT_SIZE, MEDIUM, text_color));
+            }
+            items.push(item.into());
+        }
+        // Quick Settings must stay reachable with everything switched off.
+        if items.is_empty() {
+            items.push(glyph(symbolic::SETTINGS, palette::TEXT));
+        }
 
-        out.push(self.capsule(
-            Module::Power,
-            icons::symbolic(symbolic::POWER, ICON_SIZE, palette::TEXT),
-            active,
+        let content = row(items)
+            .spacing(metrics::SPACE_2)
+            .align_y(Alignment::Center);
+        mouse_area(self.capsule(
+            Module::System,
+            content,
+            self.qs_glow.value(),
             Message::ToggleQuickSettings,
-        ));
-        out
+        ))
+        .on_scroll(Message::VolumeScroll)
+        .into()
     }
 }
 
@@ -1075,6 +1046,11 @@ fn dot<'a>(color: iced::Color) -> Element<'a, Message> {
         .height(Length::Fixed(DOT_SIZE))
         .style(theme::status_dot(color))
         .into()
+}
+
+/// The number next to an icon or dot.
+fn count<'a>(n: usize, color: iced::Color) -> Element<'a, Message> {
+    widgets::tabular(&n.to_string(), metrics::FONT_XS, SEMIBOLD, color).into()
 }
 
 /// The transparent full-screen surface behind a popover (Quick Settings or a
@@ -1093,17 +1069,12 @@ pub(crate) fn catcher_settings() -> NewLayerShellSettings {
 }
 
 /// Icon and colour for a battery level.
-pub(crate) fn battery_look(bat: Battery) -> (&'static [u8], iced::Color) {
-    let icon = if bat.charging {
-        symbolic::BATTERY_CHARGING
-    } else {
-        symbolic::BATTERY
-    };
-    let color = match bat.percent {
-        _ if bat.charging => palette::SUCCESS,
+pub(crate) fn battery_look(battery: Battery) -> (&'static [u8], iced::Color) {
+    let color = match battery.percent {
+        _ if battery.charging => palette::SUCCESS,
         0..=15 => palette::DANGER,
         16..=30 => palette::WARNING,
         _ => palette::TEXT,
     };
-    (icon, color)
+    (symbolic::battery(battery.percent, battery.charging), color)
 }

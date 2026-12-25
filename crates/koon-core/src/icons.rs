@@ -41,6 +41,21 @@ pub mod symbolic {
     pub const WIFI: &[u8] = icon!(
         r#"<path d="M2.5 8.5a14 14 0 0 1 19 0"/><path d="M5.5 12a9.5 9.5 0 0 1 13 0"/><path d="M8.7 15.4a5 5 0 0 1 6.6 0"/><circle cx="12" cy="19" r="0.8" fill="white"/>"#
     );
+    /// Wi-Fi with a fair and a weak signal: the missing arcs are faint.
+    const WIFI_FAIR: &[u8] = icon!(
+        r#"<path d="M2.5 8.5a14 14 0 0 1 19 0" stroke-opacity="0.3"/><path d="M5.5 12a9.5 9.5 0 0 1 13 0"/><path d="M8.7 15.4a5 5 0 0 1 6.6 0"/><circle cx="12" cy="19" r="0.8" fill="white"/>"#
+    );
+    const WIFI_WEAK: &[u8] = icon!(
+        r#"<path d="M2.5 8.5a14 14 0 0 1 19 0" stroke-opacity="0.3"/><path d="M5.5 12a9.5 9.5 0 0 1 13 0" stroke-opacity="0.3"/><path d="M8.7 15.4a5 5 0 0 1 6.6 0"/><circle cx="12" cy="19" r="0.8" fill="white"/>"#
+    );
+    /// Wi-Fi icon for a signal strength in percent.
+    pub fn wifi(strength: u8) -> &'static [u8] {
+        match crate::dbus::network::signal_level(strength) {
+            1 => WIFI_WEAK,
+            2 => WIFI_FAIR,
+            _ => WIFI,
+        }
+    }
     pub const ETHERNET: &[u8] = icon!(
         r#"<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>"#
     );
@@ -52,6 +67,32 @@ pub mod symbolic {
     pub const BATTERY_CHARGING: &[u8] = icon!(
         r#"<rect x="2.5" y="7" width="16" height="10" rx="2"/><path d="M21.5 11v2"/><path d="M11 9l-2.5 3h4L10 15"/>"#
     );
+    /// Battery filled to a quarter, half, three quarters and completely.
+    const BATTERY_LEVELS: [&[u8]; 4] = [
+        icon!(
+            r#"<rect x="2.5" y="7" width="16" height="10" rx="2.5"/><path d="M21.5 11v2"/><rect x="5" y="9.5" width="2.75" height="5" rx="0.8" fill="white" stroke="none"/>"#
+        ),
+        icon!(
+            r#"<rect x="2.5" y="7" width="16" height="10" rx="2.5"/><path d="M21.5 11v2"/><rect x="5" y="9.5" width="5.5" height="5" rx="0.8" fill="white" stroke="none"/>"#
+        ),
+        icon!(
+            r#"<rect x="2.5" y="7" width="16" height="10" rx="2.5"/><path d="M21.5 11v2"/><rect x="5" y="9.5" width="8.25" height="5" rx="0.8" fill="white" stroke="none"/>"#
+        ),
+        icon!(
+            r#"<rect x="2.5" y="7" width="16" height="10" rx="2.5"/><path d="M21.5 11v2"/><rect x="5" y="9.5" width="11" height="5" rx="0.8" fill="white" stroke="none"/>"#
+        ),
+    ];
+    /// Battery icon for a charge in percent.
+    pub fn battery(percent: u8, charging: bool) -> &'static [u8] {
+        match percent {
+            _ if charging => BATTERY_CHARGING,
+            0..=9 => BATTERY,
+            10..=37 => BATTERY_LEVELS[0],
+            38..=62 => BATTERY_LEVELS[1],
+            63..=87 => BATTERY_LEVELS[2],
+            _ => BATTERY_LEVELS[3],
+        }
+    }
     pub const POWER: &[u8] = icon!(r#"<path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>"#);
     pub const LOCK: &[u8] = icon!(
         r#"<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>"#
@@ -172,6 +213,22 @@ pub mod symbolic {
     );
     pub const PHONE: &[u8] =
         icon!(r#"<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>"#);
+    /// Administrator access (polkit dialog).
+    pub const SHIELD: &[u8] = icon!(
+        r#"<path d="M12 3l7.5 2.8v5.4c0 4.6-3 8-7.5 9.8-4.5-1.8-7.5-5.2-7.5-9.8V5.8z"/><path d="M8.8 12l2.3 2.3 4.2-4.6"/>"#
+    );
+    /// Software installation and updates.
+    pub const PACKAGE: &[u8] = icon!(
+        r#"<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>"#
+    );
+    /// A command run in a shell.
+    pub const TERMINAL: &[u8] = icon!(
+        r#"<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>"#
+    );
+    /// Disks and storage.
+    pub const DISK: &[u8] = icon!(
+        r#"<rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M3.8 14L7 4.5h10l3.2 9.5M7 16.5h5"/><circle cx="16.8" cy="16.5" r="0.7" fill="white"/>"#
+    );
     /// "More" (three dots, vertical).
     pub const MORE: &[u8] = icon!(
         r#"<circle cx="12" cy="5" r="1.3" fill="white"/><circle cx="12" cy="12" r="1.3" fill="white"/><circle cx="12" cy="19" r="1.3" fill="white"/>"#
@@ -255,7 +312,7 @@ impl IconHandle {
             IconHandle::Fallback => symbolic(
                 symbolic::APP_FALLBACK,
                 size,
-                crate::anim::fade(crate::theme::palette::TEXT_MUTED, opacity),
+                crate::anim::fade(crate::theme::palette::TEXT_SECONDARY, opacity),
             ),
         }
     }
@@ -268,7 +325,7 @@ impl IconHandle {
             IconHandle::Fallback => symbolic(
                 symbolic::APP_FALLBACK,
                 size,
-                crate::theme::palette::TEXT_MUTED,
+                crate::theme::palette::TEXT_SECONDARY,
             ),
         }
     }

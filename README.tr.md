@@ -33,6 +33,29 @@ v0.1.1 ile birlikte kabuk dış masaüstü yardımcılarına ihtiyaç duymaz: ma
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## Yayımlanmadı
+
+- **Kōon'un kendi yönetici penceresi.** `koon-polkit-agent` artık Kōon tasarımlı bir polkit kimlik doğrulama aracısı: ne çalışacağını, hangi programın istediğini ve kimin onayladığını gösterir; parola alanında göster/gizle düğmesi, Enter/Esc desteği, açık hata iletileri, tek kullanımlık kod ve parmak izi yönlendirmeleri vardır. `polkit-kde` ve `procps` artık gerekmez; yalnızca tek aracı kurulu olsun diye `polkit-kde` paketini imajdan çıkarın. Var olan `wayfire.ini` içindeki `polkit =` satırı çalışmaya devam eder. Başka bir aracı kullanmak için `~/.config/koon/wayfire/environment` dosyasına `KOON_POLKIT_AGENT=/aracı/yolu` yazın.
+- AccountsService profil resimleri (uzantısı olmayan dosyalar) yeniden görünür.
+- Yeni ev dizinlerinde `~/Masaüstü`, `~/İndirilenler`… klasörleri oturum açılırken oluşturulur (`xdg-user-dirs-update`).
+- **Yeni görünüm.** Nötr koyu yüzeyler, tek vurgu rengi, ince kenar çizgileri, daha kısa animasyonlar ve Inter yazı tipi (Inter kurulu değilse Cantarell ya da Noto Sans; seçim günlüğe yazılır). Vurgu renginin üzerindeki yazı her zaman okunur, görünmeyecek kadar koyu bir vurgu rengi açılır.
+- `shell.toml` içinde **yeni görünüm ayarları**: `accent` artık her `#rrggbb` değerini kabul eder, `blur = false` yalnızca bulanıklığı kapatır (yüzeyler neredeyse opak olur), `font` arayüz yazı tipini seçer. Varsayılan `glass_opacity` 0.78 oldu; duvar kâğıdı rengi yokken `auto`, `#38bdf8` yerine `#8ab4f8` kullanır. Kendi değerleriniz geçerliliğini korur.
+- Duvar kâğıdı vurgusu dosya değişikliği olaylarıyla izlenir; önceden her bileşen dosyayı 2 saniyede bir denetliyordu.
+- **Yeniden çizilen dock.** 54 px'lik çubukta 42 px simgeler ve altında 8 px boşluk (62 px yer ayırır, ekranı kaplayan pencereler dock'un üstünde biter); çalışan uygulamalar için nokta, odaktaki için vurgu renginde çizgi, daha sakin bir fare dalgası ve tek kısa başlatma sıçraması. Orta tık yeni pencere açar. Dock artık yalnızca başlığı değişen pencereler için yeniden çizilmez (boştaki masaüstünde işlemci kullanımının nedeni buydu) ve kartın yanındaki tıklamalar arkadaki pencereye ulaşır. `icon_size` varsayılanı 42 oldu (önceden 44).
+- **Yeniden çizilen üst çubuk ve Hızlı Ayarlar.** Ağ, ses ve pil, Hızlı Ayarlar'ı açan tek bir kapsülde toplandı; Wi-Fi simgesi sinyal gücünü, pil simgesi doluluğu gösterir, adlar ve sayılar Hızlı Ayarlar'dadır. Güç düğmesi de oraya taşındı. Çubuktaki her hedef 28 px, Hızlı Ayarlar'daki düğmeler 36 px yüksekliğindedir. Ses / parlaklık OSD'si küçüldü, yumuşakça belirip kaybolur ve yeni seviyeye kayar.
+- **Panel artık yoklama yapmaz.** Saat, ses, ağ ve pil olaylarla izlenir (`timerfd`, `pactl subscribe`, NetworkManager ve UPower sinyalleri). Önceden her saniye yeniden çizilir ve 3 saniyede bir `wpctl` başlatırdı. `status_interval_secs` yalnızca `pactl` yokken geçerlidir.
+- **Wayfire'da daha az bulanıklık.** `wayfire.ini` yalnızca panelin, dock'un ve başlatıcının arkasını bulanıklaştırır; hiçbir pencere animasyonu 240 ms'den uzun değildir. Var olan `~/.config/koon/wayfire/wayfire.ini` kendi değerlerini korur; uymak için `[blur]` altında `blur_by_default = app_id is "koon-panel" | app_id is "koon-dock" | app_id is "koon-launcher"` yazın.
+- **Panel, dock ve başlatıcı için tek cam.** Üçü de vurgu rengiyle hafifçe renklendirilmiş, yukarıdan aydınlanan aynı yüzeyi kullanır: üst kenarı parlaktır, dock ve başlatıcıda yumuşak bir gölge de vardır. Başlatıcıda vurgu renginde hafifçe parlayan daha büyük bir arama kutusu, başlıklar altında gruplanan sonuçlar (Frequent, All apps, Actions), simge karoları ve tuşları gösteren bir alt şerit var.
+- **Başlatıcı ve bildirimler yeniden çizildi.** Başlatıcı varsayılan olarak 600×480 (önceden 720×540; `[launcher]` ile hâlâ ayarlanır) ve ekranın üstünden %28 aşağıdadır. Bir sonuç, fareyle ancak işaretçi hareket edince seçilir. Bildirim baloncukları 340 px genişliğinde, metinleri kadar yüksek ve panelin 12 px altındadır; süre çubuğu kaldırıldı, bekleyen baloncuk artık saniyede on kez yeniden çizilmez. Çekmece içeriği kadar yüksektir.
+- **Tek parola formu.** Kilit ekranı, giriş ekranı ve kimlik doğrulama penceresi aynı 420 px kartı, parola alanını ve durum satırını (hata, Caps Lock, PAM soruları) kullanır. Saat 64 px'tir. Kilit ekranı saati, pili, ağı ve medya oynatıcılarını her saniye yoklamak yerine olaylarla izler.
+- **Kōon Ayarları:** bulanıklık için bir anahtar, kendi vurgu renginiz için bir alan, 36 px denetimler ve satırın herhangi bir yerine tıklayınca değişen anahtarlar. Görünüm, panel ve dock değişiklikleri çalışan kabuğa anında yansır; art arda yapılan değişiklikler artık birbirini ezmez. Görünüm sayfasında vurgu rengi, cam ve animasyonlar başta gelir; duvar kâğıdı önizlemeleri yüklenirken sayfa artık kaymaz.
+- **Karşılama penceresi** Kōon Ayarları ile aynı yazı boyutlarını, boşlukları ve denetimleri kullanır. Paneldeki çalışma alanı noktalarının her biri 28×28 px tıklama alanına sahiptir ve işaretçi üzerindeyken belirginleşir.
+- **Yanlış parola artık giriş ekranını kilitlemez.** greetd başarısız girişi iptal edilene kadar tutar; bu yüzden sonraki her deneme "a session is already being configured" yanıtını alıyordu. `koon-greeter` artık her hatadan sonra ve yeniden bağlandığında bu girişi iptal ediyor.
+- **Oturumu koruyan parçalar çökünce yeniden başlatılır.** Kilit ekranı bir alt süreçte çalışır; oturum kilitliyken ölürse `koon-lock` yenisini başlatır. Önceden ekran kilitli kalıyor, kilidi açacak bir şey olmuyordu. Giriş ekranı, `koon-polkit-agent` ve `swayidle` da yeniden başlatılır (`start-koon-desktop --supervise PROGRAM`) ve artık hiçbir bileşenden beş çökmeden sonra vazgeçilmez. **Mevcut kurulumlar:** yeni `/usr/share/koon-shell/wayfire/wayfire.ini` dosyasındaki `polkit =` satırını ve `/usr/share/koon-shell/wayfire/autostart` dosyasındaki `swayidle` bloğunu `~/.config/koon/wayfire/` içindeki dosyalarınıza, `/usr/share/koon/wayfire-greeter.ini` dosyasını da `/etc/greetd/` dizinine kopyalayın.
+- **Yoğun D-Bus sinyalleri artık paneli dondurmaz.** Tek bir yoğun veya donmuş uygulama (yüzlerce kez değişen bir tepsi simgesi, yanıt vermeyen bir medya oynatıcı) panelin tüm D-Bus çağrılarını kalıcı olarak durdurabiliyordu: ağ, pil, Bluetooth, tepsi. Sinyaller artık yol açtıkları sorgulardan bağımsız okunur; 10 saniye içinde yanıt vermeyen hizmet başarısız sayılır (önce parola girmeniz gerekebilecek işlemlerde 5 dakika).
+- **Monitör çıkarıldığında panel ve dock geri gelir.** Bulundukları monitör kapatılınca veya çıkarılınca, monitör geri gelse bile bir sonraki oturuma kadar kayboluyorlardı. Artık birkaç saniye içinde kalan bir monitörde yeniden görünüyorlar.
+- **Kilitleme artık sessizce başarısız olmaz.** Ekran kilitlenemezse, `Super+L`, Hızlı Ayarlar, başlatıcı veya boşta kilitleme fark etmeksizin kritik bir bildirim bunu söyler. `koon-lock --wait-locked` kilit açıldıktan hemen sonra da kilitler; önceden zaman aşımına uğruyordu. Kilit ekranı PAM'in neyi beklediğini gösterir (örneğin okuyucuda parmak) ve takılan bir denetimden 5 saniye sonra `Esc` ile vazgeçip parolayı yeniden girebilirsiniz; bu, başarısız giriş sayılmaz. Çok fazla yanlış paroladan sonra hesabın kilitli olduğunu söyler. Parmak iziyle giriş açık Fedora'da `[lock]` altındaki `pam_service = "password-auth"` okuyucuyu atlar.
+
 ## v0.1.11’deki yenilikler
 
 Kōon artık `koon-portals.conf` dosyasını kuruyor. Tarayıcıda ekran paylaşımı ve ekran görüntüsü alma işlemleri için wlr kullanılıyor. Flatpak uygulamalarındaki dosya seçimi ve ayarlar için varsayılan arka uç GTK.
@@ -178,12 +201,13 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | Crate | Tür | Görev |
 |---|---|---|
 | `koon-core` | kütüphane | Kōon Dark paleti, widget stilleri ve yeniden kullanılabilir widget'lar; sembolik ikonlar ve ikon teması çözümleme; `.desktop` ve Wayland oturumu ayrıştırma; süreç başlatma; `shell.toml` yapılandırması (okuma ve yorumları koruyan düzenleme); Unix soket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, bildirim merkezi, StatusNotifierItem sistem tepsisi, canlı yapılandırma yenileme); ses seviyesi ve çıkış cihazları; ekran parlaklığı; monitörler (`wlr-randr`); sistem bilgisi; çalışma zamanında yüklenen PAM; kullanıcı hesapları ve avatarlar; `wlr-foreign-toplevel` pencere takibi; oturum ayarları (dil, klavye, duvar kağıdı, fare, karşılama bayrağı); Wayfire (`wayfire.ini` düzenleme, kısayollar, oturumu kapatma) ve hafif mod. Vurgu rengi, cam opaklığı ve animasyon modu çalışırken değiştirilebilir |
-| `koon-panel` | program | Üst kenara sabit, alan ayıran (exclusive zone) ince durum çubuğu. **Solda** Kōon logosu (başlatıcıyı açar), animasyonlu çalışma alanı hapları ve aktif pencere başlığı, **ortada** tarih ve saat, **sağda** fare üzerine gelince canlanan kapsüllerden oluşan yuvarlak bir grup bulunur: sistem tepsisi ikonları (StatusNotifierItem; sağ tık uygulamanın menüsünü açar), bildirim zili (sayı, Rahatsız Etme), ses (tekerlekle değişir), ağ, pil (yüzde, şarj ikonu) ve güç. Sistem kapsülleri **Hızlı Ayarlar**'ı açar. Ses ve parlaklık **OSD**'sini de panel çizer |
-| `koon-dock` | program | Alt kenarda ortalanmış, yuvarlak köşeli cam dock. Sabitlenmiş uygulamaları, bir ayırıcıyı ve ardından sabitlenmemiş çalışan uygulamaları animasyonlu çalışma göstergeleriyle gösterir. Simgeler fareyi izleyen bir dalgayla büyür, üstlerinde yüzen bir isim baloncuğu gösterir, başlatılınca zıplar; sağ tık Yeni Pencere, Sabitle / Kaldır ve Kapat seçeneklerini sunar. İsteğe bağlı akıllı gizlenme. Tıklama davranışı: çalışmıyorsa başlatır, çalışıyorsa öne getirir, odaktaysa simge durumuna küçültür, birden fazla penceresi varsa aralarında geçiş yapar |
+| `koon-panel` | program | Üst kenara sabit, alan ayıran (exclusive zone) ince durum çubuğu. **Solda** Kōon logosu (başlatıcıyı açar), animasyonlu çalışma alanı hapları ve aktif pencere başlığı, **ortada** tarih ve saat, **sağda** sistem tepsisi ikonları (StatusNotifierItem; sağ tık uygulamanın menüsünü açar), bildirim zili (sayı, Rahatsız Etme) ve ağ, ses (tekerlekle değişir) ile pili gösteren, **Hızlı Ayarlar**'ı açan tek bir kapsül bulunur. Ses ve parlaklık **OSD**'sini de panel çizer |
+| `koon-dock` | program | Alt kenarda ortalanmış, yuvarlak köşeli cam dock. Sabitlenmiş uygulamaları, bir ayırıcıyı ve ardından sabitlenmemiş çalışan uygulamaları animasyonlu çalışma göstergeleriyle gösterir. Simgeler fareyi izleyen bir dalgayla büyür, üstlerinde yüzen bir isim baloncuğu gösterir, başlatılınca zıplar; orta tık yeni pencere açar, sağ tık Yeni Pencere, Sabitle / Kaldır ve Kapat seçeneklerini sunar. İsteğe bağlı akıllı gizlenme. Tıklama davranışı: çalışmıyorsa başlatır, çalışıyorsa öne getirir, odaktaysa simge durumuna küçültür, birden fazla penceresi varsa aralarında geçiş yapar |
 | `koon-launcher` | program | Tam ekran katmanda açılan başlatıcı: kategori sekmeleri, bulanık + frecency arama, hesap makinesi (`Enter` kopyalar), `>` komut çalıştırıcı ve sistem eylemleri (kilitle, oturumu kapat, uyku, yeniden başlat, kapat). Açıkken tekrar çağrılırsa kapanır. `koon-launcher --daemon` (autostart başlatır) onu `.desktop` kayıtları ve simgeler önbellekte, gizli olarak bellekte tutar; `Super` yalnızca kartı gösterir, uygulama dizinleri değiştiğinde yeniden okunur. `SIGUSR1` de aç/kapat yapar |
 | `koon-notify` | program | Bildirim sunucusu (`org.freedesktop.Notifications`): kayarak gelen baloncuklar (sağ üst veya sağ alt), geçmiş çekmecesi, Rahatsız Etme; `org.koon.Notify` üzerinden yönetilir |
 | `koon-lock` | program | Oturum kilidi (`ext-session-lock-v1`), PAM ile doğrulama, her monitörde ayrı yüzey: saat, cam giriş kartı, durum kapsülleri, medya kartı ve ikinci tıklamayla onaylanan güç çubuğu |
 | `koon-greeter` | program | greetd giriş ekranı: kullanıcı seçici, oturum seçici, klavye düzeni göstergesi, güç menüsü |
+| `koon-polkit-agent` | program (arka plan) | polkit kimlik doğrulama aracısı: yönetici parolası penceresi |
 | `koon-welcome` | program | İlk girişte açılan karşılama penceresi (katman yüzeyi değil, normal pencere): dil ve klavye düzeni, kısayol rehberi, Secure Boot anahtarı kaydı, yazılım merkezi kısayolları |
 | `koon-settings` | program | Kōon Ayarları (normal pencere): ağ ve Bluetooth, ekran ve gece ışığı, ses, güç, fare ve klavye, görünüm, panel ve bildirimler, dock, başlangıç, kısayollar, hakkında. Türkçe ve İngilizce; değişiklikler canlı uygulanır |
 
@@ -196,7 +220,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | Pil | UPower, sistem D-Bus'ı (`DisplayDevice`) |
 | Güç profili | power-profiles-daemon (`org.freedesktop.UPower.PowerProfiles`, yoksa `net.hadess.PowerProfiles`), o da yoksa TuneD (`com.redhat.tuned`, ardından `tuned-adm`) |
 | Askıya alma / yeniden başlatma / kapatma | systemd-logind (yetkiyi polkit verir) |
-| Ses seviyesi, sessize alma, çıkış cihazları | PipeWire `wpctl`, yoksa PulseAudio `pactl`. PipeWire'ın standart bir D-Bus ses API'si olmadığı için bu kısım D-Bus kullanmaz |
+| Ses seviyesi, sessize alma, çıkış cihazları | PipeWire `wpctl`, yoksa PulseAudio `pactl`. PipeWire'ın standart bir D-Bus ses API'si olmadığı için bu kısım D-Bus kullanmaz. Panel değişiklikleri `pactl subscribe` ile izler |
 | Ses tamponu | `pw-metadata` PipeWire quantum değerini hemen ayarlar; `~/.config/pipewire/pipewire.conf.d/99-koon-quantum.conf` kalıcı kılar |
 | Gece ışığı | `wlsunset`; `wayfire.ini` `[autostart]` bölümündeki `nightlight` ile başlar |
 | Başlangıç uygulamaları | `~/.config/koon/wayfire/autostart` sonunda işaretli bir bölüm; kendi satırlarınız korunur |
@@ -204,7 +228,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | Parlaklık | `/sys/class/backlight`'tan okunur, logind `Session.SetBrightness` ile yazılır (yedek: `brightnessctl`). Arka ışığı olmayan makinelerde kaydırıcı gizlenir |
 | Medya | MPRIS2 (`org.mpris.MediaPlayer2.*`), oturum D-Bus'ı |
 | Bildirimler | `koon-notify`, `org.koon.Notify` adını her zaman alır; `org.freedesktop.Notifications` adını da alır ya da onun için sırada bekler. Panel ve koon-settings Rahatsız Etme, sayaç ve çekmece için `org.koon.Notify` kullanır |
-| Canlı yapılandırma yenileme | Oturum D-Bus'ında `org.koon.Shell.ReloadConfig` sinyali (`koon-settings` gönderir); panel, dock ve bildirim merkezi dinler |
+| Canlı yapılandırma yenileme | Oturum D-Bus'ında `org.koon.Shell.ReloadConfig` sinyali (`koon-settings` gönderir); panel, dock, başlatıcı ve bildirim merkezi dinler |
 | Duvar kağıdı | `koon-settings`, oturumun `environment` dosyasına `KOON_WALLPAPER` yazar ve `swaybg`'yi yeniden başlatır |
 | Monitörler | Değişiklikleri `wlr-randr` (wlr-output-management) uygular; `wayfire.ini` içindeki `[output:AD]` kalıcı kılar |
 | Fare ve dokunmatik yüzey hızı, doğal kaydırma, dokunarak tıklama | `koon-settings`, `wayfire.ini` dosyasının `[input]` bölümünü düzenler (Wayfire hemen uygular) |
@@ -242,7 +266,7 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | `pixdecor`, `wayfire-plugin-winshadows` | yuvarlak pencere köşeleri ve gölgeler (kuruluysa kullanılır) | isteğe bağlı |
 | PAM (`libpam0g` / `pam`) | `koon-lock` şifre doğrulaması (her dağıtımda kurulu gelir) | evet |
 | Mesa (Vulkan veya GL) | GPU ile çizim. Yoksa yazılım çiziciye (tiny-skia) düşer | önerilir |
-| `wireplumber` (`wpctl`) veya `pulseaudio-utils` (`pactl`) | ses seviyesi ve çıkış cihazları | önerilir |
+| `wireplumber` (`wpctl`) ve `pulseaudio-utils` (`pactl`) | ses seviyesi ve çıkış cihazları; değişiklikleri `pactl` bildirir, o yoksa panel sesi 3 saniyede bir okur | önerilir |
 | NetworkManager, UPower, systemd-logind | ağ, pil, güç menüsü, parlaklık | önerilir |
 | `bluez` | Bluetooth (yoksa gizlenir ya da "Unavailable" görünür) | isteğe bağlı |
 | `tuned` veya `power-profiles-daemon` | güç profilleri; `tuned`, `platform_profile` olmayan makineleri de kapsar | isteğe bağlı |
@@ -250,8 +274,10 @@ Otomatik kilitleme için **logind destekli `swayidle`** kurun. On dakika işlem 
 | `gsettings` (glib) ve GNOME masaüstü şemaları | `koon-settings` içinde koyu / açık uygulama stili | isteğe bağlı |
 | `greetd` | giriş ekranı (`koon-greeter`) | isteğe bağlı |
 | `swayidle` | Boştayken, askıya almadan önce ve logind üzerinden `koon-lock --wait-locked` ile kilitleme | otomatik kilitleme için gerekli |
-| `polkit-kde` + `procps-ng` (Fedora) veya `polkit-kde-agent-1` + `procps` (Debian/Ubuntu) | Grafik arayüzde Polkit kimlik doğrulaması ve aracı tespiti | önerilir |
+| `polkit` | yönetici pencereleri (`koon-polkit-agent`) | önerilir |
+| `xdg-user-dirs` | yeni ev dizininde standart klasörler | önerilir |
 | `swaybg` | duvar kâğıdı | isteğe bağlı |
+| Inter, JetBrains Mono | kabuğun yazı tipleri (Debian `fonts-inter`, `fonts-jetbrains-mono`; Fedora `rsms-inter-fonts`, `jetbrains-mono-fonts`); yoksa Cantarell, Noto Sans ya da DejaVu kullanılır |
 | `kitty` (veya `TERMINAL` değişkeni) | terminal kısayolu (`Super+Enter`), `Terminal=true` uygulamalar ve Kōon renklerindeki hazır yapılandırma (`assets/kitty/kitty.conf`; yoksa ilk girişte `~/.config/kitty/` altına kopyalanır; JetBrains Mono Nerd Font) | isteğe bağlı |
 | `nautilus` | dosya yöneticisi kısayolu (`Super+E`; yoksa `xdg-open ~`) | isteğe bağlı |
 | `grim`, `slurp`, `satty` | `Print`: alan seçilir, satty'de düzenlenir (satty yoksa alan `~/Pictures/Screenshots` içine kaydedilir) | isteğe bağlı |
@@ -310,6 +336,7 @@ cargo run -p koon-dock
 cargo run -p koon-notify                     # önce mako/dunst'ı kapatın
 notify-send -u critical "Merhaba" "koon-notify'dan"
 cargo run -p koon-greeter                    # greetd olmadan demo modu; Esc ile çıkılır
+cargo run -p koon-polkit-agent -- --demo   # örnek yönetici penceresi; parola: `koon`
 cargo run -p koon-welcome                    # karşılama penceresi (normal pencere, her compositor'de)
 cargo run -p koon-settings -- --page dock    # ayarlar (normal pencere, her compositor'de)
 ```
@@ -344,7 +371,7 @@ greetd, `wayfire -c /etc/greetd/wayfire-greeter.ini` komutunu (`KOON_WAYFIRE_PID
 `scripts/install.sh` dosyaları şu yerlere kurar (`--prefix /usr` ile):
 
 ```
-/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome,koon-settings}
+/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-polkit-agent,koon-welcome,koon-settings}
 /usr/bin/start-koon-desktop
 /usr/share/wayland-sessions/koon-shell.desktop
 /usr/share/xdg-desktop-portal/koon-portals.conf
@@ -396,8 +423,10 @@ terminal = "kitty"
 lock_command = "koon-lock"
 
 [appearance]
-accent = "auto"                 # auto (duvar kâğıdı), sky, indigo, emerald, rose, amber
-glass_opacity = 0.82            # 0.50 – 0.95
+accent = "auto"                 # auto (duvar kâğıdı), sky, indigo, emerald, rose, amber, "#rrggbb"
+glass_opacity = 0.78            # 0.50 – 0.95
+blur = true                     # bulanıklık; kapalıyken yüzeyler neredeyse opak
+font = ""                       # arayüz yazı tipi; boş = Inter
 motion = "smooth"               # smooth, fast, reduced
 performance_mode = false        # eski donanım: blur ve pencere animasyonu yok
 
@@ -410,19 +439,19 @@ show_tray = true
 show_battery_percent = true
 show_network = true
 show_volume = true
-status_interval_secs = 3
+status_interval_secs = 3        # ses yenileme aralığı, yalnızca pactl yokken
 
 [dock]
 # "a|b": kurulu olan ilk alternatifi sabitle (hangisi varsa tek bir tarayıcı)
 pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop|org.mozilla.firefox.desktop|chromium.desktop", "kitty.desktop"]
-icon_size = 44
+icon_size = 42
 exclusive = true                # büyütülmüş pencereler dock'un üstüne taşmaz
 intelli_hide = false            # büyütülmüş/tam ekran pencere odaktayken gizlen
 magnification = true            # imleç dalgası
 
 [launcher]
-width = 720
-height = 540
+width = 600
+height = 480
 max_results = 50
 
 [notify]
@@ -492,7 +521,7 @@ Betikten Rahatsız Etme: `busctl --user call org.koon.Notify /org/koon/Notify or
 
 ## Kōon OS entegrasyonu
 
-`v*` biçiminde bir etiket gönderildiğinde [`release.yml`](.github/workflows/release.yml) workflow'u testleri çalıştırır, sekiz programın release derlemesini alır, `scripts/install.sh` ile hazırlar ve `koon-shell-linux-x86_64.tar.gz` arşivini (yanında `.sha256` ile) GitHub Release'e yükler. Arşiv `usr/` ağacını ve `etc/pam.d/koon-lock` dosyasını içerir, yani doğrudan `/` dizinine açılabilir.
+`v*` biçiminde bir etiket gönderildiğinde [`release.yml`](.github/workflows/release.yml) workflow'u testleri çalıştırır, dokuz programın release derlemesini alır, `scripts/install.sh` ile hazırlar ve `koon-shell-linux-x86_64.tar.gz` arşivini (yanında `.sha256` ile) GitHub Release'e yükler. Arşiv `usr/` ağacını ve `etc/pam.d/koon-lock` dosyasını içerir, yani doğrudan `/` dizinine açılabilir.
 
 Yeni sürüm yayınlamak için:
 
@@ -516,8 +545,8 @@ modules:
         - greetd
         - swaybg
         - swayidle
-        - polkit-kde
-        - procps-ng
+        - polkit
+        - xdg-user-dirs
         - kitty
         - nautilus
         - wireplumber
@@ -588,11 +617,12 @@ koon-shell/
 │   │   ├── autostart.rs          # autostart betiğindeki başlangıç uygulamaları
 │   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,shell,tray}.rs
 │   ├── koon-panel/src/{main,quick_settings,tray,osd,ctl}.rs
-│   ├── koon-dock/src/main.rs
+│   ├── koon-dock/src/{main,layout}.rs
 │   ├── koon-launcher/src/main.rs
 │   ├── koon-notify/src/{main,server,notification}.rs
 │   ├── koon-lock/src/main.rs
 │   ├── koon-greeter/src/{main,greetd}.rs
+│   ├── koon-polkit-agent/src/{main,agent,helper,request}.rs
 │   ├── koon-welcome/src/{main,strings}.rs
 │   └── koon-settings/src/{main,pages,strings,system}.rs, pages/{sound,power,startup}.rs
 ├── assets/

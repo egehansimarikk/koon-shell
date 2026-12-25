@@ -1787,6 +1787,7 @@ dependencies = [
  "log",
  "rustix 1.1.6",
  "sessionlockev",
+ "tokio",
 ]
 
 [[package]]
@@ -1814,6 +1815,19 @@ dependencies = [
  "koon-core",
  "log",
  "tokio",
+]
+
+[[package]]
+name = "koon-polkit-agent"
+version = "0.1.11"
+dependencies = [
+ "futures",
+ "iced",
+ "iced_layershell",
+ "koon-core",
+ "log",
+ "tokio",
+ "zbus",
 ]
 
 [[package]]
@@ -3685,6 +3699,7 @@ version = "1.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ef6dac1e96601b4fb3acccccff2139741fcb757cb9a36089bf5be91cfb285ce"
 dependencies = [
+ "getrandom",
  "js-sys",
  "serde_core",
  "wasm-bindgen",

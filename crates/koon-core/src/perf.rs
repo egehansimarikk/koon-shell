@@ -11,17 +11,22 @@
 //!   frames) and decorative motion (the dock's magnification wave and
 //!   launch bounce) is skipped;
 //! * `koon-panel` switches the compositor's blur and window animations off
-//!   ([`crate::wayfire::set_light_effects`]) and back on afterwards.
+//!   ([`sync_compositor`]) and back on afterwards. `[appearance].blur` turns
+//!   only the blur off.
 //!
 //! Follow it with `Subscription::run(perf::stream)`: the first item is the
 //! current state, then one per change of the power profile or the config.
+
+use std::time::Duration;
 
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
 use zbus::{MatchRule, MessageStream};
 
 use crate::config::Config;
+use crate::dbus::follow;
 use crate::dbus::power_profiles::{self, PowerProfile};
+use crate::wayfire::Effects;
 
 /// Give large buffers (decoded full-size images) back to the system as soon
 /// as they are freed. By default glibc raises its `mmap` threshold after the
@@ -86,10 +91,15 @@ pub async fn light() -> bool {
     Config::load().appearance.performance_mode || software_rendering() || power_saver().await
 }
 
-/// Bring the compositor's effects in line with [`light`].
+/// Bring the compositor's effects in line with [`light`] and
+/// `[appearance].blur`. Writes `wayfire.ini` only if something changes.
 pub async fn sync_compositor() -> Result<(), String> {
-    let on = light().await;
-    tokio::task::spawn_blocking(move || crate::wayfire::set_light_effects(on))
+    let light = light().await;
+    let effects = Effects {
+        blur: !light && Config::load().appearance.blur,
+        animations: !light,
+    };
+    tokio::task::spawn_blocking(move || crate::wayfire::set_effects(effects))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -113,27 +123,13 @@ async fn profile_changes() -> zbus::Result<BoxStream<'static, ()>> {
 /// The light-mode state now and after every change of the power profile or
 /// of `shell.toml` (only changes are sent).
 pub fn stream() -> impl Stream<Item = bool> {
-    iced::stream::channel(4, async |mut output| {
-        use futures::SinkExt;
-
-        let mut last = light().await;
-        if output.send(last).await.is_err() {
-            return;
-        }
+    let changes = async {
         let profiles = profile_changes().await.unwrap_or_else(|err| {
             log::warn!("power profile changes unavailable: {err}");
             futures::stream::empty().boxed()
         });
         let config = crate::dbus::shell::reload_stream();
-        let mut signals = std::pin::pin!(futures::stream::select(profiles, config));
-        while signals.next().await.is_some() {
-            let now = light().await;
-            if now != last {
-                last = now;
-                if output.send(now).await.is_err() {
-                    return;
-                }
-            }
-        }
-    })
+        Ok(futures::stream::select(profiles, config).boxed())
+    };
+    follow("light mode", changes, Duration::ZERO, light, |a, b| a == b)
 }

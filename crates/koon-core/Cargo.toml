@@ -32,3 +32,4 @@ winit-common.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }
+zbus = { workspace = true, features = ["p2p"] }

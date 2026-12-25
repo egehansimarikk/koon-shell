@@ -15,7 +15,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         return hint(strings::LOADING.get());
     }
     column![profiles(app), brightness(app), idle(app)]
-        .spacing(16)
+        .spacing(metrics::SPACE_4)
         .into()
 }
 
@@ -39,7 +39,7 @@ fn profiles(app: &App) -> Element<'_, Message> {
                 Message::System(M::Profile(p)),
             )
         });
-    let mut col = column![row(options).spacing(10)].spacing(12);
+    let mut col = column![row(options).spacing(metrics::SPACE_3)].spacing(metrics::SPACE_3);
     if let Some(tuned) = state.tuned.as_deref().filter(|t| !t.is_empty()) {
         col = col.push(hint(format!("{} {tuned}", strings::PROFILE_ACTIVE.get())));
     }
@@ -73,8 +73,11 @@ fn idle(app: &App) -> Element<'_, Message> {
         strings::IDLE.get(),
         column![
             hint(strings::IDLE_HINT.get()),
-            row(chips).spacing(6).wrap().vertical_spacing(6)
+            row(chips)
+                .spacing(metrics::SPACE_2)
+                .wrap()
+                .vertical_spacing(metrics::SPACE_2)
         ]
-        .spacing(12),
+        .spacing(metrics::SPACE_3),
     )
 }

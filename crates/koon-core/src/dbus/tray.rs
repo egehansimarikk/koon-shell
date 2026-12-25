@@ -35,7 +35,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 use zbus::{MatchRule, MessageStream};
 
-use super::{proxy, session_bus, static_path};
+use super::{drain, proxy, session_bus, static_path};
 use crate::icons::{self, IconHandle};
 
 /// Well-known name of the watcher service.
@@ -142,6 +142,7 @@ fn item_key(bus: &str, path: &str) -> String {
 /// Registered items as `(bus, path)`, in registration order.
 type Registry = Arc<Mutex<Vec<(String, String)>>>;
 
+#[derive(PartialEq)]
 enum Trigger {
     /// The list of registered items may have changed.
     List,
@@ -358,7 +359,7 @@ async fn run(output: &mut futures::channel::mpsc::Sender<TrayEvent>) -> zbus::Re
             .boxed(),
     );
 
-    let mut triggers = stream::select_all(triggers);
+    let mut triggers = drain(stream::select_all(triggers).boxed());
     let mut entries: Vec<Entry> = Vec::new();
     let mut next = Some(Trigger::List);
 
@@ -439,9 +440,10 @@ async fn external_items(conn: &zbus::Connection) -> Vec<(String, String)> {
     else {
         return Vec::new();
     };
-    let list: Vec<String> = watcher
-        .get_property("RegisteredStatusNotifierItems")
+    let list = watcher.get_property::<Vec<String>>("RegisteredStatusNotifierItems");
+    let list = tokio::time::timeout(CALL_TIMEOUT, list)
         .await
+        .unwrap_or_else(|_| Ok(Vec::new()))
         .unwrap_or_default();
     list.iter().map(|s| parse_service(s, "")).collect()
 }

@@ -5,7 +5,7 @@
 //! * A [`Tween`] holds an animated `f32`. Calling [`Tween::set`] starts a
 //!   transition from the current value to a new target; [`Tween::tick`]
 //!   advances it to the frame's timestamp. A tween moves either along a
-//!   timed curve ([`Easing`], e.g. the soft `cubic-bezier(0.22, 1, 0.36, 1)`
+//!   timed curve ([`Easing`], e.g. the soft `cubic-bezier(0.2, 0, 0, 1)`
 //!   of [`Easing::Smooth`]) or as a **damped spring** ([`Spring`]): a real
 //!   mass–spring–damper integrated in closed form over the measured frame
 //!   delta, so motion is identical at 60 Hz and 144 Hz (and after a dropped
@@ -109,14 +109,14 @@ pub fn time_scale() -> f32 {
 /// the distance travelled for distances above 1, e.g. pixels).
 pub const EPSILON: f32 = 0.001;
 
-/// State colours of small controls (toggle tiles on/off, capsule glow).
-pub const QUICK: Duration = Duration::from_millis(180);
-/// Hover / press feedback (colour, glow).
-pub const FAST: Duration = Duration::from_millis(240);
-/// Default timed transition (fades, colour changes).
-pub const NORMAL: Duration = Duration::from_millis(300);
+/// State colours of small controls (toggle tiles on/off, open popovers).
+pub const QUICK: Duration = Duration::from_millis(140);
+/// Hover / press / focus feedback.
+pub const FAST: Duration = Duration::from_millis(120);
+/// Default timed transition (fades, view changes).
+pub const NORMAL: Duration = Duration::from_millis(180);
 /// Larger timed movements.
-pub const SLOW: Duration = Duration::from_millis(340);
+pub const SLOW: Duration = Duration::from_millis(220);
 
 /// Longest frame delta a spring integrates in one tick. A surface that was
 /// hidden (no frame callbacks) resumes where it left off instead of
@@ -132,13 +132,14 @@ const MAX_DT: f32 = 0.1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Easing {
     Linear,
-    /// `cubic-bezier(0.22, 1, 0.36, 1)`: quick start, long soft landing
-    /// (the macOS-style default for UI motion).
+    /// `cubic-bezier(0.2, 0, 0, 1)`: fast out, gentle settle. Enter and
+    /// expand.
     #[default]
     Smooth,
     /// `1 - (1 - t)³`.
     EaseOutCubic,
-    /// Slow start; used for things that leave the screen.
+    /// `cubic-bezier(0.3, 0, 0.8, 0.15)`: exit and collapse.
+    Exit,
     EaseInCubic,
     EaseInOutCubic,
 }
@@ -151,6 +152,7 @@ impl Easing {
             Easing::Linear => t,
             Easing::Smooth => smooth(t),
             Easing::EaseOutCubic => ease_out_cubic(t),
+            Easing::Exit => cubic_bezier(0.3, 0.0, 0.8, 0.15, t),
             Easing::EaseInCubic => t * t * t,
             Easing::EaseInOutCubic => {
                 if t < 0.5 {
@@ -168,9 +170,9 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
-/// `cubic-bezier(0.22, 1, 0.36, 1)`.
+/// `cubic-bezier(0.2, 0, 0, 1)`.
 pub fn smooth(t: f32) -> f32 {
-    cubic_bezier(0.22, 1.0, 0.36, 1.0, t)
+    cubic_bezier(0.2, 0.0, 0.0, 1.0, t)
 }
 
 /// CSS `cubic-bezier(x1, y1, x2, y2)` evaluated at progress `t`
@@ -339,23 +341,24 @@ pub mod spring {
     use super::Spring;
 
     /// Opening / closing / resizing / sliding in: critically damped,
-    /// arrives in ~310 ms.
-    pub const SMOOTH: Spring = Spring::from_response(0.42, 1.0);
-    /// Things leaving the screen: a little quicker, ~240 ms.
-    pub const EXIT: Spring = Spring::from_response(0.32, 1.0);
-    /// Pills and indicators gliding to a new place: one tiny overshoot.
-    pub const GLIDE: Spring = Spring::from_response(0.42, 0.80);
+    /// arrives in ~200 ms.
+    pub const SMOOTH: Spring = Spring::from_response(0.27, 1.0);
+    /// Things leaving the screen: a little quicker, ~160 ms.
+    pub const EXIT: Spring = Spring::from_response(0.21, 1.0);
+    /// Pills and indicators gliding to a new place: one tiny overshoot,
+    /// settled in ~180 ms.
+    pub const GLIDE: Spring = Spring::from_response(0.24, 0.85);
     /// Selection highlight following the keyboard: fast and buttery.
     pub const SNAPPY: Spring = Spring::from_response(0.22, 0.92);
     /// Dock magnification tracking the pointer.
     pub const TRACK: Spring = Spring::from_response(0.20, 0.85);
-    /// Dock icons dropping back to rest when the pointer leaves: a soft
-    /// bounce (lightly damped).
-    pub const SETTLE: Spring = Spring::from_response(0.42, 0.66);
-    /// A popover opening: critically damped, arrives in ~300 ms.
-    pub const POPOVER: Spring = Spring::from_response(0.40, 1.0);
-    /// A popover closing: ~270 ms to invisible.
-    pub const POPOVER_EXIT: Spring = Spring::from_response(0.36, 1.0);
+    /// Dock icons dropping back to rest when the pointer leaves: a hint
+    /// of a bounce, settled in ~180 ms.
+    pub const SETTLE: Spring = Spring::from_response(0.21, 0.72);
+    /// A popover opening: critically damped, arrives in ~170 ms.
+    pub const POPOVER: Spring = Spring::from_response(0.22, 1.0);
+    /// A popover closing: ~150 ms to invisible.
+    pub const POPOVER_EXIT: Spring = Spring::from_response(0.19, 1.0);
     /// Sliders following a drag, the wheel or an external change: quick
     /// enough not to lag the pointer, ~140 ms.
     pub const FOLLOW: Spring = Spring::from_response(0.19, 1.0);
@@ -589,9 +592,9 @@ pub struct Shake {
 
 impl Shake {
     /// Total length of the shake.
-    pub const DURATION: Duration = Duration::from_millis(420);
+    pub const DURATION: Duration = Duration::from_millis(280);
     /// Peak displacement in logical pixels.
-    pub const AMPLITUDE: f32 = 10.0;
+    pub const AMPLITUDE: f32 = 8.0;
 
     pub const fn new() -> Self {
         Self {
@@ -635,10 +638,10 @@ impl Default for Shake {
     }
 }
 
-/// Three and a half decaying oscillations over `t ∈ 0..=1`.
+/// Two and a half decaying oscillations over `t ∈ 0..=1`.
 pub fn shake_offset(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
-    Shake::AMPLITUDE * (t * PI * 7.0).sin() * (1.0 - t).powi(2)
+    Shake::AMPLITUDE * (t * PI * 5.0).sin() * (1.0 - t).powi(2)
 }
 
 // ---------------------------------------------------------------------------
@@ -1563,10 +1566,10 @@ where
 /// Open/close transition of a popover surface that drops down from the
 /// panel (Quick Settings, tray menus, the notification drawer).
 ///
-/// Opening springs `0 → 1` ([`spring::POPOVER`], ~300 ms): the card scales
-/// `0.94 → 1.0` out of its top-right corner, slides down `-10 → 0 px` and
-/// fades in. Closing plays the reverse ([`spring::POPOVER_EXIT`], ~270 ms:
-/// `1.0 → 0.95`, `0 → -8 px`, fading out); keep the surface until
+/// Opening springs `0 → 1` ([`spring::POPOVER`], ~170 ms): the card scales
+/// `0.96 → 1.0` out of its top-right corner, slides down `-8 → 0 px` and
+/// fades in. Closing plays the reverse ([`spring::POPOVER_EXIT`], ~150 ms:
+/// `1.0 → 0.97`, `0 → -4 px`, fading out); keep the surface until
 /// [`Popover::is_closed`], then remove it. Re-opening while it closes
 /// continues from where it is.
 #[derive(Debug, Clone, Copy)]
@@ -1576,10 +1579,10 @@ pub struct Popover {
 }
 
 impl Popover {
-    pub const OPEN_SCALE: f32 = 0.94;
-    pub const OPEN_SHIFT: f32 = -10.0;
-    pub const CLOSE_SCALE: f32 = 0.95;
-    pub const CLOSE_SHIFT: f32 = -8.0;
+    pub const OPEN_SCALE: f32 = 0.96;
+    pub const OPEN_SHIFT: f32 = -8.0;
+    pub const CLOSE_SCALE: f32 = 0.97;
+    pub const CLOSE_SHIFT: f32 = -4.0;
     /// The closing card counts as gone below this opacity.
     const GONE: f32 = 0.03;
 
@@ -1687,11 +1690,11 @@ impl Default for Popover {
 // ---------------------------------------------------------------------------
 
 /// Length of an [`Entrance`].
-pub const ENTER: Duration = Duration::from_millis(130);
+pub const ENTER: Duration = Duration::from_millis(180);
 
 /// Opening transition for surfaces that must never be drawn half
 /// transparent (the full-screen launcher, Quick Settings): the card slides
-/// a few pixels and scales `0.97 → 1.0` over [`ENTER`] with an ease-out
+/// a few pixels and scales `0.97 → 1.0` over [`ENTER`] with the enter
 /// curve, at full opacity from its first frame. A fading full-screen
 /// overlay reads as ghosting, so there is no fade, and no closing
 /// animation either: the surface goes in the update that closes it, which
@@ -1712,7 +1715,7 @@ impl Entrance {
 
     /// Settled (fully in place).
     pub fn new() -> Self {
-        let mut t = Tween::new(1.0, ENTER, Easing::EaseOutCubic);
+        let mut t = Tween::new(1.0, ENTER, Easing::Smooth);
         t.snap(1.0);
         Self {
             t,
@@ -1813,11 +1816,11 @@ mod tests {
         let step = Duration::from_millis(8);
         while e.tick(now + step) {
             now += step;
-            assert!(now.duration_since(first) < Duration::from_millis(200));
+            assert!(now.duration_since(first) < Duration::from_millis(250));
         }
-        // 130 ms ease-out (± a frame; other tests may switch the process
+        // 180 ms (± a frame; other tests may switch the process
         // to the faster reduced-motion clock, which only shortens it).
-        assert!(now.duration_since(first) <= Duration::from_millis(140));
+        assert!(now.duration_since(first) <= Duration::from_millis(190));
         assert!((e.progress() - 1.0).abs() < 1e-3);
     }
 
@@ -1827,6 +1830,7 @@ mod tests {
             Easing::Linear,
             Easing::Smooth,
             Easing::EaseOutCubic,
+            Easing::Exit,
             Easing::EaseInCubic,
             Easing::EaseInOutCubic,
         ] {
@@ -1850,7 +1854,7 @@ mod tests {
             assert!(y + 1e-5 >= prev, "monotonic at {i}");
             prev = y;
         }
-        assert!(smooth(0.25) > 0.6, "{}", smooth(0.25));
+        assert!(smooth(0.25) > 0.55, "{}", smooth(0.25));
     }
 
     #[test]
@@ -1870,9 +1874,9 @@ mod tests {
             }
         });
         let arrived = arrived.unwrap();
-        assert!((0.24..=0.40).contains(&arrived), "95 % after {arrived}s");
+        assert!((0.16..=0.24).contains(&arrived), "95 % after {arrived}s");
         assert!(peak <= 1.0 + 1e-4, "peak {peak}");
-        assert!(elapsed_total < 1.0, "settled after {elapsed_total}s");
+        assert!(elapsed_total < 0.6, "settled after {elapsed_total}s");
         assert!(!t.is_animating());
         assert_eq!(t.value(), 1.0);
     }
@@ -1997,7 +2001,7 @@ mod tests {
 
         p.open_at(start);
         let opened = arrival(&mut p, start, 1.0);
-        assert!((0.26..=0.32).contains(&opened), "open took {opened}s");
+        assert!((0.15..=0.19).contains(&opened), "open took {opened}s");
         // Let it settle.
         let mut now = start;
         for _ in 0..120 {
@@ -2010,7 +2014,7 @@ mod tests {
         p.close_at(now);
         assert!(p.is_closing() && !p.is_closed());
         let closed = arrival(&mut p, now, 0.0);
-        assert!((0.24..=0.32).contains(&closed), "close took {closed}s");
+        assert!((0.12..=0.17).contains(&closed), "close took {closed}s");
         // Closing heads for its own end pose.
         assert!(p.scale() < 1.0 && p.scale() >= Popover::CLOSE_SCALE);
         for _ in 0..30 {
@@ -2027,12 +2031,12 @@ mod tests {
         p.open_at(start);
         p.tick(start + Duration::from_millis(400));
         p.close_at(start + Duration::from_millis(400));
-        p.tick(start + Duration::from_millis(480));
+        p.tick(start + Duration::from_millis(440));
         let midway = p.progress();
         assert!(midway > 0.2 && midway < 1.0, "{midway}");
-        p.open_at(start + Duration::from_millis(480));
+        p.open_at(start + Duration::from_millis(440));
         assert!(!p.is_closing() && !p.is_closed());
-        p.tick(start + Duration::from_millis(490));
+        p.tick(start + Duration::from_millis(450));
         assert!(p.progress() > 0.1, "no jump back to zero");
     }
 

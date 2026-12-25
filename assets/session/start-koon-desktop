@@ -6,6 +6,10 @@
 #                                      koon-panel and koon-dock, and open
 #                                      koon-welcome on first login; run by
 #                                      wayfire.ini's [autostart]
+#   start-koon-desktop --supervise PROGRAM [ARG…]
+#                                      (internal) run PROGRAM and start it
+#                                      again when it fails, until the
+#                                      compositor ends
 #
 # Works both installed (/usr/bin) and straight from a source checkout
 # (assets/session/start-koon-desktop). From a checkout, binaries from
@@ -27,6 +31,11 @@
 #   KOON_WAYFIRE_PID         Wayfire's PID (this shell execs into it); the
 #                            shell's Log Out sends it SIGTERM
 #   KOON_SESSION_SCRIPT      this script, for wayfire.ini's [autostart]
+#   KOON_SUPERVISOR          the same, set only by scripts that know
+#                            --supervise: the user's Wayfire files may be
+#                            newer than this script (image rollback)
+#   KOON_POLKIT_AGENT        the polkit agent, for wayfire.ini's [autostart];
+#                            set it in the environment file to use another
 
 set -euo pipefail
 
@@ -60,8 +69,14 @@ log() { printf '[koon] %s\n' "$*" >&2; }
 # ---------------------------------------------------------------------------
 # --components: supervise shell components inside the running compositor
 # ---------------------------------------------------------------------------
+compositor_running() {
+    # A compositor that crashed leaves its socket behind.
+    [[ -n "${WAYLAND_DISPLAY:-}" && -S "$runtime_dir/${WAYLAND_DISPLAY##*/}" ]] || return 1
+    [[ -z "${KOON_WAYFIRE_PID:-}" ]] || kill -0 "$KOON_WAYFIRE_PID" 2>/dev/null
+}
+
 supervise() {
-    local name="$1" restarts=0 started status
+    local name="$1" delay=1 started status
     if ! command -v "$name" >/dev/null 2>&1; then
         log "$name not found in PATH; skipping"
         return 0
@@ -69,23 +84,26 @@ supervise() {
     while :; do
         started=$SECONDS
         status=0
-        "$name" || status=$?
+        "$@" || status=$?
         # Compositor gone: the session is over.
-        if [[ -z "${WAYLAND_DISPLAY:-}" || ! -S "$runtime_dir/${WAYLAND_DISPLAY##*/}" ]]; then
-            return 0
-        fi
+        compositor_running || return 0
         [[ $status -eq 0 ]] && return 0
-        # Reset the crash counter after a minute of healthy uptime.
-        (( SECONDS - started > 60 )) && restarts=0
-        restarts=$((restarts + 1))
-        if (( restarts > 5 )); then
-            log "$name keeps crashing (exit $status); giving up"
-            return 1
-        fi
-        log "$name exited with status $status; restarting ($restarts/5)"
-        sleep 1
+        # Start over after a minute of healthy uptime.
+        (( SECONDS - started > 60 )) && delay=1
+        log "$name exited with status $status; restarting in ${delay}s"
+        # Never give up: without these programs the session can't be locked,
+        # administered or used.
+        sleep "$delay"
+        # By now the next session may have a socket of the same name.
+        compositor_running || return 0
+        delay=$((delay * 2 > 30 ? 30 : delay * 2))
     done
 }
+
+if [[ "${1:-}" == "--supervise" ]]; then
+    supervise "${@:2}"
+    exit
+fi
 
 # Portal executables often live outside PATH. Check their registration files
 # without starting services or waiting for the session bus.
@@ -123,6 +141,12 @@ if [[ "${1:-}" == "--components" ]]; then
     fi
     wait
     exit 0
+fi
+
+# A file written for a newer version must not start a session in a session.
+if [[ "${1:-}" == -* ]]; then
+    log "unknown option $1"
+    exit 2
 fi
 
 # ---------------------------------------------------------------------------
@@ -210,7 +234,21 @@ else
     fi
 fi
 
+# Not inherited from an outer Kōon session; the environment file may set it
+# to use another agent.
+unset KOON_POLKIT_AGENT
 load_environment "$config_dir/environment"
+
+# ~/Desktop, ~/Downloads… for a new home directory. Wayfire runs no XDG
+# autostart, where other desktops do this. Existing (customised) entries of
+# user-dirs.dirs are kept.
+if (( ! from_source )); then
+    if command -v xdg-user-dirs-update >/dev/null 2>&1; then
+        xdg-user-dirs-update || log "warning: xdg-user-dirs-update failed"
+    else
+        log "warning: xdg-user-dirs-update not found; install xdg-user-dirs"
+    fi
+fi
 
 # kitty: give new users the Kōon look (never overwrite an existing config;
 # a source checkout leaves $HOME alone).
@@ -247,7 +285,14 @@ fi
 log "config: $config_dir  share: $KOON_SHARE  log: $KOON_LOG"
 export KOON_WAYFIRE_CONFIG_DIR="$config_dir"
 export KOON_SESSION_SCRIPT="$self"
-export KOON_POLKIT_AGENT="$script_dir/koon-polkit-agent"
+export KOON_SUPERVISOR="$self"
+# Started once, by the `polkit` entry of wayfire.ini's [autostart]. PATH
+# holds this script's directory (or the checkout's target directory).
+export KOON_POLKIT_AGENT="${KOON_POLKIT_AGENT:-$(command -v koon-polkit-agent || true)}"
+[[ -n "$KOON_POLKIT_AGENT" ]] || {
+    KOON_POLKIT_AGENT=koon-polkit-agent
+    log "warning: koon-polkit-agent not found; administrator prompts will not work"
+}
 # This shell becomes Wayfire below, so its PID is the compositor's.
 export KOON_WAYFIRE_PID=$$
 

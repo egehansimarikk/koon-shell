@@ -9,7 +9,9 @@
 //! `org.koon.Shell.ReloadConfig` ([`crate::dbus::shell`]) so the running
 //! panel, dock and notification centre call [`Config::load`] again.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::Deserialize;
 
@@ -31,12 +33,12 @@ pub struct Config {
 }
 
 /// Accent colour: follow the wallpaper, or pin a preset (the colours live in
-/// `theme::palette`).
+/// `theme::palette`) or any `#rrggbb`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(try_from = "String")]
 pub enum Accent {
-    /// The `koon-wall` wallpaper accent ([`crate::accent`]), Kōon Sky
-    /// without one.
+    /// The `koon-wall` wallpaper accent ([`crate::accent`]), the neutral
+    /// fallback without one.
     #[default]
     Auto,
     Sky,
@@ -44,9 +46,12 @@ pub enum Accent {
     Emerald,
     Rose,
     Amber,
+    /// `0xRRGGBB`.
+    Custom(u32),
 }
 
 impl Accent {
+    /// Everything `koon-settings` offers as a swatch.
     pub const ALL: [Accent; 6] = [
         Accent::Auto,
         Accent::Sky,
@@ -57,15 +62,40 @@ impl Accent {
     ];
 
     /// The value written to `shell.toml`.
-    pub fn as_str(self) -> &'static str {
-        match self {
+    pub fn as_str(self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
             Accent::Auto => "auto",
             Accent::Sky => "sky",
             Accent::Indigo => "indigo",
             Accent::Emerald => "emerald",
             Accent::Rose => "rose",
             Accent::Amber => "amber",
-        }
+            Accent::Custom(rgb) => return Cow::Owned(format!("#{rgb:06x}")),
+        })
+    }
+}
+
+impl TryFrom<String> for Accent {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let value = value.trim();
+        Accent::ALL
+            .into_iter()
+            .find(|a| a.as_str() == value)
+            .or_else(|| {
+                value
+                    .starts_with('#')
+                    .then(|| crate::accent::parse_hex(value))
+                    .flatten()
+                    .map(Accent::Custom)
+            })
+            .ok_or_else(|| {
+                format!(
+                    "unknown accent \"{value}\": expected auto, sky, indigo, emerald, rose, \
+                     amber or #rrggbb"
+                )
+            })
     }
 }
 
@@ -98,8 +128,13 @@ impl Motion {
 #[serde(default)]
 pub struct AppearanceConfig {
     pub accent: Accent,
-    /// Opacity of glass surfaces (panel, popovers, dock, toasts), 0.50–0.95.
+    /// Opacity of the blurred surfaces (panel, dock, launcher, lock card),
+    /// 0.50–0.95.
     pub glass_opacity: f32,
+    /// Compositor blur. Without it those surfaces are nearly opaque.
+    pub blur: bool,
+    /// UI font family; empty = Inter ([`crate::fonts`]). Read at start-up.
+    pub font: String,
     pub motion: Motion,
     /// Performance mode for old hardware: always run in light mode
     /// ([`crate::perf`]).
@@ -111,6 +146,8 @@ impl Default for AppearanceConfig {
         Self {
             accent: Accent::Auto,
             glass_opacity: GLASS_OPACITY_DEFAULT,
+            blur: true,
+            font: String::new(),
             motion: Motion::Smooth,
             performance_mode: false,
         }
@@ -118,7 +155,7 @@ impl Default for AppearanceConfig {
 }
 
 /// Default and allowed range of `[appearance].glass_opacity`.
-pub const GLASS_OPACITY_DEFAULT: f32 = 0.82;
+pub const GLASS_OPACITY_DEFAULT: f32 = 0.78;
 pub const GLASS_OPACITY_RANGE: (f32, f32) = (0.50, 0.95);
 
 impl AppearanceConfig {
@@ -148,11 +185,12 @@ pub struct PanelConfig {
     pub show_tray: bool,
     /// Percentage next to the battery icon.
     pub show_battery_percent: bool,
-    /// Network capsule.
+    /// Network icon.
     pub show_network: bool,
-    /// Volume capsule.
+    /// Volume icon.
     pub show_volume: bool,
-    /// Seconds between network / battery / volume refreshes.
+    /// Seconds between volume refreshes on systems without `pactl`, the only
+    /// ones where the panel can't follow the changes as they happen.
     pub status_interval_secs: u64,
 }
 
@@ -163,7 +201,7 @@ pub struct DockConfig {
     /// installed are skipped silently; `a.desktop|b.desktop` pins the first
     /// installed alternative ([`crate::dock_pins::resolve`]).
     pub pinned: Vec<String>,
-    /// Icon size in logical pixels.
+    /// Icon size in logical pixels; the dock is 12 px taller.
     pub icon_size: u16,
     /// Reserve screen space so maximised windows don't cover the dock.
     /// Ignored when `intelli_hide` is on.
@@ -308,7 +346,7 @@ impl Default for DockConfig {
             .into_iter()
             .map(String::from)
             .collect(),
-            icon_size: 44,
+            icon_size: 42,
             exclusive: true,
             intelli_hide: false,
             magnification: true,
@@ -319,8 +357,8 @@ impl Default for DockConfig {
 impl Default for LauncherConfig {
     fn default() -> Self {
         Self {
-            width: 720,
-            height: 540,
+            width: 600,
+            height: 480,
             max_results: 50,
         }
     }
@@ -437,6 +475,12 @@ impl From<&str> for ConfigValue {
     }
 }
 
+impl From<Cow<'_, str>> for ConfigValue {
+    fn from(v: Cow<'_, str>) -> Self {
+        ConfigValue::Str(v.into_owned())
+    }
+}
+
 impl From<String> for ConfigValue {
     fn from(v: String) -> Self {
         ConfigValue::Str(v)
@@ -509,6 +553,9 @@ pub fn patch_document(src: &str, edits: &[ConfigEdit]) -> Result<String, String>
 /// so its documented defaults carry over. Blocking: call it from
 /// `tokio::task::spawn_blocking`.
 pub fn save_patch(edits: &[ConfigEdit]) -> Result<PathBuf, String> {
+    // Two changes in quick succession must not start from the same file.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let path = user_path();
     let src = match std::fs::read_to_string(&path) {
         Ok(src) => src,

@@ -10,8 +10,8 @@ mod sound;
 mod startup;
 
 use iced::widget::{
-    Space, button, column, container, image as img, row, scrollable, slider, svg, text, text_input,
-    toggler,
+    Space, button, column, container, image as img, mouse_area, row, scrollable, slider, svg, text,
+    text_input, toggler,
 };
 use iced::{Alignment, Element, Font, Length};
 use koon_core::anim;
@@ -21,8 +21,8 @@ use koon_core::display::SCALES;
 use koon_core::icons::{self, symbolic};
 use koon_core::night_light::{self, NightLight};
 use koon_core::setup::Libinput;
-use koon_core::theme::{self, palette};
-use koon_core::widgets::{self, LIGHT, SEMIBOLD, truncate};
+use koon_core::theme::{self, metrics, palette};
+use koon_core::widgets::{self, MEDIUM, SEMIBOLD, accent_button, choice, sized_button, truncate};
 
 use crate::system::{Level, SystemMessage};
 use crate::{
@@ -32,12 +32,16 @@ use crate::{
 
 const SIDEBAR_WIDTH: f32 = 240.0;
 const CONTENT_MAX: f32 = 760.0;
-const THUMB_W: f32 = 152.0;
-const THUMB_H: f32 = 86.0;
+const THUMB_W: f32 = 140.0;
+const THUMB_H: f32 = 80.0;
 /// Networks listed (strongest first).
 const MAX_NETWORKS: usize = 12;
+/// Column of an accent swatch and its label.
+const SWATCH_W: f32 = 84.0;
+/// Placeholder of the custom accent field.
+const ACCENT_EXAMPLE: &str = "#8ab4f8";
 /// How far a page slides up while it fades in.
-const PAGE_RISE: f32 = 14.0;
+const PAGE_RISE: f32 = metrics::SPACE_3;
 /// Id of the page's scrollable, to go back to the top on a page change.
 pub const PAGE_SCROLL: &str = "page";
 
@@ -56,20 +60,24 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Page::Shortcuts => shortcuts(app),
         Page::About => about(app),
     };
-    let page = column![text(app.page.label()).size(26).font(LIGHT), content]
-        .spacing(18)
-        .max_width(CONTENT_MAX);
+    let page = column![
+        text(app.page.label()).size(metrics::FONT_XL).font(SEMIBOLD),
+        content
+    ]
+    .spacing(metrics::SPACE_4)
+    .max_width(CONTENT_MAX);
     let page = scrollable(
         container(page)
             .padding(iced::Padding {
                 top: 0.0,
-                right: 18.0,
-                bottom: 8.0,
-                left: 4.0,
+                right: metrics::SPACE_4,
+                bottom: metrics::SPACE_2,
+                left: metrics::SPACE_1,
             })
             .center_x(Length::Fill),
     )
     .id(PAGE_SCROLL)
+    .direction(widgets::thin_scrollbar())
     .height(Length::Fill)
     .style(theme::thin_scrollable);
     let page = anim::transform(anim::opacity(page, o)).translate(0.0, (1.0 - o) * PAGE_RISE);
@@ -79,7 +87,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         container(page)
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding([24, 20]),
+            .padding([metrics::SPACE_6, metrics::SPACE_5]),
     ]
     .into()
 }
@@ -88,30 +96,39 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     let logo = svg(svg::Handle::from_memory(symbolic::LOGO))
         .width(Length::Fixed(28.0))
         .height(Length::Fixed(28.0));
-    let header = row![logo, text(strings::HEADING.get()).size(18).font(SEMIBOLD)]
-        .spacing(10)
-        .align_y(Alignment::Center);
+    let header = row![
+        logo,
+        text(strings::HEADING.get())
+            .size(metrics::FONT_LG)
+            .font(SEMIBOLD)
+    ]
+    .spacing(metrics::SPACE_3)
+    .align_y(Alignment::Center);
 
-    let mut items = column![].spacing(2);
+    let mut items = column![];
     for page in Page::ALL {
         let selected = page == app.page;
         let color = if selected {
             palette::TEXT
         } else {
-            palette::TEXT_MUTED
+            palette::TEXT_SECONDARY
         };
         let icon_color = if selected { palette::accent() } else { color };
         items = items.push(
             button(
                 row![
                     icons::symbolic(page.icon(), 16.0, icon_color),
-                    text(page.label()).size(13).style(theme::text_color(color)),
+                    text(page.label())
+                        .size(metrics::FONT_MD)
+                        .style(theme::text_color(color)),
                 ]
-                .spacing(10)
+                .spacing(metrics::SPACE_3)
+                .height(Length::Fill)
                 .align_y(Alignment::Center),
             )
             .width(Length::Fill)
-            .padding([8, 12])
+            .height(Length::Fixed(metrics::TARGET))
+            .padding([0.0, metrics::SPACE_3])
             .style(theme::list_row(selected))
             .on_press(Message::Page(page)),
         );
@@ -120,23 +137,22 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     let status: Element<'_, Message> = match &app.status {
         Status::Idle => Space::new().into(),
         Status::Saved => row![
-            icons::symbolic(symbolic::CHECK, 13.0, palette::SUCCESS),
+            icons::symbolic(symbolic::CHECK, 16.0, palette::SUCCESS),
             text(strings::SAVED.get())
-                .size(12)
-                .style(theme::text_color(palette::TEXT_MUTED)),
+                .size(metrics::FONT_SM)
+                .style(theme::text_color(palette::TEXT_SECONDARY)),
         ]
-        .spacing(6)
+        .spacing(metrics::SPACE_2)
         .align_y(Alignment::Center)
         .into(),
         Status::Failed(err) => column![
             text(strings::SAVE_FAILED.get())
-                .size(12)
+                .size(metrics::FONT_SM)
                 .style(theme::text_color(palette::DANGER)),
             text(truncate(&strings::error(err), 120))
-                .size(11)
-                .style(theme::text_color(palette::TEXT_DIM)),
+                .size(metrics::FONT_XS)
+                .style(theme::text_color(palette::TEXT_MUTED)),
         ]
-        .spacing(2)
         .into(),
     };
 
@@ -144,20 +160,21 @@ fn sidebar(app: &App) -> Element<'_, Message> {
         column![
             header,
             scrollable(items)
+                .direction(widgets::thin_scrollbar())
                 .height(Length::Fill)
                 .style(theme::thin_scrollable),
             status
         ]
-        .spacing(20)
-        .padding(16),
+        .spacing(metrics::SPACE_5)
+        .padding(metrics::SPACE_4),
     )
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(theme::glass_card);
+    .style(theme::popover_card);
     container(card)
         .width(Length::Fixed(SIDEBAR_WIDTH))
         .height(Length::Fill)
-        .padding(12)
+        .padding(metrics::SPACE_3)
         .into()
 }
 
@@ -167,62 +184,59 @@ fn sidebar(app: &App) -> Element<'_, Message> {
 
 /// A glass card with a title.
 fn card<'a>(title: &'a str, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    container(column![text(title).size(15).font(SEMIBOLD), body.into()].spacing(14))
-        .padding(18)
-        .width(Length::Fill)
-        .style(theme::glass_card)
-        .into()
+    container(
+        column![
+            text(title).size(metrics::FONT_LG).font(SEMIBOLD),
+            body.into()
+        ]
+        .spacing(metrics::SPACE_3),
+    )
+    .padding(metrics::SPACE_4)
+    .width(Length::Fill)
+    .style(theme::popover_card)
+    .into()
 }
 
 fn hint<'a>(s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(s)
-        .size(12)
-        .style(theme::text_color(palette::TEXT_DIM))
+        .size(metrics::FONT_SM)
+        .style(theme::text_color(palette::TEXT_MUTED))
         .into()
 }
 
 fn muted<'a>(s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(s)
-        .size(13)
-        .style(theme::text_color(palette::TEXT_MUTED))
+        .size(metrics::FONT_MD)
+        .style(theme::text_color(palette::TEXT_SECONDARY))
         .into()
 }
 
-/// A selectable option card: title, hint (left out if empty), check mark if
-/// chosen.
-fn choice<'a>(
-    title: impl text::IntoFragment<'a>,
-    hint_text: &'a str,
-    selected: bool,
-    on_press: Message,
+/// Padding that makes a text field of body text as high as a button.
+fn field_padding() -> [f32; 2] {
+    // iced's default line height is 1.3.
+    let line = metrics::FONT_MD * 1.3;
+    [(metrics::TARGET - line) / 2.0, metrics::SPACE_3]
+}
+
+/// A label and its switch. The whole row toggles, not just the switch.
+fn switch<'a>(
+    label: &'a str,
+    on: bool,
+    on_toggle: impl Fn(bool) -> Message + 'a,
 ) -> Element<'a, Message> {
-    let mark: Element<'a, Message> = if selected {
-        icons::symbolic(symbolic::CHECK, 16.0, palette::accent())
-    } else {
-        Space::new().width(Length::Fixed(16.0)).into()
-    };
-    let mut label = column![text(title).font(SEMIBOLD)]
-        .spacing(2)
-        .width(Length::Fill);
-    if !hint_text.is_empty() {
-        label = label.push(
-            text(hint_text)
-                .size(12)
-                .style(theme::text_color(palette::TEXT_DIM)),
-        );
-    }
-    button(row![label, mark].align_y(Alignment::Center))
-        .padding([10, 14])
-        .width(Length::Fill)
-        .style(theme::list_row(selected))
-        .on_press(on_press)
-        .into()
+    let press = on_toggle(!on);
+    mouse_area(
+        container(widgets::switch_row(label, on, on_toggle))
+            .center_y(Length::Fixed(metrics::TARGET)),
+    )
+    .interaction(iced::mouse::Interaction::Pointer)
+    .on_press(press)
+    .into()
 }
 
 /// A small selectable chip (resolutions, refresh rates, scales).
 fn chip<'a>(label: String, selected: bool, on_press: Message) -> Element<'a, Message> {
-    button(text(label).size(12))
-        .padding([6, 12])
+    sized_button(text(label).size(metrics::FONT_SM))
         .style(theme::list_row(selected))
         .on_press(on_press)
         .into()
@@ -235,15 +249,17 @@ fn slider_line<'a>(
     control: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     row![
-        text(label).size(13).width(Length::Fixed(150.0)),
+        text(label)
+            .size(metrics::FONT_MD)
+            .width(Length::Fixed(150.0)),
         control.into(),
         text(value)
-            .size(12)
-            .style(theme::text_color(palette::TEXT_MUTED))
+            .size(metrics::FONT_SM)
+            .style(theme::text_color(palette::TEXT_SECONDARY))
             .width(Length::Fixed(56.0))
             .align_x(Alignment::End),
     ]
-    .spacing(12)
+    .spacing(metrics::SPACE_3)
     .align_y(Alignment::Center)
     .into()
 }
@@ -257,26 +273,28 @@ fn level_slider<'a>(label: &'a str, level: Level, percent: u8) -> Element<'a, Me
             Message::System(SystemMessage::Level(level, v.round() as u8))
         })
         .step(1.0_f32)
+        .height(widgets::SLIDER_HEIGHT)
         .style(theme::slider),
     )
 }
 
 fn small_button<'a>(label: &'a str, on_press: Option<Message>) -> Element<'a, Message> {
-    button(text(label).size(12))
-        .padding([6, 12])
-        .style(theme::tile(false))
+    sized_button(text(label).size(metrics::FONT_SM))
+        .style(theme::neutral_button)
         .on_press_maybe(on_press)
         .into()
 }
 
 fn icon_button<'a>(icon: &'static [u8], on_press: Option<Message>) -> Element<'a, Message> {
     let color = if on_press.is_some() {
-        palette::TEXT_MUTED
+        palette::TEXT_SECONDARY
     } else {
-        palette::TEXT_DIM
+        palette::TEXT_MUTED
     };
-    button(icons::symbolic(icon, 14.0, color))
-        .padding(6)
+    button(container(icons::symbolic(icon, 16.0, color)).center(Length::Fill))
+        .width(Length::Fixed(metrics::TARGET))
+        .height(Length::Fixed(metrics::TARGET))
+        .padding(0)
         .style(theme::ghost_button)
         .on_press_maybe(on_press)
         .into()
@@ -292,21 +310,21 @@ fn appearance(app: &App) -> Element<'_, Message> {
 
     // Performance mode
     let mut performance = column![
-        widgets::switch_row(
+        switch(
             strings::PERFORMANCE.get(),
             a.performance_mode,
             Message::PerformanceMode
         ),
         hint(strings::PERFORMANCE_HINT.get()),
     ]
-    .spacing(10);
+    .spacing(metrics::SPACE_3);
     if app.light && !a.performance_mode {
         performance = performance.push(hint(strings::PERFORMANCE_AUTO.get()));
     }
     let performance = container(performance)
-        .padding(18)
+        .padding(metrics::SPACE_4)
         .width(Length::Fill)
-        .style(theme::glass_card);
+        .style(theme::popover_card);
 
     // App style
     let style: Element<'_, Message> = match app.dark {
@@ -316,10 +334,10 @@ fn appearance(app: &App) -> Element<'_, Message> {
                 choice(strings::THEME_DARK.get(), "", dark, Message::Dark(true)),
                 choice(strings::THEME_LIGHT.get(), "", !dark, Message::Dark(false)),
             ]
-            .spacing(10),
+            .spacing(metrics::SPACE_3),
             hint(strings::THEME_HINT.get()),
         ]
-        .spacing(10)
+        .spacing(metrics::SPACE_3)
         .into(),
     };
     let style = card(strings::THEME.get(), style);
@@ -333,113 +351,161 @@ fn appearance(app: &App) -> Element<'_, Message> {
                 choice(strings::LANG_TR, "", turkish, Message::Language(true)),
                 choice(strings::LANG_EN, "", !turkish, Message::Language(false)),
             ]
-            .spacing(10),
+            .spacing(metrics::SPACE_3),
             hint(strings::LANGUAGE_HINT.get()),
         ]
-        .spacing(10),
+        .spacing(metrics::SPACE_3),
     );
 
     // Wallpaper
-    let thumbs = app.wallpapers.iter().filter_map(|w| {
-        let handle = w.thumb.clone()?;
+    // A preview that is still being decoded already takes its place, so
+    // nothing moves under the pointer.
+    let thumbs = app.wallpapers.iter().map(|w| {
         let selected = app.wallpaper.as_deref() == Some(w.path.as_path());
-        Some(
-            button(
-                img(handle)
-                    .width(Length::Fixed(THUMB_W))
-                    .height(Length::Fixed(THUMB_H))
-                    .content_fit(iced::ContentFit::Cover)
-                    .border_radius(8.0)
-                    .opacity(o),
-            )
-            .padding(3)
+        let preview: Element<'_, Message> = match &w.thumb {
+            Some(handle) => img(handle.clone())
+                .width(Length::Fixed(THUMB_W))
+                .height(Length::Fixed(THUMB_H))
+                .content_fit(iced::ContentFit::Cover)
+                .border_radius(metrics::concentric(metrics::RADIUS_MD, metrics::SPACE_1))
+                .opacity(o)
+                .into(),
+            None => Space::new()
+                .width(Length::Fixed(THUMB_W))
+                .height(Length::Fixed(THUMB_H))
+                .into(),
+        };
+        button(preview)
+            .padding(metrics::SPACE_1)
             .style(theme::thumbnail(selected))
             .on_press(Message::PickWallpaper(w.path.clone()))
-            .into(),
-        )
+            .into()
     });
     let grid: Element<'_, Message> = if !app.wallpapers_loaded {
         hint(strings::LOADING.get())
     } else if app.wallpapers.is_empty() {
         hint(strings::NO_WALLPAPERS.get())
     } else {
-        row(thumbs).spacing(10).wrap().vertical_spacing(10).into()
+        row(thumbs)
+            .spacing(metrics::SPACE_3)
+            .wrap()
+            .vertical_spacing(metrics::SPACE_3)
+            .into()
     };
     let mut picker = row![
         text_input(strings::WALLPAPER_PATH.get(), &app.wallpaper_input)
             .on_input(Message::WallpaperPath)
             .on_submit(Message::WallpaperPathSubmit)
-            .padding([8, 10])
-            .size(13)
+            .padding(field_padding())
+            .size(metrics::FONT_MD)
             .style(theme::password_input(false)),
         small_button(
             strings::SET.get(),
             (!app.wallpaper_input.trim().is_empty()).then_some(Message::WallpaperPathSubmit)
         ),
     ]
-    .spacing(8)
+    .spacing(metrics::SPACE_2)
     .align_y(Alignment::Center);
     if app.file_chooser.is_some() {
         picker = picker.push(
-            button(
+            sized_button(
                 row![
-                    icons::symbolic(symbolic::FOLDER, 14.0, palette::TEXT),
-                    text(strings::CHOOSE_FILE.get()).size(12)
+                    icons::symbolic(symbolic::FOLDER, 16.0, palette::TEXT),
+                    text(strings::CHOOSE_FILE.get()).size(metrics::FONT_SM)
                 ]
-                .spacing(6)
+                .spacing(metrics::SPACE_2)
                 .align_y(Alignment::Center),
             )
-            .padding([6, 12])
-            .style(theme::tile(false))
+            .style(theme::neutral_button)
             .on_press(Message::ChooseFile),
         );
     }
     let wallpaper = card(
         strings::WALLPAPER.get(),
-        column![hint(strings::WALLPAPER_HINT.get()), grid, picker].spacing(12),
+        column![hint(strings::WALLPAPER_HINT.get()), grid, picker].spacing(metrics::SPACE_3),
     );
 
-    // Accent
-    let swatches = Accent::ALL.into_iter().map(|accent| {
+    // Accent: the presets, and the colour typed below them.
+    let typed = koon_core::accent::parse_hex(&app.accent_input).map(Accent::Custom);
+    let custom = match a.accent {
+        Accent::Custom(_) => typed.or(Some(a.accent)),
+        _ => typed,
+    };
+    let swatches = Accent::ALL.into_iter().chain(custom).map(|accent| {
         let selected = a.accent == accent;
         column![
-            button(
-                Space::new()
-                    .width(Length::Fixed(30.0))
-                    .height(Length::Fixed(30.0))
-            )
-            .padding(0)
-            .style(theme::swatch(swatch_color(accent), selected))
-            .on_press(Message::Accent(accent)),
+            button(Space::new())
+                .width(Length::Fixed(metrics::TARGET))
+                .height(Length::Fixed(metrics::TARGET))
+                .padding(0)
+                .style(theme::swatch(swatch_color(accent), selected))
+                .on_press(Message::Accent(accent)),
             text(accent_label(accent))
-                .size(11)
+                .size(metrics::FONT_XS)
                 .style(theme::text_color(if selected {
                     palette::TEXT
                 } else {
-                    palette::TEXT_MUTED
+                    palette::TEXT_SECONDARY
                 })),
         ]
-        .spacing(6)
+        .spacing(metrics::SPACE_2)
         .align_x(Alignment::Center)
-        .width(Length::Fixed(84.0))
+        .width(Length::Fixed(SWATCH_W))
         .into()
     });
-    let accent = card(strings::ACCENT.get(), row(swatches).spacing(8));
+    let invalid = typed.is_none() && !app.accent_input.trim().is_empty();
+    let accent = card(
+        strings::ACCENT.get(),
+        column![
+            row(swatches)
+                .spacing(metrics::SPACE_2)
+                .wrap()
+                .vertical_spacing(metrics::SPACE_3),
+            row![
+                text(strings::ACCENT_CUSTOM_LABEL.get())
+                    .size(metrics::FONT_MD)
+                    .width(Length::Fill),
+                text_input(ACCENT_EXAMPLE, &app.accent_input)
+                    .on_input(Message::AccentInput)
+                    .on_submit(Message::AccentSubmit)
+                    .padding(field_padding())
+                    .size(metrics::FONT_MD)
+                    .font(Font::MONOSPACE)
+                    .width(Length::Fixed(120.0))
+                    .style(theme::password_input(invalid)),
+                small_button(
+                    strings::SET.get(),
+                    typed
+                        .filter(|t| *t != a.accent)
+                        .map(|_| Message::AccentSubmit)
+                ),
+            ]
+            .spacing(metrics::SPACE_2)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(metrics::SPACE_4),
+    );
 
-    // Glass
-    let (lo, hi) = GLASS_OPACITY_RANGE;
-    let glass_value = a.glass();
-    let glass = card(
-        strings::GLASS.get(),
-        slider_line(
+    // Glass: the opacity only counts while the blur is on.
+    let mut glass = column![
+        switch(strings::BLUR.get(), a.blur, Message::Blur),
+        hint(strings::BLUR_HINT.get()),
+    ]
+    .spacing(metrics::SPACE_2);
+    if a.blur {
+        let (lo, hi) = GLASS_OPACITY_RANGE;
+        let value = a.glass();
+        glass = glass.push(slider_line(
             strings::GLASS_LABEL.get(),
-            format!("{:.0}%", glass_value * 100.0),
-            slider(lo..=hi, glass_value, Message::Glass)
+            format!("{:.0}%", value * 100.0),
+            slider(lo..=hi, value, Message::Glass)
                 .step(0.01_f32)
                 .on_release(Message::GlassRelease)
+                .height(widgets::SLIDER_HEIGHT)
                 .style(theme::slider),
-        ),
-    );
+        ));
+    }
+    let glass = card(strings::GLASS.get(), glass);
 
     // Motion
     let motion = card(
@@ -464,19 +530,20 @@ fn appearance(app: &App) -> Element<'_, Message> {
                 Message::Motion(Motion::Reduced)
             ),
         ]
-        .spacing(10),
+        .spacing(metrics::SPACE_3),
     );
 
+    // The wallpaper card can be very long, so it comes last.
     column![
         performance,
-        style,
-        wallpaper,
         accent,
         glass,
         motion,
-        language
+        style,
+        language,
+        wallpaper
     ]
-    .spacing(16)
+    .spacing(metrics::SPACE_4)
     .into()
 }
 
@@ -495,6 +562,7 @@ fn accent_label(accent: Accent) -> &'static str {
         Accent::Emerald => strings::ACCENT_EMERALD,
         Accent::Rose => strings::ACCENT_ROSE,
         Accent::Amber => strings::ACCENT_AMBER,
+        Accent::Custom(_) => strings::ACCENT_CUSTOM,
     }
     .get()
 }
@@ -509,31 +577,32 @@ fn panel(app: &App) -> Element<'_, Message> {
     let clock = card(
         strings::CLOCK.get(),
         column![
-            widgets::switch_row(strings::CLOCK_24H.get(), h24, Message::Clock24),
-            widgets::switch_row(strings::CLOCK_SECONDS.get(), seconds, Message::ClockSeconds),
-            widgets::switch_row(strings::CLOCK_DATE.get(), p.show_date, Message::ShowDate),
+            switch(strings::CLOCK_24H.get(), h24, Message::Clock24),
+            switch(strings::CLOCK_SECONDS.get(), seconds, Message::ClockSeconds),
+            switch(strings::CLOCK_DATE.get(), p.show_date, Message::ShowDate),
         ]
-        .spacing(12),
+        .spacing(metrics::SPACE_1),
     );
 
-    let modules =
-        card(
-            strings::MODULES.get(),
-            column(Module::ALL.into_iter().map(|m| {
-                widgets::switch_row(m.label(), m.get(p), move |on| Message::Module(m, on))
-            }))
-            .spacing(12),
-        );
+    let modules = card(
+        strings::MODULES.get(),
+        column(
+            Module::ALL
+                .into_iter()
+                .map(|m| switch(m.label(), m.get(p), move |on| Message::Module(m, on))),
+        )
+        .spacing(metrics::SPACE_1),
+    );
 
     let n = &app.config.notify;
     let dnd: Element<'_, Message> = match app.center {
-        Some(center) => widgets::switch_row(strings::DND.get(), center.dnd, Message::Dnd),
+        Some(center) => switch(strings::DND.get(), center.dnd, Message::Dnd),
         None => row![
-            text(strings::DND.get()).size(13),
+            text(strings::DND.get()).size(metrics::FONT_MD),
             Space::new().width(Length::Fill),
             text(strings::NOTIFY_OFFLINE.get())
-                .size(12)
-                .style(theme::text_color(palette::TEXT_DIM)),
+                .size(metrics::FONT_SM)
+                .style(theme::text_color(palette::TEXT_MUTED)),
         ]
         .align_y(Alignment::Center)
         .into(),
@@ -549,12 +618,12 @@ fn panel(app: &App) -> Element<'_, Message> {
                     if app.center.is_some_and(|c| c.dnd) {
                         palette::accent()
                     } else {
-                        palette::TEXT_MUTED
+                        palette::TEXT_SECONDARY
                     }
                 ),
                 dnd
             ]
-            .spacing(10)
+            .spacing(metrics::SPACE_3)
             .align_y(Alignment::Center),
             hint(strings::DND_HINT.get()),
             slider_line(
@@ -563,9 +632,10 @@ fn panel(app: &App) -> Element<'_, Message> {
                 slider(TOAST_SECS.0..=TOAST_SECS.1, secs, Message::ToastSecs)
                     .step(1.0_f32)
                     .on_release(Message::ToastRelease)
+                    .height(widgets::SLIDER_HEIGHT)
                     .style(theme::slider),
             ),
-            text(strings::POSITION.get()).size(13),
+            text(strings::POSITION.get()).size(metrics::FONT_MD),
             row![
                 choice(
                     strings::TOP_RIGHT.get(),
@@ -580,12 +650,14 @@ fn panel(app: &App) -> Element<'_, Message> {
                     Message::Position(NotifyPosition::BottomRight)
                 ),
             ]
-            .spacing(10),
+            .spacing(metrics::SPACE_3),
         ]
-        .spacing(12),
+        .spacing(metrics::SPACE_3),
     );
 
-    column![clock, modules, notifications].spacing(16).into()
+    column![clock, modules, notifications]
+        .spacing(metrics::SPACE_4)
+        .into()
 }
 
 // ---------------------------------------------------------------------------
@@ -605,21 +677,22 @@ fn dock(app: &App) -> Element<'_, Message> {
                 slider(ICON_SIZES.0..=ICON_SIZES.1, size, Message::IconSize)
                     .step(1.0_f32)
                     .on_release(Message::IconSizeRelease)
+                    .height(widgets::SLIDER_HEIGHT)
                     .style(theme::slider),
             ),
-            widgets::switch_row(
+            switch(
                 strings::MAGNIFICATION.get(),
                 d.magnification,
                 Message::Magnification
             ),
-            widgets::switch_row(
+            switch(
                 strings::INTELLI_HIDE.get(),
                 d.intelli_hide,
                 Message::IntelliHide
             ),
             hint(strings::INTELLI_HIDE_HINT.get()),
         ]
-        .spacing(12),
+        .spacing(metrics::SPACE_1),
     );
 
     let last = app.pins.len().saturating_sub(1);
@@ -639,18 +712,17 @@ fn dock(app: &App) -> Element<'_, Message> {
             row![
                 icon,
                 column![
-                    text(truncate(&name, 40)).size(13).style(theme::text_color(
-                        if entry.is_some() {
+                    text(truncate(&name, 40))
+                        .size(metrics::FONT_MD)
+                        .style(theme::text_color(if entry.is_some() {
                             palette::TEXT
                         } else {
-                            palette::TEXT_DIM
-                        }
-                    )),
+                            palette::TEXT_MUTED
+                        })),
                     text(truncate(&detail, 60))
-                        .size(11)
-                        .style(theme::text_color(palette::TEXT_DIM)),
+                        .size(metrics::FONT_XS)
+                        .style(theme::text_color(palette::TEXT_MUTED)),
                 ]
-                .spacing(1)
                 .width(Length::Fill),
                 icon_button(
                     symbolic::CHEVRON_UP,
@@ -662,21 +734,21 @@ fn dock(app: &App) -> Element<'_, Message> {
                 ),
                 icon_button(symbolic::TRASH, Some(Message::PinRemove(i))),
             ]
-            .spacing(8)
+            .spacing(metrics::SPACE_2)
             .align_y(Alignment::Center),
         )
-        .padding([6, 10])
+        .padding([metrics::SPACE_1, metrics::SPACE_3])
         .style(theme::section)
         .into()
     });
     let pinned: Element<'_, Message> = if app.pins.is_empty() {
         hint(strings::NO_PINS.get())
     } else {
-        column(rows).spacing(6).into()
+        column(rows).spacing(metrics::SPACE_2).into()
     };
 
     column![look, card(strings::PINNED.get(), pinned)]
-        .spacing(16)
+        .spacing(metrics::SPACE_4)
         .into()
 }
 
@@ -689,7 +761,7 @@ fn display(app: &App) -> Element<'_, Message> {
         None => hint(strings::LOADING.get()),
         Some(Err(err)) => hint(strings::error(err)),
         Some(Ok(outputs)) => {
-            let mut col = column![hint(strings::DISPLAY_HINT.get())].spacing(16);
+            let mut col = column![hint(strings::DISPLAY_HINT.get())].spacing(metrics::SPACE_4);
             for o in outputs {
                 let title = if o.description.is_empty() {
                     o.name.clone()
@@ -698,7 +770,7 @@ fn display(app: &App) -> Element<'_, Message> {
                 };
                 let Some(choice) = app.output_choice.get(&o.name).copied() else {
                     col = col.push(column![
-                        text(title).font(SEMIBOLD),
+                        text(title).size(metrics::FONT_MD).font(SEMIBOLD),
                         hint(strings::DISABLED.get())
                     ]);
                     continue;
@@ -743,32 +815,35 @@ fn display(app: &App) -> Element<'_, Message> {
                         hz: choice.hz,
                         scale: choice.scale,
                     });
-                let apply = button(
+                let apply = accent_button(
                     text(if busy {
                         strings::APPLYING.get()
                     } else {
                         strings::APPLY.get()
                     })
+                    .size(metrics::FONT_MD)
                     .font(SEMIBOLD),
-                )
-                .padding([7, 16])
-                .style(theme::accent_button)
-                .on_press_maybe(
                     (app.applying_output.is_none() && changed)
                         .then_some(Message::OutputApply(o.name.clone())),
                 );
                 col = col.push(
                     column![
-                        text(title).font(SEMIBOLD),
-                        text(strings::RESOLUTION.get()).size(12),
-                        row(resolutions).spacing(6).wrap().vertical_spacing(6),
-                        text(strings::REFRESH.get()).size(12),
-                        row(rates).spacing(6).wrap().vertical_spacing(6),
-                        text(strings::SCALE.get()).size(12),
-                        row(scales).spacing(6),
+                        text(title).size(metrics::FONT_MD).font(SEMIBOLD),
+                        text(strings::RESOLUTION.get()).size(metrics::FONT_SM),
+                        row(resolutions)
+                            .spacing(metrics::SPACE_2)
+                            .wrap()
+                            .vertical_spacing(metrics::SPACE_2),
+                        text(strings::REFRESH.get()).size(metrics::FONT_SM),
+                        row(rates)
+                            .spacing(metrics::SPACE_2)
+                            .wrap()
+                            .vertical_spacing(metrics::SPACE_2),
+                        text(strings::SCALE.get()).size(metrics::FONT_SM),
+                        row(scales).spacing(metrics::SPACE_2),
                         apply,
                     ]
-                    .spacing(8),
+                    .spacing(metrics::SPACE_2),
                 );
             }
             col.into()
@@ -779,7 +854,7 @@ fn display(app: &App) -> Element<'_, Message> {
         card(strings::DISPLAYS.get(), outputs),
         night_light_card(app)
     ]
-    .spacing(16)
+    .spacing(metrics::SPACE_4)
     .into()
 }
 
@@ -790,10 +865,10 @@ fn night_light_card(app: &App) -> Element<'_, Message> {
     }
     let night = app.night;
     let set = |night: NightLight| Message::System(SystemMessage::Night(night));
-    let mut col = column![widgets::switch_row(title, night.enabled, move |enabled| {
+    let mut col = column![switch(title, night.enabled, move |enabled| {
         set(NightLight { enabled, ..night })
     })]
-    .spacing(12);
+    .spacing(metrics::SPACE_3);
     if night.enabled {
         let (lo, hi) = night_light::TEMPERATURE;
         let temperature = slider(
@@ -808,6 +883,7 @@ fn night_light_card(app: &App) -> Element<'_, Message> {
         )
         .step(100.0_f32)
         .on_release(Message::System(SystemMessage::NightApply))
+        .height(widgets::SLIDER_HEIGHT)
         .style(theme::slider);
         col = col
             .push(slider_line(
@@ -836,7 +912,7 @@ fn night_light_card(app: &App) -> Element<'_, Message> {
                         })
                     ),
                 ]
-                .spacing(10),
+                .spacing(metrics::SPACE_3),
             );
     }
     card(title, col)
@@ -863,7 +939,7 @@ fn input(app: &App) -> Element<'_, Message> {
                 Message::Layout(Layout::Us)
             ),
         ]
-        .spacing(10),
+        .spacing(metrics::SPACE_3),
     );
 
     let p = app.libinput;
@@ -876,6 +952,7 @@ fn input(app: &App) -> Element<'_, Message> {
             })
             .step(0.1_f32)
             .on_release(Message::PointerSave)
+            .height(widgets::SLIDER_HEIGHT)
             .style(theme::slider),
         )
     };
@@ -886,7 +963,7 @@ fn input(app: &App) -> Element<'_, Message> {
                 mouse_speed,
                 ..p
             }),
-            widgets::switch_row(
+            switch(
                 strings::NATURAL_SCROLL.get(),
                 p.mouse_natural_scroll,
                 move |mouse_natural_scroll| Message::Pointer(Libinput {
@@ -895,7 +972,7 @@ fn input(app: &App) -> Element<'_, Message> {
                 })
             ),
         ]
-        .spacing(12),
+        .spacing(metrics::SPACE_1),
     );
     let touchpad = card(
         strings::TOUCHPAD.get(),
@@ -904,7 +981,7 @@ fn input(app: &App) -> Element<'_, Message> {
                 touchpad_speed,
                 ..p
             }),
-            widgets::switch_row(
+            switch(
                 strings::NATURAL_SCROLL.get(),
                 p.touchpad_natural_scroll,
                 move |touchpad_natural_scroll| Message::Pointer(Libinput {
@@ -912,15 +989,17 @@ fn input(app: &App) -> Element<'_, Message> {
                     ..p
                 })
             ),
-            widgets::switch_row(
+            switch(
                 strings::TAP_TO_CLICK.get(),
                 p.tap_to_click,
                 move |tap_to_click| Message::Pointer(Libinput { tap_to_click, ..p })
             ),
         ]
-        .spacing(12),
+        .spacing(metrics::SPACE_1),
     );
-    column![keyboard, mouse, touchpad].spacing(16).into()
+    column![keyboard, mouse, touchpad]
+        .spacing(metrics::SPACE_4)
+        .into()
 }
 
 /// Comparable mode + scale (to enable "Apply" only on a change).
@@ -942,54 +1021,54 @@ fn shortcuts(app: &App) -> Element<'_, Message> {
             hint(strings::SHORTCUTS_EMPTY.get()),
         );
     }
-    let mut col = column![hint(strings::SHORTCUTS_HINT.get())].spacing(6);
+    let mut col = column![hint(strings::SHORTCUTS_HINT.get())].spacing(metrics::SPACE_2);
     for (i, k) in app.keybinds.iter().enumerate() {
         let editing = app.key_edit.as_ref().filter(|(at, _)| *at == i);
         let line: Element<'_, Message> = if let Some((_, typed)) = editing {
             let valid = koon_core::keybinds::valid_key(typed.trim());
             row![
                 column![
-                    text(strings::action(&k.action)).size(13),
+                    text(strings::action(&k.action)).size(metrics::FONT_MD),
                     hint(strings::SHORTCUTS_KEY_HINT.get())
                 ]
                 .width(Length::Fill),
                 text_input(&k.key, typed)
                     .on_input(Message::KeyInput)
                     .on_submit(Message::KeySave)
-                    .padding([6, 10])
-                    .size(13)
+                    .padding(field_padding())
+                    .size(metrics::FONT_MD)
                     .width(Length::Fixed(230.0))
                     .style(theme::password_input(!valid)),
                 small_button(strings::SAVE.get(), valid.then_some(Message::KeySave)),
                 small_button(strings::CANCEL.get(), Some(Message::KeyCancel)),
             ]
-            .spacing(8)
+            .spacing(metrics::SPACE_2)
             .align_y(Alignment::Center)
             .into()
         } else {
             let mut keys = row![
                 text(k.pretty_key())
-                    .size(13)
+                    .size(metrics::FONT_MD)
                     .font(SEMIBOLD)
                     .style(theme::text_color(palette::accent()))
             ]
-            .spacing(8)
+            .spacing(metrics::SPACE_2)
             .align_y(Alignment::Center);
             if k.on_release {
                 keys = keys.push(hint(strings::ON_RELEASE.get()));
             }
             row![
                 text(strings::action(&k.action))
-                    .size(13)
+                    .size(metrics::FONT_MD)
                     .width(Length::Fill),
                 keys,
                 small_button(strings::EDIT.get(), Some(Message::KeyEdit(i))),
             ]
-            .spacing(12)
+            .spacing(metrics::SPACE_3)
             .align_y(Alignment::Center)
             .into()
         };
-        col = col.push(container(line).padding([6, 4]));
+        col = col.push(container(line).padding([0.0, metrics::SPACE_1]));
     }
     card(strings::PAGE_SHORTCUTS.get(), col)
 }
@@ -1000,7 +1079,7 @@ fn shortcuts(app: &App) -> Element<'_, Message> {
 
 fn network(app: &App) -> Element<'_, Message> {
     column![wifi(app), links(app), bluetooth(app)]
-        .spacing(16)
+        .spacing(metrics::SPACE_4)
         .into()
 }
 
@@ -1013,7 +1092,7 @@ fn links(app: &App) -> Element<'_, Message> {
     if app.net.links.is_empty() {
         return card(title, hint(strings::NO_LINKS.get()));
     }
-    let mut col = column![].spacing(14);
+    let mut col = column![].spacing(metrics::SPACE_3);
     for link in &app.net.links {
         let (icon, kind) = if link.wifi {
             (symbolic::WIFI, strings::WIFI)
@@ -1023,21 +1102,21 @@ fn links(app: &App) -> Element<'_, Message> {
         let (color, state) = if link.connected {
             (palette::accent(), strings::CONNECTED)
         } else {
-            (palette::TEXT_MUTED, strings::NOT_CONNECTED)
+            (palette::TEXT_SECONDARY, strings::NOT_CONNECTED)
         };
         let mut rows = column![
             row![
-                icons::symbolic(icon, 15.0, color),
+                icons::symbolic(icon, 16.0, color),
                 text(format!("{} ({})", kind.get(), link.interface))
-                    .size(13)
+                    .size(metrics::FONT_MD)
                     .font(SEMIBOLD)
                     .width(Length::Fill),
-                hint(state.get()),
+                link_state(state.get(), link.connected),
             ]
-            .spacing(10)
+            .spacing(metrics::SPACE_3)
             .align_y(Alignment::Center),
         ]
-        .spacing(6);
+        .spacing(metrics::SPACE_2);
         for (label, value) in [
             (strings::IP, link.addresses.join(", ")),
             (strings::GATEWAY.get(), link.gateway.clone()),
@@ -1051,6 +1130,33 @@ fn links(app: &App) -> Element<'_, Message> {
         col = col.push(rows);
     }
     card(title, col)
+}
+
+/// State of an adapter: a chip with a light, green while connected.
+fn link_state(label: &str, connected: bool) -> Element<'_, Message> {
+    let (light, color) = if connected {
+        (palette::SUCCESS, palette::TEXT)
+    } else {
+        (palette::TEXT_MUTED, palette::TEXT_SECONDARY)
+    };
+    let dot = container(Space::new())
+        .width(Length::Fixed(6.0))
+        .height(Length::Fixed(6.0))
+        .style(theme::status_dot(light));
+    container(
+        row![
+            dot,
+            text(label)
+                .size(metrics::FONT_XS)
+                .font(MEDIUM)
+                .style(theme::text_color(color))
+        ]
+        .spacing(metrics::SPACE_2)
+        .align_y(Alignment::Center),
+    )
+    .padding([metrics::SPACE_1, metrics::SPACE_2])
+    .style(theme::pill)
+    .into()
 }
 
 fn wifi(app: &App) -> Element<'_, Message> {
@@ -1067,15 +1173,17 @@ fn wifi(app: &App) -> Element<'_, Message> {
         Some(s) => format!("{} {}", strings::CONNECTED_TO.get(), s.label()),
     };
     let mut col = column![
-        widgets::switch_row(strings::WIFI.get(), enabled, Message::WifiToggle),
+        switch(strings::ENABLE_WIFI.get(), enabled, Message::WifiToggle),
         muted(status),
     ]
-    .spacing(12);
+    .spacing(metrics::SPACE_3);
 
     if enabled {
         col = col.push(
             row![
-                text(strings::NETWORKS.get()).size(13).font(SEMIBOLD),
+                text(strings::NETWORKS.get())
+                    .size(metrics::FONT_MD)
+                    .font(SEMIBOLD),
                 Space::new().width(Length::Fill),
                 small_button(strings::SCAN.get(), Some(Message::WifiScan)),
             ]
@@ -1089,38 +1197,41 @@ fn wifi(app: &App) -> Element<'_, Message> {
             let mut line = row![
                 icons::symbolic(
                     symbolic::WIFI,
-                    15.0,
+                    16.0,
                     if ap.active {
                         palette::accent()
                     } else {
-                        palette::TEXT_MUTED
+                        palette::TEXT_SECONDARY
                     }
                 ),
-                text(truncate(&ap.ssid, 40)).size(13).width(Length::Fill),
+                text(truncate(&ap.ssid, 40))
+                    .size(metrics::FONT_MD)
+                    // The connected one is a disabled button, not a dim one.
+                    .style(theme::text_color(palette::TEXT))
+                    .width(Length::Fill),
             ]
-            .spacing(10)
+            .spacing(metrics::SPACE_3)
             .align_y(Alignment::Center);
             if ap.secured {
-                line = line.push(icons::symbolic(symbolic::LOCK, 12.0, palette::TEXT_DIM));
+                line = line.push(icons::symbolic(symbolic::LOCK, 16.0, palette::TEXT_MUTED));
             }
             line = line.push(
                 text(format!("{}%", ap.strength))
-                    .size(12)
-                    .style(theme::text_color(palette::TEXT_DIM)),
+                    .size(metrics::FONT_SM)
+                    .style(theme::text_color(palette::TEXT_MUTED)),
             );
             if ap.active {
-                line = line.push(icons::symbolic(symbolic::CHECK, 14.0, palette::accent()));
+                line = line.push(icons::symbolic(symbolic::CHECK, 16.0, palette::accent()));
             }
             let mut entry = row![
-                button(line)
+                sized_button(line)
                     .width(Length::Fill)
-                    .padding([8, 12])
                     .style(theme::list_row(selected || ap.active))
                     .on_press_maybe(
                         (!ap.active && !app.wifi_busy).then(|| Message::ApPick(ap.ssid.clone())),
                     ),
             ]
-            .spacing(8)
+            .spacing(metrics::SPACE_2)
             .align_y(Alignment::Center);
             if ap.known {
                 entry = entry.push(small_button(
@@ -1134,8 +1245,8 @@ fn wifi(app: &App) -> Element<'_, Message> {
                 let mut input = text_input(strings::PASSWORD.get(), &app.password)
                     .secure(true)
                     .on_input(Message::Password)
-                    .padding([8, 10])
-                    .size(13)
+                    .padding(field_padding())
+                    .size(metrics::FONT_MD)
                     .style(theme::password_input(app.wifi_error.is_some()));
                 if !app.wifi_busy {
                     input = input.on_submit(Message::WifiConnect);
@@ -1143,19 +1254,18 @@ fn wifi(app: &App) -> Element<'_, Message> {
                 col = col.push(
                     row![
                         input,
-                        button(
+                        accent_button(
                             text(if app.wifi_busy {
                                 strings::CONNECTING.get()
                             } else {
                                 strings::CONNECT.get()
                             })
-                            .font(SEMIBOLD)
-                        )
-                        .padding([7, 16])
-                        .style(theme::accent_button)
-                        .on_press_maybe((!app.wifi_busy).then_some(Message::WifiConnect)),
+                            .size(metrics::FONT_MD)
+                            .font(SEMIBOLD),
+                            (!app.wifi_busy).then_some(Message::WifiConnect)
+                        ),
                     ]
-                    .spacing(8)
+                    .spacing(metrics::SPACE_2)
                     .align_y(Alignment::Center),
                 );
             } else if selected && app.wifi_busy {
@@ -1164,7 +1274,7 @@ fn wifi(app: &App) -> Element<'_, Message> {
             if selected && let Some(err) = &app.wifi_error {
                 col = col.push(
                     text(truncate(&strings::error(err), 160))
-                        .size(12)
+                        .size(metrics::FONT_SM)
                         .style(theme::text_color(palette::DANGER)),
                 );
             }
@@ -1178,17 +1288,21 @@ fn bluetooth(app: &App) -> Element<'_, Message> {
     if bt.adapter.is_none() {
         return card(strings::BLUETOOTH.get(), hint(strings::NO_BLUETOOTH.get()));
     }
-    let mut col = column![widgets::switch_row(
+    let mut col = column![switch(
         strings::BLUETOOTH.get(),
         bt.powered,
         Message::BtPower
     )]
-    .spacing(12);
+    .spacing(metrics::SPACE_3);
     if !bt.powered {
         return card(strings::BLUETOOTH.get(), col);
     }
 
-    col = col.push(text(strings::MY_DEVICES.get()).size(13).font(SEMIBOLD));
+    col = col.push(
+        text(strings::MY_DEVICES.get())
+            .size(metrics::FONT_MD)
+            .font(SEMIBOLD),
+    );
     if bt.devices.is_empty() {
         col = col.push(hint(strings::NO_DEVICES.get()));
     }
@@ -1227,7 +1341,9 @@ fn bluetooth(app: &App) -> Element<'_, Message> {
 
     col = col.push(
         row![
-            text(strings::AVAILABLE.get()).size(13).font(SEMIBOLD),
+            text(strings::AVAILABLE.get())
+                .size(metrics::FONT_MD)
+                .font(SEMIBOLD),
             Space::new().width(Length::Fill),
             small_button(
                 if app.bt_scanning {
@@ -1265,29 +1381,28 @@ fn device_row<'a>(
     let mut line = row![
         icons::symbolic(
             symbolic::BLUETOOTH,
-            15.0,
+            16.0,
             if connected {
                 palette::accent()
             } else {
-                palette::TEXT_MUTED
+                palette::TEXT_SECONDARY
             }
         ),
         column![
-            text(truncate(name, 40)).size(13),
+            text(truncate(name, 40)).size(metrics::FONT_MD),
             text(detail)
-                .size(11)
-                .style(theme::text_color(palette::TEXT_DIM)),
+                .size(metrics::FONT_XS)
+                .style(theme::text_color(palette::TEXT_MUTED)),
         ]
-        .spacing(1)
         .width(Length::Fill),
     ]
-    .spacing(10)
+    .spacing(metrics::SPACE_3)
     .align_y(Alignment::Center);
     for a in actions {
         line = line.push(a);
     }
     container(line)
-        .padding([6, 10])
+        .padding([metrics::SPACE_1, metrics::SPACE_3])
         .style(theme::section)
         .into()
 }
@@ -1306,24 +1421,24 @@ fn about(app: &App) -> Element<'_, Message> {
         row![
             logo,
             column![
-                text(strings::OS_NAME).size(28).font(LIGHT),
+                text(strings::OS_NAME).size(metrics::FONT_XL).font(SEMIBOLD),
                 container(
                     text(format!("koon-shell v{}", env!("CARGO_PKG_VERSION")))
-                        .size(12)
+                        .size(metrics::FONT_SM)
                         .font(Font::MONOSPACE)
                         .style(theme::text_color(palette::accent())),
                 )
-                .padding([3, 10])
+                .padding([metrics::SPACE_1, metrics::SPACE_2])
                 .style(theme::badge),
             ]
-            .spacing(6),
+            .spacing(metrics::SPACE_2),
         ]
-        .spacing(18)
+        .spacing(metrics::SPACE_4)
         .align_y(Alignment::Center),
     )
-    .padding(18)
+    .padding(metrics::SPACE_4)
     .width(Length::Fill)
-    .style(theme::glass_card);
+    .style(theme::popover_card);
 
     let (software, hardware): (Element<'_, Message>, Element<'_, Message>) = match &app.sys {
         None => (hint(strings::LOADING.get()), hint(strings::LOADING.get())),
@@ -1353,65 +1468,76 @@ fn about(app: &App) -> Element<'_, Message> {
             }
             hardware.push(info_row(strings::MEMORY.get(), s.memory_label()));
             (
-                column(software).spacing(8).into(),
-                column(hardware).spacing(8).into(),
+                column(software).spacing(metrics::SPACE_2).into(),
+                column(hardware).spacing(metrics::SPACE_2).into(),
             )
         }
     };
 
     let mut secure_boot = column![
         text(strings::SECURE_BOOT_BODY.get())
-            .size(13)
-            .style(theme::text_color(palette::TEXT_MUTED)),
+            .size(metrics::FONT_MD)
+            .style(theme::text_color(palette::TEXT_SECONDARY)),
         row![
-            container(text(SECURE_BOOT_COMMAND).font(Font::MONOSPACE).size(13))
-                .padding([4, 10])
-                .style(theme::pill),
+            container(
+                text(SECURE_BOOT_COMMAND)
+                    .font(Font::MONOSPACE)
+                    .size(metrics::FONT_MD)
+            )
+            .padding([metrics::SPACE_1, metrics::SPACE_3])
+            .style(theme::pill),
             container(
                 row![
-                    text(strings::PASSWORD.get()).size(12),
+                    text(strings::PASSWORD.get()).size(metrics::FONT_SM),
                     text(strings::MOK_PASSWORD)
                         .font(Font::MONOSPACE)
-                        .size(13)
+                        .size(metrics::FONT_MD)
                         .style(theme::text_color(palette::accent())),
                 ]
-                .spacing(6)
+                .spacing(metrics::SPACE_2)
                 .align_y(Alignment::Center),
             )
-            .padding([4, 10])
+            .padding([metrics::SPACE_1, metrics::SPACE_3])
             .style(theme::badge),
         ]
-        .spacing(8)
+        .spacing(metrics::SPACE_2)
         .align_y(Alignment::Center),
-        button(
+        accent_button(
             row![
-                icons::symbolic(symbolic::LOCK, 14.0, palette::BASE),
-                text(strings::ENROLL.get()).font(SEMIBOLD)
+                icons::symbolic(
+                    symbolic::LOCK,
+                    16.0,
+                    if app.has_ujust {
+                        palette::accent_on()
+                    } else {
+                        palette::TEXT_MUTED
+                    }
+                ),
+                text(strings::ENROLL.get())
+                    .size(metrics::FONT_MD)
+                    .font(SEMIBOLD)
             ]
-            .spacing(8)
-            .align_y(Alignment::Center)
-        )
-        .padding([8, 18])
-        .style(theme::accent_button)
-        .on_press_maybe(app.has_ujust.then_some(Message::EnrollKey)),
+            .spacing(metrics::SPACE_2)
+            .align_y(Alignment::Center),
+            app.has_ujust.then_some(Message::EnrollKey)
+        ),
     ]
-    .spacing(12);
+    .spacing(metrics::SPACE_3);
     if !app.has_ujust {
         secure_boot = secure_boot.push(hint(strings::NO_UJUST.get()));
     }
 
     let link = |icon: &'static [u8], label: &'static str, url: &'static str| {
-        button(
+        sized_button(
             row![
-                icons::symbolic(icon, 14.0, palette::TEXT),
-                text(label).size(13),
-                icons::symbolic(symbolic::EXTERNAL, 12.0, palette::TEXT_DIM),
+                icons::symbolic(icon, 16.0, palette::TEXT),
+                text(label).size(metrics::FONT_MD),
+                icons::symbolic(symbolic::EXTERNAL, 16.0, palette::TEXT_MUTED),
             ]
-            .spacing(8)
+            .spacing(metrics::SPACE_2)
             .align_y(Alignment::Center),
         )
-        .padding([8, 14])
-        .style(theme::tile(false))
+        .style(theme::neutral_button)
         .on_press(Message::OpenUrl(url))
     };
     let links = row![
@@ -1419,7 +1545,7 @@ fn about(app: &App) -> Element<'_, Message> {
         link(symbolic::HEART, strings::KOFI, KOFI_URL),
         link(symbolic::HEART, strings::KREOSUS, KREOSUS_URL),
     ]
-    .spacing(10);
+    .spacing(metrics::SPACE_3);
 
     column![
         header,
@@ -1428,18 +1554,18 @@ fn about(app: &App) -> Element<'_, Message> {
         card(strings::SECURE_BOOT.get(), secure_boot),
         card(strings::PROJECT.get(), links),
     ]
-    .spacing(16)
+    .spacing(metrics::SPACE_4)
     .into()
 }
 
 fn info_row<'a>(label: &'a str, value: String) -> Element<'a, Message> {
     row![
         text(label)
-            .size(13)
-            .style(theme::text_color(palette::TEXT_MUTED))
+            .size(metrics::FONT_MD)
+            .style(theme::text_color(palette::TEXT_SECONDARY))
             .width(Length::Fixed(150.0)),
-        text(value).size(13),
+        text(value).size(metrics::FONT_MD),
     ]
-    .spacing(12)
+    .spacing(metrics::SPACE_3)
     .into()
 }

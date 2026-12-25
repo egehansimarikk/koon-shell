@@ -33,6 +33,29 @@ Since v0.1.1 the shell has no external desktop helpers: `koon-notify` replaces m
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+## Unreleased
+
+- **Kōon's own administrator prompt.** `koon-polkit-agent` is now a polkit authentication agent with a Kōon dialog: what will run, which program asked and who authorises it, a password field with show/hide, Enter/Esc, clear errors, one-time codes and fingerprint hints. `polkit-kde` and `procps` are no longer needed; remove `polkit-kde` from the image so only one agent is installed. The `polkit =` line of an existing `wayfire.ini` keeps working. To keep another agent, set `KOON_POLKIT_AGENT=/path/to/agent` in `~/.config/koon/wayfire/environment`.
+- Avatars from AccountsService (files without an extension) are shown again.
+- New home directories get their `~/Desktop`, `~/Downloads`… folders at login (`xdg-user-dirs-update`).
+- **New look.** Neutral dark surfaces, one accent, thin hairlines, shorter animations and the Inter font (Cantarell or Noto Sans when Inter isn't installed; the choice is logged). Text on the accent is always readable, and an accent too dark to see is lightened.
+- **More appearance settings** in `shell.toml`: `accent` also takes any `#rrggbb`, `blur = false` turns only the compositor blur off (surfaces then turn nearly opaque), `font` picks the UI font. The default `glass_opacity` is now 0.78, and `auto` without a wallpaper colour is `#8ab4f8` instead of `#38bdf8`. Your own values keep working.
+- The wallpaper accent is followed through file-change events; every component used to check the file every 2 seconds.
+- **Redrawn dock.** 42 px icons in a 54 px bar with an 8 px gap below it (it reserves 62 px, so maximized windows end above it), a dot for running apps and an accent bar for the focused one, a calmer hover wave and a single short launch hop. Middle click opens a new window. The dock no longer redraws when a window merely changes its title, which was its CPU use on an otherwise idle desktop, and clicks beside the card reach the window behind it. `icon_size` defaults to 42 (was 44).
+- **Redrawn top bar and Quick Settings.** Network, volume and battery share one capsule that opens Quick Settings; the Wi-Fi icon shows the signal strength and the battery icon its charge, while names and numbers are in Quick Settings. The power button moved there too. Every target in the bar is 28 px high, buttons in Quick Settings are 36 px. The volume / brightness OSD is smaller, fades and glides to the new level.
+- **The panel no longer polls.** Clock, volume, network and battery are followed as events (`timerfd`, `pactl subscribe`, NetworkManager and UPower signals). It used to redraw every second and start `wpctl` every 3 seconds. `status_interval_secs` only matters without `pactl`.
+- **Less blur in Wayfire.** `wayfire.ini` blurs only behind the panel, dock and launcher, and no window animation is longer than 240 ms. An existing `~/.config/koon/wayfire/wayfire.ini` keeps its values; to follow, set `blur_by_default = app_id is "koon-panel" | app_id is "koon-dock" | app_id is "koon-launcher"` under `[blur]`.
+- **One glass for panel, dock and launcher.** All three share a lightly accent-tinted surface that is lit from above, with a bright top edge and, on the dock and launcher, a soft shadow. The launcher has a larger search field with a soft accent glow, results grouped under headings (Frequent, All apps, Actions), icon tiles, and a footer with the keys.
+- **Launcher and notifications redrawn.** The launcher is 600×480 by default (was 720×540; `[launcher]` still sets it) and sits 28 % from the top. A result is only selected by the mouse once the pointer moves. Notification popups are 340 px wide and as tall as their text, 12 px below the panel; the timeout bar is gone, so a waiting popup no longer redraws ten times a second. The drawer is as tall as its content.
+- **One password form.** Lock screen, login screen and the authentication dialog share the same 420 px card, password field and status line (error, Caps Lock, questions from PAM). The clock is 64 px. The lock screen follows clock, battery, network and media players as events instead of polling every second.
+- **Kōon Settings:** a switch for the blur, a field for your own accent colour, 36 px controls, and switches that react to a click anywhere in their row. Appearance, panel and dock changes reach the running shell at once; changes made in quick succession no longer overwrite each other. Accent, glass and animations come first on the Appearance page, and wallpaper previews no longer move the page while they load.
+- **Welcome window** in the same text sizes, spacing and controls as Kōon Settings. Workspace dots in the panel have a 28×28 px click target each and light up under the pointer.
+- **A wrong password no longer blocks the login screen.** greetd keeps a failed login until it is cancelled, so every further attempt answered "a session is already being configured". `koon-greeter` now cancels it after each error, and when it reconnects.
+- **What guards the session is restarted after a crash.** The lock screen runs in a child process that `koon-lock` replaces if it dies while the session is locked; before, the screen stayed locked with nothing to unlock it. The login screen, `koon-polkit-agent` and `swayidle` are started again too (`start-koon-desktop --supervise PROGRAM`), and no component is given up after five crashes any more. **Existing installations:** copy the `polkit =` line of the new `/usr/share/koon-shell/wayfire/wayfire.ini` and the `swayidle` block of `/usr/share/koon-shell/wayfire/autostart` to your files in `~/.config/koon/wayfire/`, and `/usr/share/koon/wayfire-greeter.ini` to `/etc/greetd/`.
+- **A burst of D-Bus signals no longer freezes the panel.** One busy or frozen app (a tray icon that changes hundreds of times, a media player that stops answering) could block every D-Bus call of the panel for good: network, battery, Bluetooth, tray. Signals are now read independently of the queries they cause, and a service that does not answer within 10 seconds counts as failed (5 minutes where you may have to enter a password first).
+- **Panel and dock come back after a monitor is unplugged.** They used to stay away until the next login when the monitor they were on was switched off or disconnected, even once it returned. Now they reappear within a few seconds on a monitor that is left.
+- **Locking no longer fails silently.** If the screen cannot be locked, a critical notification says so, whether you used `Super+L`, Quick Settings, the launcher or idle locking. `koon-lock --wait-locked` also locks right after an unlock, which used to time out. The lock screen shows what PAM waits for (a finger on the reader, say), and after 5 seconds `Esc` gives up a check that hangs so you can enter the password again; that does not count as a failed login. After too many wrong passwords it says that the account is locked. On Fedora with fingerprint login, `pam_service = "password-auth"` under `[lock]` skips the reader.
+
 ## What's new in v0.1.11
 
 Kōon now ships `koon-portals.conf`. Browser screen sharing and screenshots use wlr. GTK handles Flatpak file dialogs and settings by default.
@@ -178,12 +201,13 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | Crate | Kind | Purpose |
 |---|---|---|
 | `koon-core` | library | Kōon Dark palette (runtime accent, glass opacity, motion mode), widget styles and reusable widgets; symbolic icons and icon-theme lookup; `.desktop` and Wayland-session parsing; process launching; `shell.toml` (loading and comment-preserving edits); Unix-socket IPC; D-Bus (NetworkManager, UPower, logind, BlueZ, power-profiles-daemon, MPRIS2, notification centre, StatusNotifierItem tray, live config reload); volume and output devices; backlight; monitors (`wlr-randr`); system information; runtime-loaded PAM; user accounts and avatars; `wlr-foreign-toplevel` window tracking; session setup (language, keyboard, wallpaper, pointer, welcome flag); Wayfire (`wayfire.ini` editing, shortcuts, log out) and light mode |
-| `koon-panel` | binary | Top status bar with an exclusive zone. **Left:** logo (opens the launcher), animated workspace pills and active window title. **Centre:** date and clock. **Right:** one rounded group of hover-animated capsules: system tray icons (StatusNotifierItem; right click opens the app's menu), the notification bell (count, DND), volume (scroll to change it), network, battery (percentage, charging icon) and power. The system capsules open **Quick Settings**. It also draws the volume and brightness **OSD** |
-| `koon-dock` | binary | Centred, rounded glass dock on the bottom edge. Shows pinned apps, a divider, then running apps that aren't pinned, with animated running indicators. Icons magnify in a wave that follows the pointer, show a floating name bubble and hop on launch; right click offers New Window, Pin / Unpin and Close. Optional intelli-hide. Clicking an app launches it, focuses it, minimises it, or cycles through its windows |
+| `koon-panel` | binary | Top status bar with an exclusive zone. **Left:** logo (opens the launcher), animated workspace pills and active window title. **Centre:** date and clock. **Right:** system tray icons (StatusNotifierItem; right click opens the app's menu), the notification bell (count, DND) and one capsule with network, volume (scroll to change it) and battery, which opens **Quick Settings**. It also draws the volume and brightness **OSD** |
+| `koon-dock` | binary | Centred, rounded glass dock on the bottom edge. Shows pinned apps, a divider, then running apps that aren't pinned, with animated running indicators. Icons magnify in a wave that follows the pointer, show a floating name bubble and hop on launch; middle click opens a new window and right click offers New Window, Pin / Unpin and Close. Optional intelli-hide. Clicking an app launches it, focuses it, minimises it, or cycles through its windows |
 | `koon-launcher` | binary | Full-screen overlay launcher with category tabs, fuzzy + frecency search, a calculator (`Enter` copies), a `>` command runner and system actions (lock, log out, suspend, restart, shut down). Running it again closes it. `koon-launcher --daemon` (started by the autostart) keeps it resident and hidden with the `.desktop` entries and icons cached, so `Super` only shows the card; it re-reads the application directories only when they change. `SIGUSR1` toggles it too |
 | `koon-notify` | binary | Notification daemon (`org.freedesktop.Notifications`) with sliding toast popups (top-right or bottom-right), a history drawer and Do Not Disturb, controlled over `org.koon.Notify` |
 | `koon-lock` | binary | Session lock screen (`ext-session-lock-v1`) with PAM authentication, one surface per monitor: clock, glass login card, status capsules, media card and a power bar that asks for a second click |
 | `koon-greeter` | binary | greetd login screen with user picker, session picker, layout indicator and power menu |
+| `koon-polkit-agent` | binary (daemon) | polkit authentication agent: the administrator password dialog |
 | `koon-welcome` | binary | First-login welcome window (a regular window, not a layer surface): language and keyboard layout, shortcut guide, Secure Boot key enrolment, software-centre shortcuts |
 | `koon-settings` | binary | Kōon Settings (a regular window): network & Bluetooth, display & night light, sound, power, mouse & keyboard, appearance, panel & notifications, dock, startup, shortcuts, about. English and Turkish; changes apply live |
 
@@ -196,7 +220,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | Battery | UPower (`DisplayDevice`) |
 | Power profile | power-profiles-daemon (`org.freedesktop.UPower.PowerProfiles`, falling back to `net.hadess.PowerProfiles`), else TuneD (`com.redhat.tuned`, then `tuned-adm`) |
 | Suspend, restart, shut down | systemd-logind (polkit) |
-| Volume, mute, output devices | PipeWire `wpctl`, falling back to PulseAudio `pactl`. PipeWire has no standard D-Bus volume API, so this part doesn't use D-Bus |
+| Volume, mute, output devices | PipeWire `wpctl`, falling back to PulseAudio `pactl`. PipeWire has no standard D-Bus volume API, so this part doesn't use D-Bus. The panel follows changes with `pactl subscribe` |
 | Sound buffer | `pw-metadata` sets PipeWire's quantum now; `~/.config/pipewire/pipewire.conf.d/99-koon-quantum.conf` keeps it |
 | Night light | `wlsunset`, started from `nightlight` in `[autostart]` of `wayfire.ini` |
 | Startup apps | a marked section at the end of `~/.config/koon/wayfire/autostart`; your own lines stay |
@@ -204,7 +228,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | Brightness | Read from `/sys/class/backlight`, written through logind `Session.SetBrightness`, with `brightnessctl` as fallback. The slider is hidden on machines without a backlight |
 | Media | MPRIS2 (`org.mpris.MediaPlayer2.*`) over the session bus |
 | Notifications | `koon-notify` owns `org.koon.Notify` (always) and `org.freedesktop.Notifications` (or waits in the queue for it). The panel and koon-settings use `org.koon.Notify` for Do Not Disturb, the count and the drawer |
-| Live config reload | `org.koon.Shell.ReloadConfig` signal on the session bus (sent by `koon-settings`), followed by the panel, dock and notification centre |
+| Live config reload | `org.koon.Shell.ReloadConfig` signal on the session bus (sent by `koon-settings`), followed by the panel, dock, launcher and notification centre |
 | Wallpaper | `koon-settings` writes `KOON_WALLPAPER` to the session's `environment` file and restarts `swaybg` |
 | Monitors | `wlr-randr` (wlr-output-management) applies changes; `[output:NAME]` in `wayfire.ini` keeps them |
 | Pointer and touchpad speed, natural scrolling, tap-to-click | `koon-settings` edits `[input]` of `wayfire.ini` (Wayfire applies it at once) |
@@ -242,7 +266,7 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | `pixdecor`, `wayfire-plugin-winshadows` | rounded window corners and shadows (used when installed) | optional |
 | PAM (`libpam0g` / `pam`) | `koon-lock` password check (present on every distribution) | yes |
 | Mesa (Vulkan or GL) | GPU rendering. Without it, the software renderer (tiny-skia) is used | recommended |
-| `wireplumber` (`wpctl`) or `pulseaudio-utils` (`pactl`) | volume and output devices | recommended |
+| `wireplumber` (`wpctl`) and `pulseaudio-utils` (`pactl`) | volume and output devices; `pactl` reports changes, without it the panel reads the volume every 3 s | recommended |
 | NetworkManager, UPower, systemd-logind | network, battery, power menu, brightness | recommended |
 | `bluez` | Bluetooth (hidden or shown as unavailable without it) | optional |
 | `tuned` or `power-profiles-daemon` | power profiles; `tuned` also covers machines without `platform_profile` | optional |
@@ -250,8 +274,10 @@ Install **`swayidle` with logind support** for automatic locking. After ten minu
 | `gsettings` (glib) and the GNOME desktop schemas | dark / light app style in `koon-settings` | optional |
 | `greetd` | login screen (`koon-greeter`) | optional |
 | `swayidle` | Idle, pre-suspend and logind locking via `koon-lock --wait-locked` | required for automatic locking |
-| `polkit-kde` + `procps-ng` (Fedora) or `polkit-kde-agent-1` + `procps` (Debian/Ubuntu) | Graphical Polkit authentication and agent detection | recommended |
+| `polkit` | administrator prompts (`koon-polkit-agent`) | recommended |
+| `xdg-user-dirs` | standard folders in a new home directory | recommended |
 | `swaybg` | wallpaper | optional |
+| Inter, JetBrains Mono | the shell's fonts (Debian `fonts-inter`, `fonts-jetbrains-mono`; Fedora `rsms-inter-fonts`, `jetbrains-mono-fonts`); without them Cantarell, Noto Sans or DejaVu is used |
 | `kitty` (or set `TERMINAL`) | terminal shortcut (`Super+Enter`), `Terminal=true` apps and the bundled Kōon colour config (`assets/kitty/kitty.conf`, copied to `~/.config/kitty/` on first login when missing; JetBrains Mono Nerd Font) | optional |
 | `nautilus` | file manager shortcut (`Super+E`; falls back to `xdg-open ~`) | optional |
 | `grim`, `slurp`, `satty` | `Print`: select a region, then annotate it in satty (without satty the region is saved to `~/Pictures/Screenshots`) | optional |
@@ -310,6 +336,7 @@ cargo run -p koon-dock
 cargo run -p koon-notify                   # stop mako/dunst first
 notify-send -u critical "Hello" "from koon-notify"
 cargo run -p koon-greeter                  # demo mode without greetd; Esc quits
+cargo run -p koon-polkit-agent -- --demo   # sample administrator prompt; the password is `koon`
 cargo run -p koon-welcome                  # welcome window (a normal window, any compositor)
 cargo run -p koon-settings -- --page dock  # settings (a normal window, any compositor)
 ```
@@ -344,7 +371,7 @@ greetd runs `wayfire -c /etc/greetd/wayfire-greeter.ini` (with `KOON_WAYFIRE_PID
 With `--prefix /usr`, `scripts/install.sh` installs:
 
 ```
-/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-welcome,koon-settings}
+/usr/bin/{koon-panel,koon-dock,koon-launcher,koon-notify,koon-lock,koon-greeter,koon-polkit-agent,koon-welcome,koon-settings}
 /usr/bin/start-koon-desktop
 /usr/share/wayland-sessions/koon-shell.desktop
 /usr/share/xdg-desktop-portal/koon-portals.conf
@@ -396,8 +423,10 @@ terminal = "kitty"
 lock_command = "koon-lock"
 
 [appearance]
-accent = "auto"                 # auto (wallpaper), sky, indigo, emerald, rose, amber
-glass_opacity = 0.82            # 0.50 – 0.95
+accent = "auto"                 # auto (wallpaper), sky, indigo, emerald, rose, amber, "#rrggbb"
+glass_opacity = 0.78            # 0.50 – 0.95
+blur = true                     # compositor blur; off = nearly opaque surfaces
+font = ""                       # UI font; empty = Inter
 motion = "smooth"               # smooth, fast, reduced
 performance_mode = false        # old hardware: no blur, no window animations
 
@@ -410,19 +439,19 @@ show_tray = true
 show_battery_percent = true
 show_network = true
 show_volume = true
-status_interval_secs = 3
+status_interval_secs = 3        # volume refresh, only used without pactl
 
 [dock]
 # "a|b": pin the first installed alternative (one browser, whichever exists)
 pinned = ["org.gnome.Nautilus.desktop", "firefox.desktop|org.mozilla.firefox.desktop|chromium.desktop", "kitty.desktop"]
-icon_size = 44
+icon_size = 42
 exclusive = true
 intelli_hide = false            # hide while a maximised/fullscreen window is focused
 magnification = true            # the pointer wave
 
 [launcher]
-width = 720
-height = 540
+width = 600
+height = 480
 max_results = 50
 
 [notify]
@@ -492,7 +521,7 @@ Do Not Disturb from a script: `busctl --user call org.koon.Notify /org/koon/Noti
 
 ## Kōon OS integration
 
-Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests the code, builds all eight binaries, stages them with `scripts/install.sh`, and uploads `koon-shell-linux-x86_64.tar.gz` (plus a `.sha256`) to the GitHub Release. The archive contains `usr/` and `etc/pam.d/koon-lock` and can be unpacked directly onto `/`.
+Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests the code, builds all nine binaries, stages them with `scripts/install.sh`, and uploads `koon-shell-linux-x86_64.tar.gz` (plus a `.sha256`) to the GitHub Release. The archive contains `usr/` and `etc/pam.d/koon-lock` and can be unpacked directly onto `/`.
 
 To release:
 
@@ -516,8 +545,8 @@ modules:
         - greetd
         - swaybg
         - swayidle
-        - polkit-kde
-        - procps-ng
+        - polkit
+        - xdg-user-dirs
         - kitty
         - nautilus
         - wireplumber
@@ -588,11 +617,12 @@ koon-shell/
 │   │   ├── autostart.rs          # startup apps in the autostart script
 │   │   └── dbus/{network,battery,session,bluetooth,power_profiles,mpris,notify_center,shell,tray}.rs
 │   ├── koon-panel/src/{main,quick_settings,tray,osd,ctl}.rs
-│   ├── koon-dock/src/main.rs
+│   ├── koon-dock/src/{main,layout}.rs
 │   ├── koon-launcher/src/main.rs
 │   ├── koon-notify/src/{main,server,notification}.rs
 │   ├── koon-lock/src/main.rs
 │   ├── koon-greeter/src/{main,greetd}.rs
+│   ├── koon-polkit-agent/src/{main,agent,helper,request}.rs
 │   ├── koon-welcome/src/{main,strings}.rs
 │   └── koon-settings/src/{main,pages,strings,system}.rs, pages/{sound,power,startup}.rs
 ├── assets/

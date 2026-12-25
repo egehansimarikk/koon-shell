@@ -7,7 +7,9 @@
 //! is not logged. A name is only queried while it has an owner, so nothing is
 //! ever D-Bus activated. (`org.koon.Wall` is handled by [`crate::accent`].)
 
-use futures::{Stream, StreamExt, future, stream};
+use std::time::Duration;
+
+use futures::{Stream, StreamExt, stream};
 use zbus::fdo::DBusProxy;
 use zbus::names::BusName;
 use zbus::{MatchRule, MessageStream};
@@ -128,7 +130,6 @@ async fn replay_active() -> Option<bool> {
 
 /// Every event that may change a service's state: its name changing owner and
 /// any signal from its object (its own signals and `PropertiesChanged`).
-/// Bursts are collapsed into one item.
 async fn triggers(service: Service) -> zbus::Result<stream::BoxStream<'static, ()>> {
     let conn = session_bus().await?;
     let owner = DBusProxy::new(conn)
@@ -145,10 +146,7 @@ async fn triggers(service: Service) -> zbus::Result<stream::BoxStream<'static, (
         .await?
         .map(|_| ())
         .boxed();
-    Ok(stream::select(owner, signals)
-        .ready_chunks(64)
-        .map(|_| ())
-        .boxed())
+    Ok(stream::select(owner, signals).boxed())
 }
 
 /// The current state of `service`, then every change (duplicates skipped).
@@ -157,22 +155,13 @@ where
     T: Clone + PartialEq + Send + 'static,
     F: Future<Output = Option<T>> + Send + 'static,
 {
-    stream::once(triggers(service))
-        .flat_map(move |result| {
-            let changes = result.unwrap_or_else(|err| {
-                log::warn!("{}: cannot watch the session bus: {err}", service.name);
-                stream::empty().boxed()
-            });
-            stream::once(future::ready(()))
-                .chain(changes)
-                .then(move |()| fetch())
-        })
-        .scan(None, |last: &mut Option<Option<T>>, now| {
-            let changed = last.as_ref() != Some(&now);
-            *last = Some(now.clone());
-            future::ready(Some(changed.then_some(now)))
-        })
-        .filter_map(future::ready)
+    super::follow(
+        service.name,
+        triggers(service),
+        Duration::ZERO,
+        fetch,
+        |a, b| a == b,
+    )
 }
 
 /// Follow `org.koon.Perf` (use with `Subscription::run`).

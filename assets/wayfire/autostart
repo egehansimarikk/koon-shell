@@ -37,12 +37,14 @@ fi
 
 # Idle locking. Wayfire handles display power separately ([idle] dpms_timeout).
 # -w waits for the confirmation helper, not the entire locked session.
+# Supervised: without swayidle nothing locks the screen before a suspend.
+# (Session scripts that can't do that don't set KOON_SUPERVISOR.)
 if ! command -v swayidle >/dev/null 2>&1; then
     echo "[koon] WARNING: swayidle missing. Idle and suspend locking disabled." >&2
 elif ! command -v koon-lock >/dev/null 2>&1; then
     echo "[koon] WARNING: koon-lock missing. Idle and suspend locking disabled." >&2
 else
-    swayidle -w \
+    ${KOON_SUPERVISOR:+"$KOON_SUPERVISOR" --supervise} swayidle -w \
         timeout 600 'koon-lock --wait-locked' \
         before-sleep 'koon-lock --wait-locked' \
         lock 'koon-lock --wait-locked' &

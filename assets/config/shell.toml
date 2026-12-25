@@ -16,12 +16,18 @@ terminal = "kitty"
 lock_command = "koon-lock"
 
 [appearance]
-# Accent colour: "auto" follows the koon-wall wallpaper
-# (~/.config/koon/theme.json, Kōon Sky without one); "sky" (#38bdf8),
-# "indigo", "emerald", "rose" and "amber" pin a colour
+# Accent colour. "auto" follows the koon-wall wallpaper
+# (~/.config/koon/theme.json; the neutral #8ab4f8 without one). "sky",
+# "indigo", "emerald", "rose", "amber" or any "#rrggbb" pin a colour; one too
+# dark to see on the dark surfaces is lightened.
 accent = "auto"
-# Opacity of the glass surfaces (panel, popovers, dock, toasts): 0.50 – 0.95
-glass_opacity = 0.82
+# Opacity of the blurred surfaces (panel, dock, launcher, lock card): 0.50 – 0.95
+glass_opacity = 0.78
+# Compositor blur behind them. Without it they turn nearly opaque.
+blur = true
+# UI font family; empty = Inter, else Cantarell or Noto Sans (whichever is
+# installed). Read when a component starts, so log in again after changing it.
+font = ""
 # Animations: "smooth", "fast" or "reduced" (near-instant)
 motion = "smooth"
 # Performance mode for old hardware: no blur or window animations in the
@@ -42,7 +48,8 @@ show_tray = true
 show_battery_percent = true
 show_network = true
 show_volume = true
-# How often (seconds) volume, network and battery are refreshed
+# Seconds between volume refreshes on systems without `pactl`; with it the
+# panel follows every change as it happens
 status_interval_secs = 3
 
 [dock]
@@ -57,7 +64,7 @@ pinned = [
     "org.gnome.TextEditor.desktop|org.kde.kate.desktop",
     "code.desktop",
 ]
-icon_size = 44
+icon_size = 42
 # Reserve space at the bottom so maximised windows stay above the dock
 exclusive = true
 # Intelli-hide: slide the dock away while the focused window is maximised
@@ -69,8 +76,8 @@ intelli_hide = false
 magnification = true
 
 [launcher]
-width = 720
-height = 540
+width = 600
+height = 480
 max_results = 50
 
 [notify]
@@ -95,7 +102,9 @@ timeout_ms = 1500
 step = 5
 
 [lock]
-# PAM service used by koon-lock (/etc/pam.d/koon-lock; falls back to "login")
+# PAM service used by koon-lock (/etc/pam.d/koon-lock; falls back to "login").
+# Fedora with fingerprint login: "password-auth" checks the password without
+# waiting for the reader first.
 pam_service = "koon-lock"
 # Background image; empty = $KOON_WALLPAPER, then the Kōon gradient
 wallpaper = ""
