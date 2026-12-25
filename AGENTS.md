@@ -91,6 +91,29 @@ runtime; binaries only link libc. Do **not** add the `pam`/`pam-sys` crates:
 they need `libpam0g-dev`/`pam-devel` + libclang (bindgen) and pull in the
 unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 
+## Design System & Quality Gates
+
+- **UI & Appearance (`koon-panel`, `koon-dock`, `koon-launcher`, `koon-notify`, `koon-lock`, `koon-polkit-agent`, `koon-settings`, `koon-welcome`, themes/styles):**
+  - Read `DESIGN.md` before making changes and follow `skills/ui-design-gate/SKILL.md`.
+  - Keep changes scoped to **one component per task** unless explicitly asked otherwise.
+  - Use semantic tokens from `koon_core::theme` only (no hardcoded hex colors inside binary crates; `accent-primary` must stay dynamic: wallpaper palette → `shell.toml` → fallback).
+  - Respect the 4px spacing grid, `<= 300ms` motion budget, blur limits (`kawase`, max 2–3 passes, no stacked blur), and explicit layer-shell `exclusive-zone` math (`visual_height + edge_margin`).
+  - End UI tasks with exact pixel changes and ask for a screenshot check against a maximized browser window.
+
+- **Session, Wayfire & Packaging (`wayfire.ini`, `autostart`, `environment`, `start-koon-desktop`, `koon-shell.desktop`, `koon-polkit-agent`, `koon-lock`, `etc/pam.d/koon-lock`, `greetd.toml`, `koon-portals.conf`):**
+  - Run the checks in `skills/wayland-session-audit/SKILL.md` across the entire startup chain before finishing.
+  - Never fix one startup file in isolation without verifying paths, `PATH`, `koon-polkit-agent` single-launch wiring, `xdg-user-dirs-update`, `XDG_CURRENT_DESKTOP=Koon`, and `etc/pam.d/koon-lock`.
+  - Avoid recommending `~/.local` hybrid overrides for immutable `bootc` targets; prefer full release-tarball integration at image build time.
+  - Include the real-hardware verification checklist (`command -v`, `echo "$XDG_CURRENT_DESKTOP"`, `pgrep -af "polkit|koon-"`, `pkexec true`, `loginctl lock-session`).
+- **Performance, Animations & Compositor Effects (`koon-panel`, `koon-dock`, `koon-notify`, `koon-launcher`, `koon-lock`, `koon-core::anim`, `koon-core::dbus`, `koon-core::perf`, `assets/wayfire/wayfire.ini`):**
+  - Follow `skills/shell-perf-guard/SKILL.md`: stop `anim::frames` when idle, prefer D-Bus streams over polling (`>= 1s` CPU/network, `>= 15s` battery/disk), never block `update()`, avoid per-frame `SizeChange`, and keep `kawase` blur at 2–3 passes max.
+  - Run `cargo check --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`, then report timers added/removed, idle frame behavior, and the `pidstat` idle CPU check.
+- **Image Builds, Version Pins & Channels (`recipes/`, `Containerfile*`, `build_files/`, `.github/workflows/build.yml`, `promote-stable.yml`, `build-iso.yml`):**
+  - Follow `skills/bootc-testing-only/SKILL.md`: target **only** `:testing` (e.g., `ghcr.io/egehansimarikk/koon-os-shell:testing`) and leave other editions untouched unless the change is explicitly shared.
+  - Never promote to `:stable`/`:latest` or modify/trigger `promote-stable.yml` or `build-iso.yml` without explicit approval.
+  - Integrate prebuilt archives cleanly at image build time (never suggest `~/.local` hybrid overrides for immutable `bootc` systems) and run syntax/workflow checks before finishing.
+  - End tasks with the diff summary, channel safety confirmation, and `sudo bootc switch ghcr.io/egehansimarikk/koon-os-shell:testing` / `sudo bootc status` commands.
+
 ## Rules
 
 - **Colours and widget styles come from `koon_core::theme` only.** Never
@@ -202,8 +225,9 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   error, Caps Lock, info) and `metrics::DIALOG_WIDTH`. Lock and greeter also
   share `login_card`, `system_pills` and `session_screen`. Caps Lock is read
   with `keyboard::caps_lock` at start and on the key, never on a timer.
-- koon-settings: controls are `metrics::TARGET` high (`sized_button`,
-  `switch`, `field_padding` in `pages.rs`). Content that loads late must
+- koon-settings and koon-welcome: controls are `metrics::TARGET` high
+  (`widgets::sized_button`, `accent_button`, `choice`; `switch` and
+  `field_padding` in the settings' `pages.rs`). Content that loads late must
   reserve its space, so nothing moves under the pointer.
 - koon-lock: `#[to_session_message]`; unlock only via `Task::done(Message::UnLock)`
   after a successful PAM check. Never unlock on errors.
