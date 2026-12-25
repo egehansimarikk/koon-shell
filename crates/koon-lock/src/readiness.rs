@@ -113,11 +113,17 @@ fn wait(path: &Path, mut locker: impl FnMut() -> io::Result<Command>) -> io::Res
     let mut child = None;
     loop {
         match UnixStream::connect(path) {
-            Ok(stream) => {
-                if confirmed(stream)? {
-                    return Ok(());
-                }
-            }
+            Ok(stream) => match confirmed(stream) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                // It ended before it answered. Its socket goes next.
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+                    ) => {}
+                Err(e) => return Err(e),
+            },
             Err(e)
                 if matches!(
                     e.kind(),
@@ -194,6 +200,33 @@ mod tests {
         wait(&path, || unreachable!()).unwrap();
         server.join().unwrap();
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// A locker that is ending takes the connection, but doesn't answer.
+    #[test]
+    fn a_locker_that_hangs_up_is_replaced() {
+        let path = std::env::temp_dir().join(format!("koon-lock-hangup-{}", std::process::id()));
+        let listener = UnixListener::bind(&path).unwrap();
+        let socket = path.clone();
+        let ending = std::thread::spawn(move || {
+            let client = listener.accept().unwrap();
+            std::fs::remove_file(socket).unwrap();
+            drop((client, listener));
+        });
+        let (tx, rx) = mpsc::channel();
+        let socket = path.clone();
+        std::thread::spawn(move || {
+            let result = wait(&socket, || {
+                let listener = UnixListener::bind(&socket)?;
+                std::thread::spawn(move || listener.accept().unwrap().0.write_all(&[1]));
+                Ok(Command::new("true"))
+            });
+            let _ = tx.send(result);
+        });
+        let result = rx.recv_timeout(Duration::from_secs(3));
+        ending.join().unwrap();
+        let _ = std::fs::remove_file(path);
+        result.expect("still waiting").unwrap();
     }
 
     /// The first locker finds the previous one still closing and leaves;
