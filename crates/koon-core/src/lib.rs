@@ -62,6 +62,7 @@ pub mod keyboard;
 pub mod launch;
 pub mod locale;
 pub mod night_light;
+pub mod outputs;
 pub mod pam;
 pub mod perf;
 pub mod sessions;

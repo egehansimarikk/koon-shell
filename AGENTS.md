@@ -349,6 +349,10 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   `[A-Z]` (in `tr_TR` that range misses `I`, and `set -e` ends the session).
 - Media keys call `koon-panel --ctl …` (IPC socket `panel`); without a
   running panel the command is executed directly (no OSD).
+- When the output of a layer surface goes away, `run()` returns `Ok`. The
+  panel and dock then end with `outputs::surface_lost()` (waits for an
+  output, exits non-zero), so the supervisor starts them again. Try it in a
+  nested Wayfire: `[output:NAME] mode = off` in its `wayfire.ini`.
 - `koon-lock` runs the lock screen as a child (`koon-lock --locker`,
   `supervise.rs`) that reports locked/unlocked on its stdout (hook in
   `vendor/sessionlockev`) and is replaced if it dies while locked. Test

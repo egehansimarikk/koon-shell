@@ -92,7 +92,7 @@ mod strings {
     pub const DESKTOP: &str = "Desktop";
 }
 
-fn main() -> Result<(), iced_layershell::Error> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     koon_core::init_logging();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -119,7 +119,8 @@ fn main() -> Result<(), iced_layershell::Error> {
             antialiasing: true,
             ..Default::default()
         })
-        .run()
+        .run()?;
+    Err(koon_core::outputs::surface_lost())
 }
 
 /// `koon-panel --output DP-1` pins the panel to one monitor.

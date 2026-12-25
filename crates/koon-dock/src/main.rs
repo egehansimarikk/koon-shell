@@ -68,7 +68,7 @@ const TIP_MAX_CHARS: usize = 24;
 /// Delay before the dock slides away once it is no longer in use.
 const HIDE_DELAY: Duration = Duration::from_millis(700);
 
-fn main() -> Result<(), iced_layershell::Error> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     koon_core::init_logging();
     iced_layershell::disable_clipboard();
 
@@ -107,7 +107,8 @@ fn main() -> Result<(), iced_layershell::Error> {
         antialiasing: true,
         ..Default::default()
     })
-    .run()
+    .run()?;
+    Err(koon_core::outputs::surface_lost())
 }
 
 /// What a dock slot represents.
