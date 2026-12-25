@@ -416,7 +416,7 @@ pub fn choice<'a, M: Clone + 'a>(
         label = label.push(
             text(hint_text)
                 .size(metrics::FONT_SM)
-                .style(theme::text_color(palette::TEXT_MUTED)),
+                .style(theme::text_color(palette::TEXT_SECONDARY)),
         );
     }
     let height = if two_lines {
@@ -432,7 +432,7 @@ pub fn choice<'a, M: Clone + 'a>(
     .height(Length::Fixed(height))
     .padding([0.0, metrics::SPACE_3])
     .width(Length::Fill)
-    .style(theme::list_row(selected))
+    .style(theme::choice_card(selected))
     .on_press(on_press)
     .into()
 }

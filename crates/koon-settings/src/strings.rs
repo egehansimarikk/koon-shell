@@ -206,6 +206,7 @@ strings! {
 
     // Network & Bluetooth
     WIFI: "Wi-Fi", "Wi-Fi";
+    ENABLE_WIFI: "Enable Wi-Fi", "Wi-Fi'yi etkinleştir";
     NO_WIFI: "No Wi-Fi adapter", "Wi-Fi bağdaştırıcısı yok";
     CONNECTED_TO: "Connected to", "Bağlı:";
     NOT_CONNECTED: "Not connected", "Bağlı değil";

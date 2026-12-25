@@ -22,7 +22,7 @@ use koon_core::icons::{self, symbolic};
 use koon_core::night_light::{self, NightLight};
 use koon_core::setup::Libinput;
 use koon_core::theme::{self, metrics, palette};
-use koon_core::widgets::{self, SEMIBOLD, accent_button, choice, sized_button, truncate};
+use koon_core::widgets::{self, MEDIUM, SEMIBOLD, accent_button, choice, sized_button, truncate};
 
 use crate::system::{Level, SystemMessage};
 use crate::{
@@ -1111,7 +1111,7 @@ fn links(app: &App) -> Element<'_, Message> {
                     .size(metrics::FONT_MD)
                     .font(SEMIBOLD)
                     .width(Length::Fill),
-                hint(state.get()),
+                link_state(state.get(), link.connected),
             ]
             .spacing(metrics::SPACE_3)
             .align_y(Alignment::Center),
@@ -1132,6 +1132,33 @@ fn links(app: &App) -> Element<'_, Message> {
     card(title, col)
 }
 
+/// State of an adapter: a chip with a light, green while connected.
+fn link_state(label: &str, connected: bool) -> Element<'_, Message> {
+    let (light, color) = if connected {
+        (palette::SUCCESS, palette::TEXT)
+    } else {
+        (palette::TEXT_MUTED, palette::TEXT_SECONDARY)
+    };
+    let dot = container(Space::new())
+        .width(Length::Fixed(6.0))
+        .height(Length::Fixed(6.0))
+        .style(theme::status_dot(light));
+    container(
+        row![
+            dot,
+            text(label)
+                .size(metrics::FONT_XS)
+                .font(MEDIUM)
+                .style(theme::text_color(color))
+        ]
+        .spacing(metrics::SPACE_2)
+        .align_y(Alignment::Center),
+    )
+    .padding([metrics::SPACE_1, metrics::SPACE_2])
+    .style(theme::pill)
+    .into()
+}
+
 fn wifi(app: &App) -> Element<'_, Message> {
     let net = &app.net;
     if !net.has_wifi {
@@ -1146,7 +1173,7 @@ fn wifi(app: &App) -> Element<'_, Message> {
         Some(s) => format!("{} {}", strings::CONNECTED_TO.get(), s.label()),
     };
     let mut col = column![
-        switch(strings::WIFI.get(), enabled, Message::WifiToggle),
+        switch(strings::ENABLE_WIFI.get(), enabled, Message::WifiToggle),
         muted(status),
     ]
     .spacing(metrics::SPACE_3);

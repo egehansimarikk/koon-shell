@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::{Space, button, column, container, row, text};
+use iced::widget::{Space, button, column, container, rich_text, row, span, text};
 use iced::window::Id;
 use iced::{Alignment, Element, Event, Font, Length, Subscription, Task, event};
 use iced_layershell::build_pattern::daemon;
@@ -627,9 +627,7 @@ impl App {
                 .style(theme::icon_tile),
             column![
                 text(strings::title(category)).size(15).font(SEMIBOLD),
-                text(&d.request.message)
-                    .size(13)
-                    .style(theme::text_color(palette::TEXT_SECONDARY)),
+                message_text(&d.request.message),
             ]
             .spacing(4)
             .width(Length::Fill),
@@ -700,6 +698,44 @@ impl Dialog {
             let _ = c.answers.unbounded_send(secret);
         }
     }
+}
+
+/// polkit's message with the program it quotes in monospace, without the
+/// quotes themselves.
+fn message_text(message: &str) -> Element<'_, Message> {
+    let spans = quoted_parts(message)
+        .into_iter()
+        .map(|(part, quoted)| {
+            let part = span::<(), _>(part);
+            if quoted {
+                part.font(Font::MONOSPACE).color(palette::TEXT)
+            } else {
+                part
+            }
+        })
+        .collect::<Vec<_>>();
+    rich_text(spans)
+        .size(13)
+        .style(theme::text_color(palette::TEXT_SECONDARY))
+        .into()
+}
+
+/// Split `message` at the quotes polkit puts around programs (`` `prog' ``
+/// or `` `prog` ``) into parts and whether each was quoted. A backtick that
+/// is never closed stays as it is.
+fn quoted_parts(message: &str) -> Vec<(&str, bool)> {
+    let mut parts = Vec::new();
+    let mut rest = message;
+    while let Some((before, after)) = rest.split_once('`')
+        && let Some((quoted, tail)) = after.split_once(['\'', '`'])
+    {
+        parts.push((before, false));
+        parts.push((quoted, true));
+        rest = tail;
+    }
+    parts.push((rest, false));
+    parts.retain(|(part, _)| !part.is_empty());
+    parts
 }
 
 /// What exactly is being authorised: command or target, requester, action.
@@ -854,6 +890,22 @@ mod tests {
         );
         assert!(parse(&["--process"]).is_err());
         assert!(parse(&["--nope"]).is_err());
+    }
+
+    #[test]
+    fn quoted_programs_lose_their_quotes() {
+        assert_eq!(
+            quoted_parts("run `/usr/bin/bootc' as root"),
+            [
+                ("run ", false),
+                ("/usr/bin/bootc", true),
+                (" as root", false)
+            ]
+        );
+        assert_eq!(quoted_parts("`a` `b'").len(), 3);
+        // Nothing else is touched.
+        assert_eq!(quoted_parts("don't `run"), [("don't `run", false)]);
+        assert_eq!(quoted_parts(""), []);
     }
 
     #[test]

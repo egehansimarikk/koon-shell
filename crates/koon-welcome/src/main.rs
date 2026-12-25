@@ -36,7 +36,8 @@ use koon_core::{ipc, launch};
 const IPC_NAME: &str = "welcome";
 const APP_ID: &str = "koon-welcome";
 const WIDTH: f32 = 820.0;
-const HEIGHT: f32 = 600.0;
+/// The least that shows every page without scrolling.
+const HEIGHT: f32 = 568.0;
 const SECURE_BOOT_COMMAND: &str = "ujust enroll-secure-boot-key";
 const FLATHUB_URL: &str = "https://flathub.org";
 /// Software centres tried in order for "Open software centre".
@@ -434,14 +435,19 @@ impl Welcome {
         .spacing(metrics::SPACE_3);
 
         let saving = matches!(self.save, SaveState::Saving);
-        let apply = primary(
-            if saving {
+        // Tonal: the primary button of the window is Next.
+        let apply = sized_button(
+            text(if saving {
                 strings::SAVING
             } else {
                 strings::APPLY
-            },
-            (!saving).then_some(Message::Apply),
-        );
+            })
+            .size(metrics::FONT_MD)
+            .font(SEMIBOLD),
+        )
+        .padding([0.0, metrics::SPACE_4])
+        .style(theme::tonal_button)
+        .on_press_maybe((!saving).then_some(Message::Apply));
         let status: Element<'_, Message> = match &self.save {
             SaveState::Saved(path) => column![
                 text(strings::SAVED)
@@ -459,15 +465,13 @@ impl Welcome {
         scrollable(
             column![
                 body(strings::INTRO),
-                label(strings::LANGUAGE),
-                languages,
-                label(strings::KEYBOARD),
-                layouts,
+                column![label(strings::LANGUAGE), languages].spacing(metrics::SPACE_2),
+                column![label(strings::KEYBOARD), layouts].spacing(metrics::SPACE_2),
                 row![apply, status]
                     .spacing(metrics::SPACE_3)
                     .align_y(Alignment::Center),
             ]
-            .spacing(metrics::SPACE_3),
+            .spacing(metrics::SPACE_6),
         )
         .direction(widgets::thin_scrollbar())
         .style(theme::thin_scrollable)

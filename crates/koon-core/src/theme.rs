@@ -812,15 +812,63 @@ pub fn list_row(selected: bool) -> impl Fn(&Theme, button::Status) -> button::St
     }
 }
 
+/// A selectable option card. Both states have a fill and a hairline, so a
+/// pair of them looks like a pair; the chosen one has them in the accent.
+pub fn choice_card(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let mut style = list_row(selected)(theme, status);
+        let edge = if selected {
+            palette::alpha(accent(), 0.30)
+        } else {
+            BORDER
+        };
+        let fill = match style.background {
+            Some(Background::Color(fill)) if fill.a > 0.0 => fill,
+            _ => gf(INTERACTIVE),
+        };
+        style.background = Some(Background::Color(fill));
+        style.border = border(over(gf(edge), fill), RADIUS_MD);
+        style
+    }
+}
+
+/// Tonal button for an action beside a primary one: the accent as a tint
+/// only (Apply next to Next).
+pub fn tonal_button(theme: &Theme, status: button::Status) -> button::Style {
+    let tint = match status {
+        button::Status::Active => 0.18,
+        button::Status::Hovered => 0.24,
+        button::Status::Pressed => 0.28,
+        button::Status::Disabled => return neutral_button(theme, status),
+    };
+    let fill = palette::alpha(accent(), tint);
+    button::Style {
+        background: Some(Background::Color(fill)),
+        text_color: TEXT,
+        border: border(over(palette::alpha(accent(), 0.16), fill), RADIUS_MD),
+        ..button::Style::default()
+    }
+    .grouped()
+}
+
 /// Filled accent button (primary action: Unlock, Log In, Connect).
-/// Disabled it looks like a disabled [`neutral_button`]: a faded accent
-/// would leave its label unreadable.
-pub fn accent_button(theme: &Theme, status: button::Status) -> button::Style {
+/// Disabled it keeps a tint of the accent and a readable label, so it still
+/// is the primary button and not weaker than a [`neutral_button`] beside it.
+pub fn accent_button(_theme: &Theme, status: button::Status) -> button::Style {
     let alpha = match status {
         button::Status::Hovered => 0.9,
         button::Status::Pressed => 0.8,
         button::Status::Active => 1.0,
-        button::Status::Disabled => return neutral_button(theme, status),
+        button::Status::Disabled => {
+            let fill = palette::alpha(accent(), 0.12);
+            return button::Style {
+                background: Some(Background::Color(fill)),
+                text_color: TEXT_SECONDARY,
+                border: border(over(palette::alpha(accent(), 0.16), fill), RADIUS_MD),
+                ..button::Style::default()
+            }
+            .grouped();
+        }
     };
     button::Style {
         background: Some(Background::Color(palette::alpha(accent(), alpha))),
