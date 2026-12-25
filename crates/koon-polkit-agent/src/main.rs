@@ -100,6 +100,8 @@ enum Mode {
 }
 
 static MODE: OnceLock<Mode> = OnceLock::new();
+/// Why the agent stopped, if it had to.
+static FAILURE: OnceLock<String> = OnceLock::new();
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
     let mut mode = Mode::Agent(Subject::Session);
@@ -138,7 +140,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..Default::default()
         })
         .run()?;
-    Ok(())
+    match FAILURE.get() {
+        Some(err) => Err(format!("no polkit authentication agent: {err}").into()),
+        None => Ok(()),
+    }
 }
 
 #[to_layer_message(multi)]
@@ -375,6 +380,11 @@ impl App {
                 log::warn!(
                     "another polkit agent already serves this session; leaving it to that one"
                 );
+                iced::exit()
+            }
+            Message::Agent(AgentEvent::Failed(err)) => {
+                // The session script starts a new agent.
+                let _ = FAILURE.set(err);
                 iced::exit()
             }
             Message::Helper(attempt, event) if attempt == self.attempt => self.on_helper(event),

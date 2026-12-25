@@ -16,3 +16,6 @@ zbus.workspace = true
 futures.workspace = true
 log.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "sync", "time"] }
+
+[dev-dependencies]
+zbus = { workspace = true, features = ["p2p"] }

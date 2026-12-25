@@ -16,4 +16,4 @@ log.workspace = true
 chrono.workspace = true
 tokio.workspace = true
 sessionlockev = "=0.19.1"
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "stdio"] }

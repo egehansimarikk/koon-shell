@@ -952,6 +952,20 @@ pub fn is_locked() -> bool {
     LOCKED.load(Ordering::Acquire)
 }
 
+static ON_CHANGE: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
+
+/// Call `f` when the compositor has locked (true) or unlocked (false) the
+/// session. The first caller wins.
+pub fn on_change(f: fn(bool)) {
+    let _ = ON_CHANGE.set(f);
+}
+
+fn changed(locked: bool) {
+    if let Some(f) = ON_CHANGE.get() {
+        f(locked);
+    }
+}
+
 impl<T> Dispatch<ExtSessionLockV1, ()> for WindowState<T> {
     fn event(
         state: &mut Self,
@@ -963,9 +977,15 @@ impl<T> Dispatch<ExtSessionLockV1, ()> for WindowState<T> {
     ) {
         use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::Event;
         match event {
-            Event::Locked => LOCKED.store(true, Ordering::Release),
+            Event::Locked => {
+                LOCKED.store(true, Ordering::Release);
+                changed(true);
+            }
             Event::Finished => {
-                LOCKED.store(false, Ordering::Release);
+                // Without a preceding Locked the request was refused.
+                if LOCKED.swap(false, Ordering::AcqRel) {
+                    changed(false);
+                }
                 state.lock_finished = true;
             }
             _ => {}
@@ -1232,6 +1252,7 @@ impl<T: 'static> WindowState<T> {
                                 connection
                                     .roundtrip()
                                     .expect("should roundtrip successfully");
+                                changed(false);
                                 signal.stop();
                                 return true;
                             }
@@ -1262,6 +1283,7 @@ impl<T: 'static> WindowState<T> {
                             LOCKED.store(false, Ordering::Release);
                             lock.unlock_and_destroy();
                             connection.roundtrip().expect("should go final roundtrip");
+                            changed(false);
                             signal.stop();
                             return true;
                         }

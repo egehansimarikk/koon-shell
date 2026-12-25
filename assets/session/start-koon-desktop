@@ -6,6 +6,10 @@
 #                                      koon-panel and koon-dock, and open
 #                                      koon-welcome on first login; run by
 #                                      wayfire.ini's [autostart]
+#   start-koon-desktop --supervise PROGRAM [ARG…]
+#                                      (internal) run PROGRAM and start it
+#                                      again when it fails, until the
+#                                      compositor ends
 #
 # Works both installed (/usr/bin) and straight from a source checkout
 # (assets/session/start-koon-desktop). From a checkout, binaries from
@@ -62,8 +66,14 @@ log() { printf '[koon] %s\n' "$*" >&2; }
 # ---------------------------------------------------------------------------
 # --components: supervise shell components inside the running compositor
 # ---------------------------------------------------------------------------
+compositor_running() {
+    # A compositor that crashed leaves its socket behind.
+    [[ -n "${WAYLAND_DISPLAY:-}" && -S "$runtime_dir/${WAYLAND_DISPLAY##*/}" ]] || return 1
+    [[ -z "${KOON_WAYFIRE_PID:-}" ]] || kill -0 "$KOON_WAYFIRE_PID" 2>/dev/null
+}
+
 supervise() {
-    local name="$1" restarts=0 started status
+    local name="$1" delay=1 started status
     if ! command -v "$name" >/dev/null 2>&1; then
         log "$name not found in PATH; skipping"
         return 0
@@ -71,23 +81,24 @@ supervise() {
     while :; do
         started=$SECONDS
         status=0
-        "$name" || status=$?
+        "$@" || status=$?
         # Compositor gone: the session is over.
-        if [[ -z "${WAYLAND_DISPLAY:-}" || ! -S "$runtime_dir/${WAYLAND_DISPLAY##*/}" ]]; then
-            return 0
-        fi
+        compositor_running || return 0
         [[ $status -eq 0 ]] && return 0
-        # Reset the crash counter after a minute of healthy uptime.
-        (( SECONDS - started > 60 )) && restarts=0
-        restarts=$((restarts + 1))
-        if (( restarts > 5 )); then
-            log "$name keeps crashing (exit $status); giving up"
-            return 1
-        fi
-        log "$name exited with status $status; restarting ($restarts/5)"
-        sleep 1
+        # Start over after a minute of healthy uptime.
+        (( SECONDS - started > 60 )) && delay=1
+        log "$name exited with status $status; restarting in ${delay}s"
+        # Never give up: without these programs the session can't be locked,
+        # administered or used.
+        sleep "$delay"
+        delay=$((delay * 2 > 30 ? 30 : delay * 2))
     done
 }
+
+if [[ "${1:-}" == "--supervise" ]]; then
+    supervise "${@:2}"
+    exit
+fi
 
 # Portal executables often live outside PATH. Check their registration files
 # without starting services or waiting for the session bus.

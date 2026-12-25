@@ -5,14 +5,16 @@
 //! `koon-polkit-agent` (or one next to another desktop's agent) harmless: it
 //! is refused, says so and exits. polkitd forgets its agents when it
 //! restarts, so the registration is repeated whenever it reappears on the
-//! bus.
+//! bus, and until it succeeds.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use futures::{SinkExt, Stream, StreamExt};
 use koon_core::dbus::system_bus;
 use koon_core::users;
+use tokio::time::Instant;
 use zbus::fdo::DBusProxy;
 use zbus::message::Header;
 use zbus::names::BusName;
@@ -23,6 +25,10 @@ use crate::request::{Outcome, Reply, Request, sanitize, sort_accounts, target};
 const AUTHORITY: &str = "org.freedesktop.PolicyKit1";
 const AUTHORITY_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
 const AUTHORITY_INTERFACE: &str = "org.freedesktop.PolicyKit1.Authority";
+/// First wait before registering again after a failure; doubles up to
+/// [`LONGEST_RETRY`].
+const RETRY: Duration = Duration::from_secs(1);
+const LONGEST_RETRY: Duration = Duration::from_secs(60);
 const AGENT_PATH: &str = "/org/koon/PolicyKit1/AuthenticationAgent";
 
 #[derive(Debug, Clone)]
@@ -32,6 +38,8 @@ pub enum AgentEvent {
     Cancel(String),
     /// Another agent already serves this session.
     AlreadyServed,
+    /// The agent can't serve anyone any more.
+    Failed(String),
 }
 
 /// Whose requests the agent answers.
@@ -225,10 +233,11 @@ fn already_served(err: &zbus::Error) -> bool {
 }
 
 async fn serve(
+    conn: &zbus::Connection,
     subject: Subject,
+    retry: Duration,
     output: &mut futures::channel::mpsc::Sender<AgentEvent>,
 ) -> zbus::Result<()> {
-    let conn = system_bus().await?;
     let (tx, mut events) = unbounded();
     conn.object_server().at(AGENT_PATH, Agent { tx }).await?;
     // Subscribed before registering, so a restart in between isn't missed.
@@ -237,15 +246,10 @@ async fn serve(
         .receive_name_owner_changed_with_args(&[(0, AUTHORITY)])
         .await?;
 
-    match register(conn, &subject).await {
-        Ok(()) => log::info!("registered as the authentication agent ({subject:?})"),
-        Err(err) if already_served(&err) => {
-            let _ = output.send(AgentEvent::AlreadyServed).await;
-            return Ok(());
-        }
-        // Keep running: polkitd may only be starting.
-        Err(err) => log::warn!("cannot register with polkit yet: {err}"),
-    }
+    let mut registered = false;
+    let mut first = true;
+    let mut wait = retry;
+    let mut due = Instant::now();
     loop {
         tokio::select! {
             event = events.next() => {
@@ -255,17 +259,38 @@ async fn serve(
                 }
             }
             change = owners.next() => {
-                let Some(change) = change else { return Ok(()) };
-                if change.args().is_ok_and(|a| a.new_owner().is_none()) {
-                    continue;
+                let Some(change) = change else {
+                    return Err(zbus::Error::Failure("lost the system bus".into()));
+                };
+                // polkitd forgets its agents when it restarts.
+                if change.args().is_ok_and(|a| a.new_owner().is_some()) {
+                    registered = false;
+                    wait = retry;
+                    due = Instant::now();
                 }
+            }
+            () = tokio::time::sleep_until(due), if !registered => {
                 match register(conn, &subject).await {
-                    Ok(()) => log::info!("polkit restarted; registered again"),
-                    // Our first call may have started polkitd, whose
-                    // appearance is announced here as well.
-                    Err(err) if already_served(&err) => {}
-                    Err(err) => log::error!("cannot register with polkit: {err}"),
+                    Ok(()) => {
+                        log::info!("registered as the authentication agent ({subject:?})");
+                        registered = true;
+                    }
+                    Err(err) if already_served(&err) => {
+                        if first {
+                            let _ = output.send(AgentEvent::AlreadyServed).await;
+                            return Ok(());
+                        }
+                        // By us: an earlier call may have started polkitd,
+                        // whose appearance is announced here as well.
+                        registered = true;
+                    }
+                    Err(err) => {
+                        log::warn!("cannot register with polkit, trying again in {wait:?}: {err}");
+                        due = Instant::now() + wait;
+                        wait = (wait * 2).min(LONGEST_RETRY);
+                    }
                 }
+                first = false;
             }
         }
     }
@@ -274,10 +299,9 @@ async fn serve(
 /// Serve `subject` and yield requests (use with `Subscription::run_with`).
 pub fn stream(subject: Subject) -> impl Stream<Item = AgentEvent> {
     iced::stream::channel(8, async move |mut output| {
-        if let Err(err) = serve(subject, &mut output).await {
-            log::error!(
-                "no polkit authentication agent: {err}; administrator tasks will be refused"
-            );
+        let result = async { serve(system_bus().await?, subject, RETRY, &mut output).await };
+        if let Err(err) = result.await {
+            let _ = output.send(AgentEvent::Failed(err.to_string())).await;
         }
     })
 }
@@ -285,6 +309,61 @@ pub fn stream(subject: Subject) -> impl Stream<Item = AgentEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// polkitd that refuses the first registrations.
+    struct Authority {
+        refusals: u32,
+        registered: tokio::sync::mpsc::UnboundedSender<()>,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
+    impl Authority {
+        fn register_authentication_agent(
+            &mut self,
+            _subject: (String, HashMap<String, OwnedValue>),
+            _locale: String,
+            _path: String,
+        ) -> zbus::fdo::Result<()> {
+            if self.refusals > 0 {
+                self.refusals -= 1;
+                return Err(zbus::fdo::Error::Failed("not yet".into()));
+            }
+            let _ = self.registered.send(());
+            Ok(())
+        }
+    }
+
+    async fn peers(authority: Authority) -> (zbus::Connection, zbus::Connection) {
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        let polkitd = zbus::connection::Builder::unix_stream(theirs)
+            .server(zbus::Guid::generate())
+            .unwrap()
+            .p2p()
+            .serve_at(AUTHORITY_PATH, authority)
+            .unwrap()
+            .build();
+        let agent = zbus::connection::Builder::unix_stream(ours).p2p().build();
+        tokio::try_join!(polkitd, agent).unwrap()
+    }
+
+    #[tokio::test]
+    async fn registers_again_after_a_refusal() {
+        let (registered, mut registrations) = tokio::sync::mpsc::unbounded_channel();
+        let (_polkitd, conn) = peers(Authority {
+            refusals: 3,
+            registered,
+        })
+        .await;
+        let (mut output, _events) = futures::channel::mpsc::channel(8);
+        let subject = Subject::Process(std::process::id());
+        let serving = serve(&conn, subject, Duration::from_millis(1), &mut output);
+        let registered =
+            async { tokio::time::timeout(Duration::from_secs(5), registrations.recv()).await };
+        tokio::select! {
+            result = serving => panic!("stopped serving: {result:?}"),
+            result = registered => assert_eq!(result, Ok(Some(()))),
+        }
+    }
 
     #[test]
     fn reads_only_unix_users() {

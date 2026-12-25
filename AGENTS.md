@@ -323,7 +323,10 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   persists in `state::dnd_path()`; `[notify].do_not_disturb` is only the
   first-start default.
 - `koon-polkit-agent` is started only by the `polkit` entry of wayfire.ini's
-  `[autostart]` (`$KOON_POLKIT_AGENT`, resolved by the session script).
+  `[autostart]` (`$KOON_POLKIT_AGENT`, resolved by the session script),
+  through `start-koon-desktop --supervise`, like swayidle in `autostart`:
+  exit 0 ends the supervision, anything else is restarted with a growing
+  pause and never given up. The agent exits non-zero when it can't serve.
   polkitd allows one agent per session: a second one logs a warning and exits
   0. It never checks a password itself: that is `polkit-agent-helper-1`
   (systemd socket, else setuid). Events carry the conversation number, so a
@@ -343,6 +346,14 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   `[A-Z]` (in `tr_TR` that range misses `I`, and `set -e` ends the session).
 - Media keys call `koon-panel --ctl …` (IPC socket `panel`); without a
   running panel the command is executed directly (no OSD).
+- `koon-lock` runs the lock screen as a child (`koon-lock --locker`,
+  `supervise.rs`) that reports locked/unlocked on its stdout (hook in
+  `vendor/sessionlockev`) and is replaced if it dies while locked. Test
+  crashes with SIGABRT/SIGKILL: Rust's handler swallows a first `kill -SEGV`.
+- `crates/koon-core/tests/session_scripts.rs` runs the shipped session files
+  with stand-in programs; extend it when you change one.
+- greetd keeps a failed login session until `CancelSession`, whatever the
+  `greetd_ipc` docs say.
 - `koon-lock` is single-instance via the IPC socket `lock`; it stays in the
   foreground until unlocked, so swayidle backgrounds it (`'koon-lock &'`).
   Test it in a nested Wayfire: it really locks your session.

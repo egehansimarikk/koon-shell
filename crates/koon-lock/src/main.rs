@@ -22,9 +22,18 @@
 //! Clock, battery, network and media are followed as events; nothing polls
 //! while the screen is locked.
 //! Running `koon-lock` while already locked does nothing.
+//!
+//! The lock screen itself runs in a child process (`--locker`) that is
+//! replaced if it crashes ([`supervise`]).
 
 use std::f32::consts::TAU;
+use std::fs::File;
+use std::io::{self, Write};
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Locale};
@@ -47,6 +56,7 @@ use koon_core::users::{self, UserAccount};
 use koon_core::widgets::{self, PasswordLook};
 
 mod readiness;
+mod supervise;
 
 /// How long a power button waits for its confirming second click.
 const CONFIRM_WINDOW: Duration = Duration::from_secs(4);
@@ -75,6 +85,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return readiness::wait_locked()
             .map_err(|err| format!("koon-lock: lock confirmation failed: {err}").into());
     }
+    if std::env::args_os().nth(1).as_deref() != Some("--locker".as_ref()) {
+        return supervise::run(locker, compositor_running, std::thread::sleep)
+            .map_err(|err| format!("koon-lock: {err}").into());
+    }
+    if let Err(err) = report_lock_state() {
+        log::warn!("cannot report the lock state: {err}");
+    }
     let _instance = match readiness::Instance::acquire() {
         Ok(None) => return Ok(()),
         Ok(instance) => instance,
@@ -99,6 +116,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..Default::default()
         })
         .run()?;
+    Ok(())
+}
+
+/// This program as the child that shows the lock screen.
+fn locker() -> Command {
+    // The file may have been replaced by an update since we started.
+    let program = std::env::current_exe()
+        .ok()
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| "/proc/self/exe".into());
+    let mut command = Command::new(program);
+    command.arg("--locker").stdin(Stdio::null());
+    command
+}
+
+fn compositor_running() -> bool {
+    let display = std::env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
+    // An absolute WAYLAND_DISPLAY replaces the directory.
+    UnixStream::connect(PathBuf::from(runtime).join(display)).is_ok()
+}
+
+/// Tell the supervisor on standard output when the session is locked and
+/// unlocked. Programs started from here (PAM modules) don't inherit the pipe:
+/// it has to close when this process ends.
+fn report_lock_state() -> io::Result<()> {
+    static REPORT: OnceLock<File> = OnceLock::new();
+    let pipe = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    rustix::stdio::dup2_stdout(File::options().write(true).open("/dev/null")?)?;
+    let _ = REPORT.set(pipe);
+    sessionlockev::on_change(|locked| {
+        let state = if locked {
+            supervise::LOCKED
+        } else {
+            supervise::UNLOCKED
+        };
+        if let Some(mut pipe) = REPORT.get()
+            && let Err(err) = pipe.write_all(&[state])
+        {
+            log::warn!("cannot report the lock state: {err}");
+        }
+    });
     Ok(())
 }
 

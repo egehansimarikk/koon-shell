@@ -6,6 +6,6 @@ Upstream is https://github.com/waycrate/exwlshelleventloop.
 Examples and the original README are omitted.
 
 Kōon uses one session lock per process. In src/lib.rs we replace the
-ExtSessionLockV1 no-op dispatch, expose is_locked(), propagate Finished
-as an error, and clear readiness before both unlock paths. Remove the
+ExtSessionLockV1 no-op dispatch, expose is_locked() and on_change(), propagate
+Finished as an error, and clear readiness before both unlock paths. Remove the
 Cargo patch when iced_sessionlock exposes compositor confirmation.
