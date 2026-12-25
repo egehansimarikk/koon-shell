@@ -72,12 +72,12 @@ use quick_settings::{Hot, QuickSettings, SliderKind, Snapshot};
 const TEXT_SIZE: f32 = metrics::FONT_SM;
 pub(crate) const ICON_SIZE: f32 = 16.0;
 const TITLE_MAX_CHARS: usize = 72;
-/// Workspace pill widths (inactive → active). The click target around each
-/// is as high as every other one in the bar and reaches the next pill's.
-const PILL_MIN: f32 = 8.0;
-const PILL_MAX: f32 = 24.0;
-const PILL_HEIGHT: f32 = 8.0;
-const PILL_SPACING: f32 = 12.0;
+/// Every workspace has a square slot of this size: its click target.
+const WS_SLOT: f32 = metrics::TARGET_PANEL;
+/// The dot in the middle of a slot, and the height of the accent pill.
+const WS_DOT: f32 = 8.0;
+/// Width of the accent pill over the active slot.
+const WS_PILL: f32 = 20.0;
 /// Scale of a pressed bar capsule or tray icon (small targets dip a little
 /// more than Quick Settings tiles).
 pub(crate) const CAPSULE_PRESS_SCALE: f32 = 0.94;
@@ -298,8 +298,6 @@ struct Panel {
     last_live_apply: Instant,
     workspaces: Arc<Vec<Workspace>>,
     workspace_control: Option<WorkspaceControl>,
-    /// Per-workspace 0 → 1 "active" spring (slot width).
-    pills: HashMap<u32, Tween>,
     /// The accent pill that glides between slots: x offset and width.
     pill_x: Tween,
     pill_w: Tween,
@@ -340,7 +338,6 @@ impl Panel {
             last_live_apply: Instant::now(),
             workspaces: Arc::default(),
             workspace_control: None,
-            pills: HashMap::new(),
             pill_x: Tween::spring(0.0, spring::GLIDE),
             pill_w: Tween::spring(0.0, spring::GLIDE),
             hover: HashMap::new(),
@@ -390,8 +387,7 @@ impl Panel {
     }
 
     fn animating(&self) -> bool {
-        self.pills.values().any(Tween::is_animating)
-            || self.pill_x.is_animating()
+        self.pill_x.is_animating()
             || self.pill_w.is_animating()
             || self.hover.values().any(Tween::is_animating)
             || self.qs_glow.is_animating()
@@ -426,7 +422,7 @@ impl Panel {
             }
             Message::Finished => Task::none(),
             Message::Frame(now) => {
-                for t in self.pills.values_mut().chain(self.hover.values_mut()) {
+                for t in self.hover.values_mut() {
                     t.tick(now);
                 }
                 self.pill_x.tick(now);
@@ -451,30 +447,9 @@ impl Panel {
                 Task::none()
             }
             Message::Workspace(WorkspaceEvent::Changed(list)) => {
-                let first = self.pills.is_empty();
-                // Where the accent pill lands: the active slot in the
-                // final layout (slots reflow on the same spring).
-                let mut x = 0.0;
-                let mut active_x = None;
-                for ws in list.iter() {
-                    let pill = self
-                        .pills
-                        .entry(ws.id)
-                        .or_insert_with(|| Tween::spring(0.0, spring::GLIDE));
-                    let target = if ws.active { 1.0 } else { 0.0 };
-                    if first {
-                        pill.snap(target);
-                    } else {
-                        pill.set(target);
-                    }
-                    if ws.active && active_x.is_none() {
-                        active_x = Some(x);
-                    }
-                    x += anim::lerp(PILL_MIN, PILL_MAX, target) + PILL_SPACING;
-                }
-                self.pills.retain(|id, _| list.iter().any(|w| w.id == *id));
-                let (target_x, target_w) = match active_x {
-                    Some(x) => (x, PILL_MAX),
+                let first = self.workspaces.is_empty();
+                let (target_x, target_w) = match list.iter().position(|w| w.active) {
+                    Some(i) => (i as f32 * WS_SLOT, WS_PILL),
                     // No active workspace: shrink in place.
                     None => (self.pill_x.target(), 0.0),
                 };
@@ -845,50 +820,51 @@ impl Panel {
         self.capsule(Module::Logo, logo, 0.0, Message::OpenLauncher)
     }
 
-    /// One dot per workspace; the active slot is wide, and a single accent
-    /// pill glides (spring on x offset and width) from slot to slot on top.
+    /// One dot per workspace, each in a [`WS_SLOT`] square that is its click
+    /// target. A single accent pill glides (spring on x offset and width)
+    /// from slot to slot on top; the slots themselves never move.
     fn workspace_pills(&self) -> Option<Element<'_, Message>> {
         if self.workspaces.len() < 2 {
             return None;
         }
-        let around = [
-            (metrics::TARGET_PANEL - PILL_HEIGHT) / 2.0,
-            PILL_SPACING / 2.0,
-        ];
-        let mut pills = row![];
-        let mut total = -PILL_SPACING;
-        for ws in self.workspaces.iter() {
-            let t = self.pills.get(&ws.id).map_or(0.0, Tween::value);
-            let width = anim::lerp(PILL_MIN, PILL_MAX, t).max(PILL_MIN * 0.6);
-            total += width + PILL_SPACING;
-            let activate = Message::WorkspaceActivate(ws.id);
-            let pill = button(Space::new())
-                .width(Length::Fixed(width))
-                .height(Length::Fixed(PILL_HEIGHT))
+        let slots = row(self.workspaces.iter().map(|ws| {
+            let color = if ws.urgent {
+                palette::WARNING
+            } else {
+                palette::TEXT_MUTED
+            };
+            let dot = container(Space::new())
+                .width(Length::Fixed(WS_DOT))
+                .height(Length::Fixed(WS_DOT))
+                .style(theme::status_dot(color));
+            button(container(dot).center(Length::Fill))
+                .width(Length::Fixed(WS_SLOT))
+                .height(Length::Fixed(WS_SLOT))
                 .padding(0)
-                .style(theme::workspace_pill(0.0, ws.urgent))
-                .on_press(activate.clone());
-            pills = pills.push(mouse_area(container(pill).padding(around)).on_press(activate));
-        }
+                .style(theme::tray_icon(0.0, false))
+                .on_press(Message::WorkspaceActivate(ws.id))
+                .into()
+        }));
 
         // Clamp to the row so a spring overshoot never resizes the bar.
-        let x = self.pill_x.value().clamp(0.0, total.max(0.0));
-        let w = self.pill_w.value().clamp(0.0, (total - x).max(0.0));
+        let last = (self.workspaces.len() - 1) as f32 * WS_SLOT;
+        let x = self.pill_x.value().clamp(0.0, last);
+        let w = self.pill_w.value().clamp(0.0, WS_SLOT);
         let accent = container(
             container(Space::new())
                 .width(Length::Fixed(w))
-                .height(Length::Fixed(PILL_HEIGHT))
+                .height(Length::Fixed(WS_DOT))
                 .style(theme::workspace_indicator),
         )
         .padding(Padding {
-            top: around[0],
-            left: around[1] + x,
+            top: (WS_SLOT - WS_DOT) / 2.0,
+            left: x + (WS_SLOT - w) / 2.0,
             ..Padding::ZERO
         });
 
         // Always a stack (even with a zero-width pill) so the widget tree,
         // and the slots' hover state, stays stable.
-        Some(stack![pills, accent].into())
+        Some(stack![slots, accent].into())
     }
 
     fn window_title(&self) -> Element<'_, Message> {

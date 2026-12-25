@@ -22,7 +22,7 @@ use koon_core::icons::{self, symbolic};
 use koon_core::night_light::{self, NightLight};
 use koon_core::setup::Libinput;
 use koon_core::theme::{self, metrics, palette};
-use koon_core::widgets::{self, SEMIBOLD, truncate};
+use koon_core::widgets::{self, SEMIBOLD, accent_button, choice, sized_button, truncate};
 
 use crate::system::{Level, SystemMessage};
 use crate::{
@@ -211,53 +211,6 @@ fn muted<'a>(s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
         .into()
 }
 
-/// A selectable option card: title, hint (left out if empty), check mark if
-/// chosen.
-fn choice<'a>(
-    title: impl text::IntoFragment<'a>,
-    hint_text: &'a str,
-    selected: bool,
-    on_press: Message,
-) -> Element<'a, Message> {
-    let mark: Element<'a, Message> = if selected {
-        icons::symbolic(symbolic::CHECK, 16.0, palette::accent())
-    } else {
-        Space::new().width(Length::Fixed(16.0)).into()
-    };
-    let mut label = column![text(title).size(metrics::FONT_MD).font(SEMIBOLD)].width(Length::Fill);
-    let two_lines = !hint_text.is_empty();
-    if two_lines {
-        label = label.push(
-            text(hint_text)
-                .size(metrics::FONT_SM)
-                .style(theme::text_color(palette::TEXT_MUTED)),
-        );
-    }
-    let height = if two_lines {
-        metrics::TARGET + metrics::SPACE_4
-    } else {
-        metrics::TARGET
-    };
-    button(
-        row![label, mark]
-            .height(Length::Fill)
-            .align_y(Alignment::Center),
-    )
-    .height(Length::Fixed(height))
-    .padding([0.0, metrics::SPACE_3])
-    .width(Length::Fill)
-    .style(theme::list_row(selected))
-    .on_press(on_press)
-    .into()
-}
-
-/// A button [`metrics::TARGET`] high, its content centred.
-fn sized_button<'a>(content: impl Into<Element<'a, Message>>) -> button::Button<'a, Message> {
-    button(container(content).center_y(Length::Fill))
-        .height(Length::Fixed(metrics::TARGET))
-        .padding([0.0, metrics::SPACE_3])
-}
-
 /// Padding that makes a text field of body text as high as a button.
 fn field_padding() -> [f32; 2] {
     // iced's default line height is 1.3.
@@ -328,17 +281,6 @@ fn level_slider<'a>(label: &'a str, level: Level, percent: u8) -> Element<'a, Me
 fn small_button<'a>(label: &'a str, on_press: Option<Message>) -> Element<'a, Message> {
     sized_button(text(label).size(metrics::FONT_SM))
         .style(theme::neutral_button)
-        .on_press_maybe(on_press)
-        .into()
-}
-
-fn accent_button<'a>(
-    content: impl Into<Element<'a, Message>>,
-    on_press: Option<Message>,
-) -> Element<'a, Message> {
-    sized_button(content)
-        .padding([0.0, metrics::SPACE_4])
-        .style(theme::accent_button)
         .on_press_maybe(on_press)
         .into()
 }

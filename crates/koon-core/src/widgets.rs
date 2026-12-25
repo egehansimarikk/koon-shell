@@ -376,6 +376,67 @@ pub fn switch_row<'a, M: Clone + 'a>(
     .into()
 }
 
+/// A selectable option card: title, hint (left out if empty), check mark if
+/// chosen.
+pub fn choice<'a, M: Clone + 'a>(
+    title: impl text::IntoFragment<'a>,
+    hint_text: &'a str,
+    selected: bool,
+    on_press: M,
+) -> Element<'a, M> {
+    let mark: Element<'a, M> = if selected {
+        icons::symbolic(symbolic::CHECK, 16.0, palette::accent())
+    } else {
+        Space::new().width(Length::Fixed(16.0)).into()
+    };
+    let mut label = column![text(title).size(metrics::FONT_MD).font(SEMIBOLD)].width(Length::Fill);
+    let two_lines = !hint_text.is_empty();
+    if two_lines {
+        label = label.push(
+            text(hint_text)
+                .size(metrics::FONT_SM)
+                .style(theme::text_color(palette::TEXT_MUTED)),
+        );
+    }
+    let height = if two_lines {
+        metrics::TARGET + metrics::SPACE_4
+    } else {
+        metrics::TARGET
+    };
+    button(
+        row![label, mark]
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
+    )
+    .height(Length::Fixed(height))
+    .padding([0.0, metrics::SPACE_3])
+    .width(Length::Fill)
+    .style(theme::list_row(selected))
+    .on_press(on_press)
+    .into()
+}
+
+/// A button [`metrics::TARGET`] high, its content centred.
+pub fn sized_button<'a, M: Clone + 'a>(
+    content: impl Into<Element<'a, M>>,
+) -> button::Button<'a, M> {
+    button(container(content).center_y(Length::Fill))
+        .height(Length::Fixed(metrics::TARGET))
+        .padding([0.0, metrics::SPACE_3])
+}
+
+/// The primary [`sized_button`] of a card or window.
+pub fn accent_button<'a, M: Clone + 'a>(
+    content: impl Into<Element<'a, M>>,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    sized_button(content)
+        .padding([0.0, metrics::SPACE_4])
+        .style(theme::accent_button)
+        .on_press_maybe(on_press)
+        .into()
+}
+
 /// Thin progress bar for `fraction` in `0.0..=1.0`.
 pub fn progress<'a, M: 'a>(fraction: f32, girth: f32) -> Element<'a, M> {
     progress_bar(0.0..=1.0, fraction.clamp(0.0, 1.0))

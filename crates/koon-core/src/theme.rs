@@ -1247,27 +1247,6 @@ pub fn tray_icon(open: f32, attention: bool) -> impl Fn(&Theme, button::Status) 
     }
 }
 
-/// Workspace dot; `t` is 0 for inactive and 1 for the active workspace.
-pub fn workspace_pill(t: f32, urgent: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let rest = match status {
-            _ if urgent => WARNING,
-            button::Status::Hovered | button::Status::Pressed => TEXT_SECONDARY,
-            _ => TEXT_MUTED,
-        };
-        button::Style {
-            background: Some(Background::Color(lerp_color(
-                rest,
-                accent(),
-                t.clamp(0.0, 1.0),
-            ))),
-            text_color: BASE,
-            border: no_border(RADIUS_PILL),
-            ..button::Style::default()
-        }
-    }
-}
-
 /// The accent pill that glides over the active workspace slot.
 pub fn workspace_indicator(_theme: &Theme) -> container::Style {
     status_dot(accent())(_theme)
