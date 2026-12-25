@@ -25,7 +25,8 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(5);
 const HEALTHY: Duration = Duration::from_secs(60);
 
 /// Run `locker` until the session is unlocked, replacing it when it dies
-/// while the session is locked. Ends when `compositor` says that it is gone.
+/// while the session is locked. Ends when `compositor` says that the one it
+/// started on is gone.
 pub fn run(
     mut locker: impl FnMut() -> Command,
     compositor: impl Fn() -> bool,
@@ -58,6 +59,9 @@ pub fn run(
         log::error!("lock screen failed ({error}); starting it again");
         let wait = FIRST_PAUSE.saturating_mul(1 << (failures - 1).min(16));
         pause(wait.min(LONGEST_PAUSE));
+        if !compositor() {
+            return Err(io::Error::other("the compositor has ended"));
+        }
     }
 }
 
@@ -190,6 +194,25 @@ mod tests {
     fn ends_with_the_compositor() {
         let (ok, starts, _) = supervise(&["printf L; exit 1"], false);
         assert!(!ok);
+        assert_eq!(starts, 1);
+    }
+
+    /// Another session may have the same socket name by then.
+    #[test]
+    fn no_locker_is_started_when_the_compositor_ended_during_the_pause() {
+        let running = std::cell::Cell::new(true);
+        let mut starts = 0;
+        let result = run(
+            || {
+                starts += 1;
+                let mut command = Command::new("sh");
+                command.args(["-c", "printf RL; exit 1"]);
+                command
+            },
+            || running.get(),
+            |_| running.set(false),
+        );
+        assert!(result.is_err());
         assert_eq!(starts, 1);
     }
 

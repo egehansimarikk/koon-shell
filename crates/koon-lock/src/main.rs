@@ -34,6 +34,7 @@ use std::f32::consts::TAU;
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::AsFd;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -92,14 +93,16 @@ fn input_id() -> iced::widget::Id {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     koon_core::init_logging();
+    let own = compositor();
+    let running = || own.is_some() && compositor() == own;
     let option = std::env::args().nth(1).unwrap_or_default();
     let result = match option.as_str() {
         "--locker" => return show(),
         "--wait-locked" => readiness::wait_locked(),
-        _ => supervise::run(locker, compositor_running, std::thread::sleep),
+        _ => supervise::run(locker, running, std::thread::sleep),
     };
     result.map_err(|err| {
-        if option != "--quiet" && compositor_running() {
+        if option != "--quiet" && running() {
             alert(&err.to_string());
         }
         format!("koon-lock: {err}").into()
@@ -162,11 +165,16 @@ fn locker() -> Command {
     command
 }
 
-fn compositor_running() -> bool {
+/// The running compositor, told apart by its Wayland socket: the next session
+/// can have another one of the same name.
+fn compositor() -> Option<(u64, i64, i64)> {
     let display = std::env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
     // An absolute WAYLAND_DISPLAY replaces the directory.
-    UnixStream::connect(PathBuf::from(runtime).join(display)).is_ok()
+    let path = PathBuf::from(runtime).join(display);
+    UnixStream::connect(&path).ok()?;
+    let socket = path.metadata().ok()?;
+    Some((socket.ino(), socket.ctime(), socket.ctime_nsec()))
 }
 
 /// Tell the supervisor on standard output what becomes of the session lock.

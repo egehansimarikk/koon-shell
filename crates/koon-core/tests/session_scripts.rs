@@ -149,6 +149,19 @@ fn supervision_ends_with_the_compositor() {
     assert_eq!(session.starts("guard").len(), 2);
 }
 
+/// Another session may use the same socket name by then.
+#[test]
+fn nothing_is_started_after_a_pause_the_compositor_did_not_outlive() {
+    let mut session = Session::new("pause");
+    session.program("guard", "exit 1");
+    session.program(
+        "sleep",
+        r#"kill "$KOON_WAYFIRE_PID"; while kill -0 "$KOON_WAYFIRE_PID" 2>/dev/null; do :; done"#,
+    );
+    session.run(session.command(&format!("{SUPERVISE} guard")));
+    assert_eq!(session.starts("guard").len(), 1);
+}
+
 #[test]
 fn polkit_agent_comes_back_after_a_crash() {
     let mut session = Session::new("polkit");

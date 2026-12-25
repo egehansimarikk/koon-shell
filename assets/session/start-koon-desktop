@@ -94,6 +94,8 @@ supervise() {
         # Never give up: without these programs the session can't be locked,
         # administered or used.
         sleep "$delay"
+        # By now the next session may have a socket of the same name.
+        compositor_running || return 0
         delay=$((delay * 2 > 30 ? 30 : delay * 2))
     done
 }
