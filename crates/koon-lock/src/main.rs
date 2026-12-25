@@ -93,11 +93,19 @@ fn input_id() -> iced::widget::Id {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     koon_core::init_logging();
+    let mut args = std::env::args().skip(1);
+    let option = args.next().unwrap_or_default();
+    match option.as_str() {
+        "--locker" => return show(),
+        "--check" => {
+            let (service, user) = args.next().zip(args.next()).ok_or("no user given")?;
+            return check_password(&service, &user);
+        }
+        _ => {}
+    }
     let own = compositor();
     let running = || own.is_some() && compositor() == own;
-    let option = std::env::args().nth(1).unwrap_or_default();
     let result = match option.as_str() {
-        "--locker" => return show(),
         "--wait-locked" => readiness::wait_locked(),
         _ => supervise::run(locker, running, std::thread::sleep),
     };
@@ -153,15 +161,30 @@ fn show() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// This program as the child that shows the lock screen.
-fn locker() -> Command {
+/// Check a password for a lock screen ([`pam::check`]).
+fn check_password(service: &str, user: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+    rustix::stdio::dup2_stdin(File::open("/dev/null")?)?;
+    pam::serve(service, user, input, take_stdout()?)?;
+    Ok(())
+}
+
+/// This program, started with `option`.
+fn this_program(option: &str) -> Command {
     // The file may have been replaced by an update since we started.
     let program = std::env::current_exe()
         .ok()
         .filter(|path| path.exists())
         .unwrap_or_else(|| "/proc/self/exe".into());
     let mut command = Command::new(program);
-    command.arg("--locker").stdin(Stdio::null());
+    command.arg(option);
+    command
+}
+
+/// The child that shows the lock screen.
+fn locker() -> Command {
+    let mut command = this_program("--locker");
+    command.stdin(Stdio::null());
     command
 }
 
@@ -177,14 +200,18 @@ fn compositor() -> Option<(u64, i64, i64)> {
     Some((socket.ino(), socket.ctime(), socket.ctime_nsec()))
 }
 
-/// Tell the supervisor on standard output what becomes of the session lock.
-/// Programs started from here (PAM modules) don't inherit the pipe:
-/// it has to close when this process ends.
-fn report_lock_state() -> io::Result<()> {
-    static REPORT: OnceLock<File> = OnceLock::new();
+/// Standard output for ourselves: what PAM modules print there, or programs
+/// started from here, doesn't reach whoever reads it, nor keep it open.
+fn take_stdout() -> io::Result<File> {
     let pipe = File::from(io::stdout().as_fd().try_clone_to_owned()?);
     rustix::stdio::dup2_stdout(File::options().write(true).open("/dev/null")?)?;
-    let _ = REPORT.set(pipe);
+    Ok(pipe)
+}
+
+/// Tell the supervisor on standard output what becomes of the session lock.
+fn report_lock_state() -> io::Result<()> {
+    static REPORT: OnceLock<File> = OnceLock::new();
+    let _ = REPORT.set(take_stdout()?);
     sessionlockev::on_change(|change| {
         let state = match change {
             LockChange::Requested => supervise::REQUESTED,
@@ -237,7 +264,7 @@ enum Message {
 struct Check {
     /// Running for longer than [`SLOW`].
     slow: bool,
-    /// Dropping it abandons the check.
+    /// Dropping it ends the check.
     _task: iced::task::Handle,
 }
 
@@ -442,10 +469,11 @@ impl Lock {
                 self.error = None;
                 self.disarm();
                 let secret = Secret::new(&std::mem::take(&mut self.password));
-                let service = self.service.clone();
+                let mut helper = this_program("--check");
+                helper.args([&self.service, &user]);
                 self.attempt += 1;
                 let attempt = self.attempt;
-                let (check, task) = Task::run(pam::check(service, user, secret), move |progress| {
+                let (check, task) = Task::run(pam::check(helper.into(), secret), move |progress| {
                     Message::Auth(attempt, progress)
                 })
                 .abortable();

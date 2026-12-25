@@ -237,8 +237,9 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
 - koon-lock: `#[to_session_message]`; unlock only via `Task::done(Message::UnLock)`
   after a successful PAM check. Never unlock on errors, nor on the result of
   a check that was given up (`Lock::attempt`). `pam::check` runs PAM in a
-  plain thread: a module can block for long, and a tokio blocking task would
-  keep the process from ending. Escape gives a check up only after `SLOW`,
+  process of its own (`koon-lock --check SERVICE USER`, `pam::serve`) and kills
+  it when the check is given up: a module can block for long, and a check that
+  carries on counts as a failed login with `pam_faillock`. Escape gives a check up only after `SLOW`,
   else it would skip PAM's delay after wrong passwords.
 - Whoever fails to lock says so with `session::alert_not_locked`; koon-lock
   does it for itself.

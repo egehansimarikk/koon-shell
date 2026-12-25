@@ -6,17 +6,23 @@
 //! of client functions a screen locker needs are bound.
 //!
 //! PAM blocks: modules sleep after a failure, query sssd or wait for a
-//! finger on the reader. [`check`] runs it in a thread and reports what
-//! happens as a stream.
+//! finger on the reader. [`check`] runs it in a process of its own
+//! ([`serve`]) and reports what happens as a stream. Only a process can be
+//! stopped at any point: a check that merely went without its password would
+//! carry on, fail, and count as a failed login (`pam_faillock`).
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::fs::File;
+use std::io::{self, Read, Write};
 use std::path::Path;
+use std::process::Stdio;
 use std::ptr;
 use std::sync::OnceLock;
 
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use futures::{Stream, StreamExt};
+use futures::{Stream, StreamExt, stream};
 use libloading::Library;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 const PAM_SUCCESS: c_int = 0;
 const PAM_PROMPT_ECHO_OFF: c_int = 1;
@@ -144,7 +150,7 @@ struct Conversation {
     /// Its notice that the account is locked, whenever that came: the
     /// password makes no difference then.
     locked: Option<String>,
-    progress: UnboundedSender<Progress>,
+    report: Box<dyn FnMut(Progress)>,
 }
 
 impl Conversation {
@@ -185,9 +191,6 @@ unsafe extern "C" fn converse(
     // every `resp` string) with free().
     unsafe {
         let conv = &mut *(appdata as *mut Conversation);
-        if conv.progress.is_closed() {
-            return PAM_CONV_ERR;
-        }
         let replies = libc::calloc(n, size_of::<PamResponse>()) as *mut PamResponse;
         if replies.is_null() {
             return PAM_BUF_ERR;
@@ -213,9 +216,7 @@ unsafe extern "C" fn converse(
                 PAM_ERROR_MSG | PAM_TEXT_INFO => {
                     if !text.trim().is_empty() {
                         let text = text.trim().to_string();
-                        let _ = conv
-                            .progress
-                            .unbounded_send(Progress::Message(text.clone()));
+                        (conv.report)(Progress::Message(text.clone()));
                         if is_lockout(&text) {
                             conv.locked = Some(text.clone());
                         }
@@ -281,7 +282,7 @@ fn authenticate(
     service: &str,
     user: &str,
     password: &Secret,
-    progress: UnboundedSender<Progress>,
+    report: Box<dyn FnMut(Progress)>,
 ) -> Result<(), AuthError> {
     let pam = pam().map_err(AuthError)?;
     let service_c = CString::new(service).map_err(|_| AuthError("invalid service".into()))?;
@@ -293,7 +294,7 @@ fn authenticate(
         password: password_c,
         messages: Vec::new(),
         locked: None,
-        progress,
+        report,
     });
     let conv = PamConv {
         conv: converse,
@@ -343,39 +344,126 @@ fn authenticate(
     })
 }
 
-/// Verify `password` for `user` against PAM `service`, reporting PAM's
-/// messages as they come.
-///
-/// Nothing happens before the stream is polled. Dropping it abandons the
-/// check: its result is lost and PAM isn't given the password any more. A module that waits for something can't be
-/// interrupted though, so the check has a thread of its own, which doesn't
-/// keep the process from ending as a tokio blocking task would.
-pub fn check(
-    service: String,
-    user: String,
-    password: Secret,
-) -> impl Stream<Item = Progress> + Send + 'static {
-    futures::stream::once(async move { start(service, user, password) }).flatten()
+/// How [`serve`] sends a [`Progress`]: one of these, the text, a NUL.
+const MESSAGE: u8 = b'M';
+const FAILURE: u8 = b'F';
+const SUCCESS: u8 = b'S';
+
+fn encode(progress: &Progress) -> Vec<u8> {
+    let (kind, text) = match progress {
+        Progress::Message(text) => (MESSAGE, text.as_str()),
+        Progress::Done(Err(AuthError(text))) => (FAILURE, text.as_str()),
+        Progress::Done(Ok(())) => (SUCCESS, ""),
+    };
+    let text = text.bytes().filter(|b| *b != 0);
+    [kind].into_iter().chain(text).chain([0]).collect()
 }
 
-fn start(service: String, user: String, password: Secret) -> UnboundedReceiver<Progress> {
-    let (progress, events) = unbounded();
-    let sender = progress.clone();
-    let thread = std::thread::Builder::new()
-        .name("pam".into())
-        .spawn(move || {
-            let result = authenticate(&service, &user, &password, sender.clone());
-            let _ = sender.unbounded_send(Progress::Done(result));
-        });
-    if let Err(err) = thread {
-        let err = AuthError(format!("cannot check the password: {err}"));
-        let _ = progress.unbounded_send(Progress::Done(Err(err)));
+/// Anything but a complete record is a failure.
+fn decode(record: &[u8]) -> Progress {
+    let text = |text: &[u8]| String::from_utf8_lossy(text).into_owned();
+    match record {
+        [MESSAGE, message @ .., 0] => Progress::Message(text(message)),
+        [FAILURE, why @ .., 0] => Progress::Done(Err(AuthError(text(why)))),
+        [SUCCESS, 0] => Progress::Done(Ok(())),
+        _ => failed("it ended unexpectedly"),
     }
-    events
+}
+
+fn failed(why: impl std::fmt::Display) -> Progress {
+    Progress::Done(Err(AuthError(format!("password check failed: {why}"))))
+}
+
+/// A running helper. Dropping it kills the process.
+struct Helper {
+    _process: Child,
+    /// Open for as long as the check is wanted.
+    _input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+async fn start(mut helper: Command, password: &Secret) -> io::Result<Helper> {
+    if password.expose().contains(&0) {
+        return Err(io::Error::other("the password contains a NUL byte"));
+    }
+    let mut process = helper
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let pipes = process.stdin.take().zip(process.stdout.take());
+    let (mut input, output) = pipes.ok_or(io::ErrorKind::BrokenPipe)?;
+    input.write_all(password.expose()).await?;
+    input.write_all(&[0]).await?;
+    Ok(Helper {
+        _process: process,
+        _input: input,
+        output: BufReader::new(output),
+    })
+}
+
+/// Verify `password` with `helper`, a command that calls [`serve`], and report
+/// PAM's messages as they come. The last item is [`Progress::Done`].
+///
+/// Nothing happens before the stream is polled. Dropping it ends the check at
+/// once, wherever PAM is: it leaves no failed login behind.
+pub fn check(helper: Command, password: Secret) -> impl Stream<Item = Progress> + Send + 'static {
+    stream::once(async move {
+        let helper = match start(helper, &password).await {
+            Ok(helper) => helper,
+            Err(err) => return stream::iter([failed(err)]).boxed(),
+        };
+        stream::unfold(Some(helper), async |helper| {
+            let mut helper = helper?;
+            let mut record = Vec::new();
+            let progress = match helper.output.read_until(0, &mut record).await {
+                Ok(_) => decode(&record),
+                Err(err) => failed(err),
+            };
+            let more = matches!(progress, Progress::Message(_));
+            Some((progress, more.then_some(helper)))
+        })
+        .boxed()
+    })
+    .flatten()
+}
+
+/// The other end of [`check`]: verify the password that comes from `input` for
+/// `user` against PAM `service` and report to `output`.
+///
+/// Ends the process when `input` is closed, so a check doesn't outlive the
+/// lock screen that wanted it. PAM modules must not have either file.
+pub fn serve(service: &str, user: &str, mut input: File, mut output: File) -> io::Result<()> {
+    // One buffer that never moves: the password is wiped from it.
+    let mut password = Secret(Vec::with_capacity(4096));
+    let mut byte = [0];
+    loop {
+        input.read_exact(&mut byte)?;
+        if byte == [0] {
+            break;
+        }
+        password.0.push(byte[0]);
+    }
+    std::thread::Builder::new()
+        .name("abandoned".into())
+        .spawn(move || {
+            let _ = io::copy(&mut input, &mut io::sink());
+            // SAFETY: ends the process without running exit handlers, which
+            // PAM in the other thread may still need.
+            unsafe { libc::_exit(1) };
+        })?;
+    let mut messages = output.try_clone()?;
+    let report = Box::new(move |progress| {
+        let _ = messages.write_all(&encode(&progress));
+    });
+    let result = authenticate(service, user, &password, report);
+    output.write_all(&encode(&Progress::Done(result)))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
 
     #[test]
@@ -428,20 +516,20 @@ mod tests {
         }
     }
 
-    fn conversation() -> (Conversation, UnboundedReceiver<Progress>) {
-        let (progress, events) = unbounded();
+    fn conversation() -> (Conversation, mpsc::Receiver<Progress>) {
+        let (sender, events) = mpsc::channel();
         let conversation = Conversation {
             password: c"hunter2".into(),
             messages: Vec::new(),
             locked: None,
-            progress,
+            report: Box::new(move |progress| sender.send(progress).unwrap()),
         };
         (conversation, events)
     }
 
     #[test]
     fn messages_are_passed_on_at_once() {
-        let (mut conversation, mut events) = conversation();
+        let (mut conversation, events) = conversation();
         say(&mut conversation, PAM_TEXT_INFO, c"Touch the reader ").unwrap();
         assert_eq!(
             events.try_recv().ok(),
@@ -489,26 +577,80 @@ mod tests {
         assert_eq!(conversation.failure("wrong".into()), locked);
     }
 
-    #[test]
-    fn an_abandoned_check_gets_no_password() {
-        let (mut conversation, events) = conversation();
-        drop(events);
-        let answer = say(&mut conversation, PAM_PROMPT_ECHO_OFF, c"Password: ");
-        assert_eq!(answer, Err(PAM_CONV_ERR));
+    /// A stand-in for the process that calls [`serve`].
+    fn helper(script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    async fn report(script: &str) -> Vec<Progress> {
+        check(helper(script), Secret::new("hunter2"))
+            .collect()
+            .await
     }
 
     #[test]
-    fn a_check_ends_with_its_result() {
-        let events = check(
-            "koon-definitely-missing".into(),
-            "koon-nobody".into(),
-            Secret::new("x"),
-        );
-        let events: Vec<_> = futures::executor::block_on(events.collect());
-        assert!(
-            matches!(events.last(), Some(Progress::Done(Err(_)))),
-            "{events:?}"
-        );
+    fn reports_survive_the_pipe() {
+        for progress in [
+            Progress::Message("Parmağınızı\nokutun".into()),
+            Progress::Done(Err(AuthError("locked".into()))),
+            Progress::Done(Err(AuthError(String::new()))),
+            Progress::Done(Ok(())),
+        ] {
+            assert_eq!(decode(&encode(&progress)), progress);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_check_passes_the_password_on_and_ends_with_its_result() {
+        let script = r#"
+            [ "$(head -c 8 | tr '\0' .)" = hunter2. ] || exit 1
+            printf 'MTouch the reader\0S\0Mlate\0'"#;
+        let events = [
+            Progress::Message("Touch the reader".into()),
+            Progress::Done(Ok(())),
+        ];
+        assert_eq!(report(script).await, events);
+    }
+
+    #[tokio::test]
+    async fn a_helper_that_breaks_never_unlocks() {
+        for script in ["exit 0", "printf S", "printf 'Sure\\0'", "printf '\\0'"] {
+            let events = report(script).await;
+            assert!(
+                matches!(events[..], [Progress::Done(Err(_))]),
+                "{script}: {events:?}"
+            );
+        }
+        for (program, password) in [("/koon/missing", "x"), ("cat", "S\0")] {
+            let events = check(Command::new(program), Secret::new(password));
+            let events: Vec<_> = events.collect().await;
+            assert!(matches!(events[..], [Progress::Done(Err(_))]), "{events:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_abandoned_check_is_ended_at_once() {
+        let script = r#"printf "M$$\0"; exec sleep 30"#;
+        let mut events = Box::pin(check(helper(script), Secret::new("x")));
+        let Some(Progress::Message(pid)) = events.next().await else {
+            panic!("no message");
+        };
+        let running = || {
+            // A process that ended stays as a zombie until it is reaped.
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|stat| !stat.contains(") Z "))
+        };
+        assert!(running());
+        drop(events);
+        for _ in 0..100 {
+            if !running() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("still running");
     }
 
     #[test]
