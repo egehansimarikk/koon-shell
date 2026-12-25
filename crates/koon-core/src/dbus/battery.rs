@@ -72,45 +72,10 @@ pub fn should_warn(bat: Option<Battery>, warned: &mut bool) -> bool {
     false
 }
 
-/// Send the low-battery notification to whichever daemon owns
-/// `org.freedesktop.Notifications` (koon-notify), as a critical one.
+/// Send the low-battery notification.
 pub async fn notify_low(percent: u8) {
-    use std::collections::HashMap;
-    use zbus::zvariant::Value;
-
-    let Ok(conn) = super::session_bus().await else {
-        return;
-    };
-    let Ok(p) = super::proxy(
-        conn,
-        "org.freedesktop.Notifications",
-        static_path("/org/freedesktop/Notifications"),
-        "org.freedesktop.Notifications",
-    )
-    .await
-    else {
-        return;
-    };
-    let hints: HashMap<&str, Value<'_>> = HashMap::from([("urgency", Value::U8(2))]);
     let body = format!("{percent}% remaining. Plug in the charger.");
-    let reply: zbus::Result<u32> = p
-        .call(
-            "Notify",
-            &(
-                "Kōon Shell",
-                0u32,
-                "battery-caution-symbolic",
-                "Battery low",
-                body.as_str(),
-                Vec::<&str>::new(),
-                hints,
-                -1i32,
-            ),
-        )
-        .await;
-    if let Err(err) = reply {
-        log::warn!("low-battery notification failed: {err}");
-    }
+    super::notify_center::alert("battery-caution-symbolic", "Battery low", &body).await;
 }
 
 #[cfg(test)]

@@ -23,6 +23,10 @@
 //! while the screen is locked.
 //! Running `koon-lock` while already locked does nothing.
 //!
+//! PAM may wait for something else than the password (a finger on the reader,
+//! a server that is down). Its messages are shown as they come, and after
+//! [`SLOW`] Escape gives the check up, so the password can be tried again.
+//!
 //! The lock screen itself runs in a child process (`--locker`) that is
 //! replaced if it crashes ([`supervise`]).
 
@@ -50,7 +54,7 @@ use koon_core::dbus::network::{self, NetworkStatus};
 use koon_core::dbus::session::{self, SessionAction};
 use koon_core::icons::symbolic;
 use koon_core::keyboard as kb;
-use koon_core::pam::{self, Secret};
+use koon_core::pam::{self, Progress, Secret};
 use koon_core::theme::{self, metrics, palette};
 use koon_core::users::{self, UserAccount};
 use koon_core::widgets::{self, PasswordLook};
@@ -60,6 +64,11 @@ mod supervise;
 
 /// How long a power button waits for its confirming second click.
 const CONFIRM_WINDOW: Duration = Duration::from_secs(4);
+/// A password check that takes this long can be given up with Escape. Must be
+/// longer than PAM's delay after a wrong password (2 to 3 s), which Escape
+/// would skip otherwise.
+const SLOW: Duration = Duration::from_secs(5);
+const ALERT_TIME: Duration = Duration::from_millis(500);
 /// Spinner speed in turns per second.
 const SPIN_SPEED: f32 = 1.1;
 /// UI strings.
@@ -68,6 +77,7 @@ mod strings {
     pub const CAPS_LOCK: &str = "Caps Lock is on";
     pub const CHECKING: &str = "Checking…";
     pub const WRONG: &str = "Incorrect password";
+    pub const SLOW: &str = "Still checking. Press Esc to try again";
     pub const NO_PAM: &str = "PAM is unavailable; cannot verify the password";
     pub const UNKNOWN_USER: &str = "Unknown user";
     pub const CONFIRM_SUSPEND: &str = "Click again to sleep";
@@ -81,18 +91,38 @@ fn input_id() -> iced::widget::Id {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     koon_core::init_logging();
-    if std::env::args_os().nth(1).as_deref() == Some("--wait-locked".as_ref()) {
-        return readiness::wait_locked()
-            .map_err(|err| format!("koon-lock: lock confirmation failed: {err}").into());
+    let option = std::env::args().nth(1).unwrap_or_default();
+    let result = match option.as_str() {
+        "--locker" => return show(),
+        "--wait-locked" => readiness::wait_locked(),
+        _ => supervise::run(locker, compositor_running, std::thread::sleep),
+    };
+    result.map_err(|err| {
+        if option != "--quiet" && compositor_running() {
+            alert(&err.to_string());
+        }
+        format!("koon-lock: {err}").into()
+    })
+}
+
+/// Say on screen that it isn't locked. Whoever waits for this process
+/// (swayidle, before a suspend) isn't kept waiting for long.
+fn alert(why: &str) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    if let Ok(runtime) = runtime {
+        let alert = session::alert_not_locked(why);
+        let _ = runtime.block_on(async { tokio::time::timeout(ALERT_TIME, alert).await });
     }
-    if std::env::args_os().nth(1).as_deref() != Some("--locker".as_ref()) {
-        return supervise::run(locker, compositor_running, std::thread::sleep)
-            .map_err(|err| format!("koon-lock: {err}").into());
-    }
+}
+
+/// The lock screen itself.
+fn show() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(err) = report_lock_state() {
         log::warn!("cannot report the lock state: {err}");
     }
-    let _instance = match readiness::Instance::acquire() {
+    let _instance = match readiness::Instance::enter() {
         Ok(None) => return Ok(()),
         Ok(instance) => instance,
         Err(err) => {
@@ -170,7 +200,10 @@ enum Message {
     Frame(Instant),
     Password(String),
     Submit,
-    AuthResult(Result<(), String>),
+    /// From the password check with this number.
+    Auth(u64, Progress),
+    /// That check has been running for [`SLOW`].
+    Slow(u64),
     Typed(Option<String>, bool),
     /// The Caps Lock key was pressed.
     CapsLock,
@@ -191,6 +224,13 @@ enum Message {
     Done(Result<(), String>),
 }
 
+struct Check {
+    /// Running for longer than [`SLOW`].
+    slow: bool,
+    /// Dropping it abandons the check.
+    _task: iced::task::Handle,
+}
+
 struct Lock {
     config: LockConfig,
     locale: Locale,
@@ -200,7 +240,12 @@ struct Lock {
     wallpaper: Option<PathBuf>,
     password: String,
     revealed: bool,
-    checking: bool,
+    /// The running password check.
+    check: Option<Check>,
+    /// Number of the newest check; what older ones report is ignored.
+    attempt: u64,
+    /// What PAM says while it is checking.
+    info: Option<String>,
     error: Option<String>,
     caps: bool,
     layout: String,
@@ -236,7 +281,9 @@ impl Lock {
             user: users::current_user(),
             password: String::new(),
             revealed: false,
-            checking: false,
+            check: None,
+            attempt: 0,
+            info: None,
             error: (!pam::available()).then(|| strings::NO_PAM.to_string()),
             caps: false,
             layout: kb::layout_label(),
@@ -264,7 +311,7 @@ impl Lock {
             || self.glow.is_animating()
             || self.shake.is_animating()
             || self.arm.is_animating()
-            || self.checking;
+            || self.checking();
         Subscription::batch([
             anim::frames(animating, Message::Frame),
             Subscription::run(koon_core::accent::stream).map(Message::WallAccent),
@@ -294,6 +341,10 @@ impl Lock {
                 _ => None,
             }),
         ])
+    }
+
+    fn checking(&self) -> bool {
+        self.check.is_some()
     }
 
     fn disarm(&mut self) {
@@ -336,7 +387,7 @@ impl Lock {
                 self.glow.tick(now);
                 self.shake.tick(now);
                 self.arm.tick(now);
-                if self.checking {
+                if self.checking() {
                     let t = now.saturating_duration_since(self.spin_start).as_secs_f32();
                     self.spin = (t * SPIN_SPEED).fract() * TAU;
                 }
@@ -357,7 +408,9 @@ impl Lock {
             }
             Message::Escape => {
                 self.disarm();
-                if !self.checking {
+                if self.check.as_ref().is_none_or(|check| check.slow) {
+                    self.check = None;
+                    self.info = None;
                     self.password.clear();
                 }
                 iced::widget::operation::focus(input_id())
@@ -367,27 +420,57 @@ impl Lock {
                 iced::widget::operation::focus(input_id())
             }
             Message::Submit => {
-                if self.checking || self.password.is_empty() {
+                if self.checking() || self.password.is_empty() {
                     return Task::none();
                 }
                 let Some(user) = self.user.as_ref().map(|u| u.name.clone()) else {
                     self.error = Some(strings::UNKNOWN_USER.into());
                     return Task::none();
                 };
-                self.checking = true;
                 self.spin_start = Instant::now();
                 self.spin = 0.0;
                 self.error = None;
                 self.disarm();
                 let secret = Secret::new(&std::mem::take(&mut self.password));
                 let service = self.service.clone();
-                Task::perform(pam::authenticate_async(service, user, secret), |r| {
-                    Message::AuthResult(r.map_err(|e| e.0))
+                self.attempt += 1;
+                let attempt = self.attempt;
+                let (check, task) = Task::run(pam::check(service, user, secret), move |progress| {
+                    Message::Auth(attempt, progress)
                 })
+                .abortable();
+                self.check = Some(Check {
+                    slow: false,
+                    _task: task.abort_on_drop(),
+                });
+                Task::batch([
+                    check,
+                    Task::future(async move {
+                        tokio::time::sleep(SLOW).await;
+                        Message::Slow(attempt)
+                    }),
+                ])
             }
-            Message::AuthResult(result) => {
-                self.checking = false;
-                match result {
+            Message::Slow(attempt) | Message::Auth(attempt, _)
+                if attempt != self.attempt || self.check.is_none() =>
+            {
+                Task::none()
+            }
+            Message::Slow(_) => {
+                if let Some(check) = &mut self.check {
+                    check.slow = true;
+                }
+                self.info = Some(strings::SLOW.into());
+                Task::none()
+            }
+            Message::Auth(_, Progress::Message(text)) => {
+                self.info = Some(text);
+                Task::none()
+            }
+            Message::Auth(_, Progress::Done(result)) => {
+                self.check = None;
+                self.info = None;
+                match result.map_err(|e| e.0) {
                     Ok(()) => {
                         log::info!("unlocked");
                         Task::done(Message::UnLock)
@@ -496,7 +579,7 @@ impl Lock {
     fn login_card(&self) -> Element<'_, Message> {
         let field = widgets::password_field(
             input_id(),
-            if self.checking {
+            if self.checking() {
                 strings::CHECKING
             } else {
                 strings::PASSWORD
@@ -504,7 +587,7 @@ impl Lock {
             &self.password,
             PasswordLook {
                 error: self.error.is_some(),
-                busy: self.checking,
+                busy: self.checking(),
                 focus: self.glow.value(),
                 revealed: self.revealed,
                 spin: self.spin,
@@ -517,7 +600,7 @@ impl Lock {
         let status = widgets::auth_status(
             self.error.as_deref(),
             self.caps.then_some(strings::CAPS_LOCK),
-            None,
+            self.info.as_deref(),
         );
         widgets::login_card(self.user.as_ref(), None, field, status)
     }
@@ -580,6 +663,78 @@ fn friendly_error(err: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn done(attempt: u64, result: Result<(), &str>) -> Message {
+        let result = result.map_err(|e| pam::AuthError(e.into()));
+        Message::Auth(attempt, Progress::Done(result))
+    }
+
+    /// A lock screen checking a password. The tasks are never run.
+    fn checking() -> Lock {
+        let mut lock = Lock::new().0;
+        lock.user.get_or_insert_with(|| UserAccount {
+            name: "someone".into(),
+            real_name: "Someone".into(),
+            uid: 1000,
+            home: PathBuf::new(),
+            avatar: None,
+        });
+        lock.password = "secret".into();
+        let _ = lock.update(Message::Submit);
+        assert!(lock.checking());
+        lock
+    }
+
+    #[test]
+    fn the_right_password_unlocks() {
+        let mut lock = checking();
+        let attempt = lock.attempt;
+        assert_eq!(lock.update(done(attempt, Ok(()))).units(), 1);
+        assert!(!lock.checking());
+    }
+
+    #[test]
+    fn an_abandoned_check_never_unlocks() {
+        let mut lock = checking();
+        let old = lock.attempt;
+        let _ = lock.update(Message::Slow(old));
+        let _ = lock.update(Message::Escape);
+        assert!(!lock.checking(), "Escape gives up a slow check");
+        assert_eq!(lock.update(done(old, Ok(()))).units(), 0);
+
+        // Nor does it disturb the next one.
+        lock.password = "secret".into();
+        let _ = lock.update(Message::Submit);
+        let _ = lock.update(done(old, Err("no finger")));
+        assert!(lock.checking());
+        assert_eq!(lock.error, None);
+    }
+
+    /// Otherwise Escape would skip PAM's delay after a wrong password.
+    #[test]
+    fn a_check_cannot_be_given_up_early() {
+        let mut lock = checking();
+        let _ = lock.update(Message::Escape);
+        assert!(lock.checking());
+        // The timer of an earlier attempt doesn't count.
+        let _ = lock.update(Message::Slow(lock.attempt - 1));
+        let _ = lock.update(Message::Escape);
+        assert!(lock.checking());
+    }
+
+    #[test]
+    fn says_what_a_check_waits_for() {
+        let mut lock = checking();
+        let attempt = lock.attempt;
+        let text = "Place your finger on the reader";
+        let _ = lock.update(Message::Auth(attempt, Progress::Message(text.into())));
+        assert_eq!(lock.info.as_deref(), Some(text));
+        let _ = lock.update(Message::Slow(attempt));
+        assert_eq!(lock.info.as_deref(), Some(strings::SLOW));
+        let _ = lock.update(done(attempt, Err("Authentication failure")));
+        assert_eq!(lock.info, None);
+        assert_eq!(lock.error.as_deref(), Some(strings::WRONG));
+    }
 
     #[test]
     fn maps_pam_failure_to_friendly_text() {

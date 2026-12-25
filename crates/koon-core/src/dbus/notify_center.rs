@@ -13,10 +13,12 @@
 //! koon-notify runs and fresh state whenever it appears, Do Not Disturb
 //! changes (`DoNotDisturbChanged`) or the history count changes.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use futures::{Stream, StreamExt, stream};
 use zbus::fdo::DBusProxy;
+use zbus::zvariant::Value;
 use zbus::{MatchRule, MessageStream};
 
 use super::{follow, proxy, session_bus, static_path};
@@ -47,6 +49,34 @@ pub async fn state() -> Option<CenterState> {
     let dnd: bool = p.call("GetDoNotDisturb", &()).await.ok()?;
     let count: u32 = p.get_property("Count").await.unwrap_or(0);
     Some(CenterState { dnd, count })
+}
+
+/// Show a critical notification through whichever daemon owns
+/// `org.freedesktop.Notifications` (koon-notify). A failure is only logged.
+pub async fn alert(icon: &str, summary: &str, body: &str) {
+    const NAME: &str = "org.freedesktop.Notifications";
+    const PATH: &str = "/org/freedesktop/Notifications";
+    let hints: HashMap<&str, Value<'_>> = HashMap::from([("urgency", Value::U8(2))]);
+    let actions = Vec::<&str>::new();
+    let notification = (
+        "Kōon Shell",
+        0u32,
+        icon,
+        summary,
+        body,
+        actions,
+        hints,
+        -1i32,
+    );
+    let reply = async {
+        proxy(session_bus().await?, NAME, static_path(PATH), NAME)
+            .await?
+            .call_method("Notify", &notification)
+            .await
+    };
+    if let Err(err) = reply.await {
+        log::warn!("cannot show the notification \"{summary}\": {err}");
+    }
 }
 
 /// Turn Do Not Disturb on or off.

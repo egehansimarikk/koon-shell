@@ -5,15 +5,17 @@
 //! bindgen/libclang, and binaries keep linking only libc. Only the handful
 //! of client functions a screen locker needs are bound.
 //!
-//! [`authenticate`] blocks (PAM modules may sleep after a failure, query
-//! sssd, …); call [`authenticate_async`] from iced so `update()` never
-//! blocks.
+//! PAM blocks: modules sleep after a failure, query sssd or wait for a
+//! finger on the reader. [`check`] runs it in a thread and reports what
+//! happens as a stream.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
 use std::ptr;
 use std::sync::OnceLock;
 
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::{Stream, StreamExt};
 use libloading::Library;
 
 const PAM_SUCCESS: c_int = 0;
@@ -137,8 +139,25 @@ impl std::fmt::Debug for Secret {
 /// Data shared with the conversation callback.
 struct Conversation {
     password: CString,
-    /// Info/error texts PAM wants shown (e.g. "account locked for 10 min").
+    /// Info/error texts PAM wants shown (e.g. "account locked for 10 min")
+    /// since it last asked for the password.
     messages: Vec<String>,
+    progress: UnboundedSender<Progress>,
+}
+
+impl Conversation {
+    /// What to tell the user after a failure PAM itself calls `generic`.
+    fn failure(&self, generic: String) -> String {
+        self.messages.last().cloned().unwrap_or(generic)
+    }
+}
+
+/// What [`check`] reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Progress {
+    /// PAM wants this shown ("Place your finger on the reader").
+    Message(String),
+    Done(Result<(), AuthError>),
 }
 
 unsafe extern "C" fn converse(
@@ -156,6 +175,9 @@ unsafe extern "C" fn converse(
     // every `resp` string) with free().
     unsafe {
         let conv = &mut *(appdata as *mut Conversation);
+        if conv.progress.is_closed() {
+            return PAM_CONV_ERR;
+        }
         let replies = libc::calloc(n, size_of::<PamResponse>()) as *mut PamResponse;
         if replies.is_null() {
             return PAM_BUF_ERR;
@@ -172,6 +194,7 @@ unsafe extern "C" fn converse(
                 // Any echo-off prompt is the password; an echo-on prompt
                 // (user name) gets an empty answer since the user is fixed.
                 PAM_PROMPT_ECHO_OFF => {
+                    conv.messages.clear();
                     (*replies.add(i)).resp = libc::strdup(conv.password.as_ptr());
                 }
                 PAM_PROMPT_ECHO_ON => {
@@ -179,7 +202,11 @@ unsafe extern "C" fn converse(
                 }
                 PAM_ERROR_MSG | PAM_TEXT_INFO => {
                     if !text.trim().is_empty() {
-                        conv.messages.push(text.trim().to_string());
+                        let text = text.trim().to_string();
+                        let _ = conv
+                            .progress
+                            .unbounded_send(Progress::Message(text.clone()));
+                        conv.messages.push(text);
                     }
                 }
                 _ => {
@@ -237,7 +264,12 @@ pub fn resolve_service(preferred: &str) -> String {
 /// e.g. Kerberos tickets). Like other screen lockers it deliberately skips
 /// `pam_acct_mgmt`: an expired password must not lock a user out of the
 /// session they are already logged into.
-pub fn authenticate(service: &str, user: &str, password: &Secret) -> Result<(), AuthError> {
+fn authenticate(
+    service: &str,
+    user: &str,
+    password: &Secret,
+    progress: UnboundedSender<Progress>,
+) -> Result<(), AuthError> {
     let pam = pam().map_err(AuthError)?;
     let service_c = CString::new(service).map_err(|_| AuthError("invalid service".into()))?;
     let user_c = CString::new(user).map_err(|_| AuthError("invalid user name".into()))?;
@@ -247,6 +279,7 @@ pub fn authenticate(service: &str, user: &str, password: &Secret) -> Result<(), 
     let mut conversation = Box::new(Conversation {
         password: password_c,
         messages: Vec::new(),
+        progress,
     });
     let conv = PamConv {
         conv: converse,
@@ -292,19 +325,39 @@ pub fn authenticate(service: &str, user: &str, password: &Secret) -> Result<(), 
 
     result.map_err(|generic| {
         // Prefer a module's own explanation ("account locked…") if it gave one.
-        AuthError(conversation.messages.pop().unwrap_or(generic))
+        AuthError(conversation.failure(generic))
     })
 }
 
-/// [`authenticate`] on tokio's blocking pool.
-pub async fn authenticate_async(
+/// Verify `password` for `user` against PAM `service`, reporting PAM's
+/// messages as they come.
+///
+/// Nothing happens before the stream is polled. Dropping it abandons the
+/// check: its result is lost and PAM isn't given the password any more. A module that waits for something can't be
+/// interrupted though, so the check has a thread of its own, which doesn't
+/// keep the process from ending as a tokio blocking task would.
+pub fn check(
     service: String,
     user: String,
     password: Secret,
-) -> Result<(), AuthError> {
-    tokio::task::spawn_blocking(move || authenticate(&service, &user, &password))
-        .await
-        .unwrap_or_else(|e| Err(AuthError(format!("authentication task failed: {e}"))))
+) -> impl Stream<Item = Progress> + Send + 'static {
+    futures::stream::once(async move { start(service, user, password) }).flatten()
+}
+
+fn start(service: String, user: String, password: Secret) -> UnboundedReceiver<Progress> {
+    let (progress, events) = unbounded();
+    let sender = progress.clone();
+    let thread = std::thread::Builder::new()
+        .name("pam".into())
+        .spawn(move || {
+            let result = authenticate(&service, &user, &password, sender.clone());
+            let _ = sender.unbounded_send(Progress::Done(result));
+        });
+    if let Err(err) = thread {
+        let err = AuthError(format!("cannot check the password: {err}"));
+        let _ = progress.unbounded_send(Progress::Done(Err(err)));
+    }
+    events
 }
 
 #[cfg(test)]
@@ -332,6 +385,91 @@ mod tests {
             // dlopen + every symbol resolves.
             assert!(available(), "{:?}", pam().err());
         }
+    }
+
+    fn say(conversation: &mut Conversation, style: c_int, text: &CStr) -> Result<String, c_int> {
+        let message = PamMessage {
+            msg_style: style,
+            msg: text.as_ptr(),
+        };
+        let mut messages = [&raw const message];
+        let mut reply = ptr::null_mut();
+        let data = &raw mut *conversation;
+        // SAFETY: one message and the conversation it is meant for, as PAM
+        // passes them; the reply is freed as PAM does.
+        unsafe {
+            let rc = converse(1, messages.as_mut_ptr(), &mut reply, data.cast());
+            if rc != PAM_SUCCESS {
+                return Err(rc);
+            }
+            let text = (*reply).resp;
+            let answer = if text.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(text).to_string_lossy().into_owned()
+            };
+            libc::free(text.cast());
+            libc::free(reply.cast());
+            Ok(answer)
+        }
+    }
+
+    fn conversation() -> (Conversation, UnboundedReceiver<Progress>) {
+        let (progress, events) = unbounded();
+        let conversation = Conversation {
+            password: c"hunter2".into(),
+            messages: Vec::new(),
+            progress,
+        };
+        (conversation, events)
+    }
+
+    #[test]
+    fn messages_are_passed_on_at_once() {
+        let (mut conversation, mut events) = conversation();
+        say(&mut conversation, PAM_TEXT_INFO, c"Touch the reader ").unwrap();
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Progress::Message("Touch the reader".into()))
+        );
+    }
+
+    #[test]
+    fn a_failure_is_not_blamed_on_an_earlier_step() {
+        let (mut conversation, _events) = conversation();
+        say(&mut conversation, PAM_TEXT_INFO, c"Touch the reader").unwrap();
+        assert_eq!(
+            say(&mut conversation, PAM_PROMPT_ECHO_OFF, c"Password: "),
+            Ok("hunter2".into())
+        );
+        assert_eq!(conversation.failure("wrong".into()), "wrong");
+        say(&mut conversation, PAM_ERROR_MSG, c"locked for 10 minutes").unwrap();
+        assert_eq!(
+            conversation.failure("wrong".into()),
+            "locked for 10 minutes"
+        );
+    }
+
+    #[test]
+    fn an_abandoned_check_gets_no_password() {
+        let (mut conversation, events) = conversation();
+        drop(events);
+        let answer = say(&mut conversation, PAM_PROMPT_ECHO_OFF, c"Password: ");
+        assert_eq!(answer, Err(PAM_CONV_ERR));
+    }
+
+    #[test]
+    fn a_check_ends_with_its_result() {
+        let events = check(
+            "koon-definitely-missing".into(),
+            "koon-nobody".into(),
+            Secret::new("x"),
+        );
+        let events: Vec<_> = futures::executor::block_on(events.collect());
+        assert!(
+            matches!(events.last(), Some(Progress::Done(Err(_)))),
+            "{events:?}"
+        );
     }
 
     #[test]

@@ -102,7 +102,9 @@ timeout_ms = 1500
 step = 5
 
 [lock]
-# PAM service used by koon-lock (/etc/pam.d/koon-lock; falls back to "login")
+# PAM service used by koon-lock (/etc/pam.d/koon-lock; falls back to "login").
+# Fedora with fingerprint login: "password-auth" checks the password without
+# waiting for the reader first.
 pam_service = "koon-lock"
 # Background image; empty = $KOON_WALLPAPER, then the Kōon gradient
 wallpaper = ""

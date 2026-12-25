@@ -153,7 +153,7 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   GPL-3.0-only and must not leak into every binary.
 - Never block `update()`: system queries are `async` (tokio — iced is built
   with the `tokio` feature) and go through `Task::perform`. Blocking work
-  (PAM, greetd socket) runs in `tokio::task::spawn_blocking`. The only sync
+  (greetd socket) runs in `tokio::task::spawn_blocking`. The only sync
   spawn is `launch::spawn_shell`, which returns immediately.
 - Launch processes via `koon_core::launch` (detached, no zombies).
 - Messages for iced_layershell need `#[to_layer_message]` **above**
@@ -235,7 +235,13 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   `field_padding` in the settings' `pages.rs`). Content that loads late must
   reserve its space, so nothing moves under the pointer.
 - koon-lock: `#[to_session_message]`; unlock only via `Task::done(Message::UnLock)`
-  after a successful PAM check. Never unlock on errors.
+  after a successful PAM check. Never unlock on errors, nor on the result of
+  a check that was given up (`Lock::attempt`). `pam::check` runs PAM in a
+  plain thread: a module can block for long, and a tokio blocking task would
+  keep the process from ending. Escape gives a check up only after `SLOW`,
+  else it would skip PAM's delay after wrong passwords.
+- Whoever fails to lock says so with `session::alert_not_locked`; koon-lock
+  does it for itself.
 - D-Bus: zbus **5** (kept at one major version with the rest of the tree);
   use `dbus::system_bus` / `dbus::session_bus` and the uncached
   `dbus::proxy` / `property` / `set_property` helpers rather than new
