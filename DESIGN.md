@@ -18,9 +18,12 @@ All colors MUST come from semantic tokens. No hardcoded hex values inside compon
 | `surface-hover` | `rgba(255, 255, 255, 0.11)` | Hover state for interactive items |
 | `surface-pressed` | `rgba(255, 255, 255, 0.16)` | Active/pressed feedback |
 | `border-subtle` | `rgba(255, 255, 255, 0.09)` | 1px inner hairline on surfaces and cards |
+| `border-glass` | `rgba(255, 255, 255, 0.13)` | Rim of glass surfaces (panel edge, dock, launcher, popovers) |
+| `edge-light` | `rgba(255, 255, 255, 0.40)` | 1px lit line along the top of a floating glass surface, faded out towards the corners |
 | `border-strong` | `rgba(255, 255, 255, 0.18)` | Focused input, selected item ring |
 | `text-primary` | `#F4F5F8` | Primary labels, clock, headings |
 | `text-secondary` | `#B0B6C6` | Secondary metadata, inactive icons, hints |
+| `text-glass` | `rgba(244, 245, 248, 0.82)` | Secondary text right on the panel's glass or on a tinted selection (4.5:1 even over a white wallpaper) |
 | `text-muted` | `#747B8E` | Disabled states, timestamps |
 | `accent-primary` | `dynamic` (fallback: `#8AB4F8` or user preset) | Resolved at runtime: wallpaper palette ->        `shell.toml` user accent -> fallback |
 | `accent-on-primary` | `auto` (contrast >= 4.5:1) | Text/icon color drawn on top of `accent-primary` |
@@ -29,6 +32,13 @@ All colors MUST come from semantic tokens. No hardcoded hex values inside compon
 | `accent-warning` | `#FDD663` | Warnings, thermal/power alerts |
 
 *Rule:* Accent tokens should stay overridable by the user's wallpaper/theme engine later, so components must not assume blue directly.
+
+### Glass material
+Panel, dock, launcher, lock card and popovers are made of the same material (`theme::glass`, `widgets::glass`):
+- **Body:** `surface-base` / `surface-elevated` with 5% of the accent mixed in, lit from above: a vertical gradient that is 7% lighter at the top (3% on the panel, which has text there). Only the colour changes, never the opacity.
+- **Rim:** 1px `border-glass`; floating cards add the `edge-light` line on top.
+- **Shadow** (surfaces with room around the card, none in light mode): launcher `0 16px 48px` at 55%, dock `0 4px 16px` at 36%.
+- **One accent moment per surface:** in the launcher that is the search field's glow and the selected row. Tabs, tiles and keycaps stay neutral.
 
 ## 3. Typography
 - **UI Font:** `Inter` (fallback: `Cantarell`, `Noto Sans`, sans-serif)
@@ -50,7 +60,7 @@ All colors MUST come from semantic tokens. No hardcoded hex values inside compon
 - **Component Heights & Exclusive Zones:**
   - `koon-panel`: height `34px`, Wayland layer-shell `exclusive-zone = 34` (plus top margin if floating).
   - `koon-dock`: icon size `42px`, container padding `6px 8px` (`54px` visual height). `exclusive-zone` **MUST** equal `visual_height + bottom_margin` (or explicitly use auto-hide when windows maximize — never overlap maximized window text/scrollbars by default).
-  - `koon-launcher`: width `600px`, max height `480px`, centered vertically at ~28% from top.
+  - `koon-launcher`: width `600px`, max height `480px`, centered vertically at ~28% from top. Search field `52px` with `text-xl` input, rows `48px` with `36px` icon tiles, section headings `24px`, footer strip `36px`. Everything sits `8px` inside the card, so inner corners are `radius-md` (18 = 10 + 8). Backdrop dim: 26%.
   - `koon-notify`: card width `340px`, gap between cards `8px`, top-right offset `12px` below panel.
   - `koon-polkit-agent`: dialog width `420px`, modal centered.
 - **Touch/Click Targets:** Minimum interactive area `28px × 28px` in the panel and `36px × 36px` in settings/dialogs.
@@ -59,6 +69,7 @@ All colors MUST come from semantic tokens. No hardcoded hex values inside compon
 Inner radius = `outer_radius - padding` (minimum `4px`).
 
 - `radius-sm`: `6px` — small chips, tooltips, inline buttons
+- `radius-tile`: `8px` — tiles behind app icons
 - `radius-md`: `10px` — list rows, inputs, icon hover backgrounds
 - `radius-lg`: `14px` — popovers, notification cards, dialog inner cards
 - `radius-xl`: `18px` — `koon-dock`, `koon-launcher`, `koon-polkit-agent` outer shell

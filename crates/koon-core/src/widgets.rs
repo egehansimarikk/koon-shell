@@ -112,6 +112,27 @@ pub fn thin_scrollbar() -> widget::scrollable::Direction {
     )
 }
 
+/// The light along the top edge of a glass surface with corners of `radius`;
+/// lay it over the card in a `stack!`.
+pub fn edge_light<'a, M: 'a>(radius: f32) -> Element<'a, M> {
+    let line = Space::new().width(Length::Fill).height(Length::Fixed(1.0));
+    container(container(line).style(theme::edge_light))
+        .padding([0.0, radius])
+        .into()
+}
+
+/// A floating glass `card` ([`theme::shell_card`]) with its lit edge and a
+/// `shadow` ([`theme::launcher_shadow`], [`theme::dock_shadow`]). The shadow
+/// needs room in the layer surface around the card.
+pub fn glass<'a, M: 'a>(
+    card: impl Into<Element<'a, M>>,
+    shadow: fn(&iced::Theme) -> container::Style,
+) -> Element<'a, M> {
+    container(stack![card.into(), edge_light(metrics::RADIUS_XL)])
+        .style(shadow)
+        .into()
+}
+
 /// Elevated card around `content` (popovers, menus, the drawer).
 pub fn popover_card<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> container::Container<'a, M> {
     container(content).style(theme::popover_card)

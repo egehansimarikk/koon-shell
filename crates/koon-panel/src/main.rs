@@ -746,7 +746,7 @@ impl Panel {
                 .now
                 .format_localized(&panel.date_format, self.locale)
                 .to_string();
-            center = center.push(text(date).font(MEDIUM).color(palette::TEXT_SECONDARY));
+            center = center.push(text(date).font(MEDIUM).color(palette::TEXT_GLASS));
         }
         let time = self.now.format(&panel.clock_format).to_string();
         let center = center.push(widgets::tabular(&time, TEXT_SIZE, SEMIBOLD, palette::TEXT));
@@ -781,11 +781,13 @@ impl Panel {
         .padding([0.0, metrics::SPACE_1])
         .height(Length::Fill);
 
-        container(bar)
+        let bar = container(bar)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::panel_bar)
-            .into()
+            .style(theme::panel_bar);
+        let line = Space::new().width(Length::Fill).height(Length::Fixed(1.0));
+        let edge = container(container(line).style(theme::panel_edge)).align_bottom(Length::Fill);
+        stack![bar, edge].into()
     }
 
     /// A hover-animated button of the bar that dips when pressed. `active`
@@ -798,12 +800,13 @@ impl Panel {
         on_press: Message,
     ) -> Element<'a, Message> {
         let hover = self.hover.get(&module).map_or(0.0, Tween::value);
+        let raised = module == Module::System;
         anim::press(
             mouse_area(
                 button(container(content).center_y(Length::Fill))
                     .height(Length::Fixed(metrics::TARGET_PANEL))
                     .padding([0.0, metrics::SPACE_2])
-                    .style(theme::capsule(hover, active))
+                    .style(theme::capsule(raised, hover, active))
                     .on_press(on_press),
             )
             .on_enter(Message::Hover(module, true))
@@ -872,7 +875,7 @@ impl Panel {
         let (label, color) = match active {
             Some(w) if !w.title.is_empty() => (truncate(&w.title, TITLE_MAX_CHARS), palette::TEXT),
             Some(w) => (w.app_id.clone(), palette::TEXT),
-            None => (strings::DESKTOP.to_string(), palette::TEXT_MUTED),
+            None => (strings::DESKTOP.to_string(), palette::TEXT_GLASS),
         };
         container(
             text(label)
@@ -1005,8 +1008,14 @@ impl Panel {
                 .spacing(metrics::SPACE_1)
                 .align_y(Alignment::Center);
             if panel.show_battery_percent {
+                // The icon says "charging"; only a low level colours the text.
+                let text_color = if battery.charging {
+                    palette::TEXT
+                } else {
+                    color
+                };
                 let label = format!("{}%", battery.percent);
-                item = item.push(widgets::tabular(&label, TEXT_SIZE, MEDIUM, color));
+                item = item.push(widgets::tabular(&label, TEXT_SIZE, MEDIUM, text_color));
             }
             items.push(item.into());
         }

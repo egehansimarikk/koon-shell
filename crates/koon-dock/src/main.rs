@@ -44,7 +44,7 @@ use koon_core::dock_pins;
 use koon_core::icons::{self, IconHandle, symbolic};
 use koon_core::theme::{self, metrics, palette};
 use koon_core::toplevel::{self, Toplevel, ToplevelControl, ToplevelEvent};
-use koon_core::widgets::{MEDIUM, truncate};
+use koon_core::widgets::{self, MEDIUM, truncate};
 
 use layout::{
     BOTTOM_GAP, CARD_PAD_X, CARD_PAD_Y, CELL_GAP, CELL_PAD, DIVIDER, EDGE, Input, Layout, MENU_GAP,
@@ -1036,19 +1036,20 @@ impl Dock {
         let a = &self.apps_anim;
         let glyph = icons::symbolic(
             symbolic::APPS,
-            (layout.icon * 0.52).round(),
+            (layout.icon * 0.42).round(),
             theme::dock_launcher_glyph(a.hover.value()),
         );
+        // As large as the artwork of most app icons, which leave a margin.
+        let tile = container(glyph)
+            .center(Length::Fixed((layout.icon * 0.88).round()))
+            .style(theme::dock_launcher_tile(a.hover.value()));
         let apps = mouse_area(
-            button(self.raised(
-                container(glyph).center(Length::Fixed(layout.icon)).into(),
-                a,
-            ))
-            .padding(CELL_PAD)
-            .width(Length::Fixed(cell))
-            .height(Length::Fixed(cell))
-            .style(theme::dock_cell(self.cell_hover(a), 0.0))
-            .on_press(Message::OpenLauncher),
+            button(self.raised(container(tile).center(Length::Fixed(layout.icon)).into(), a))
+                .padding(CELL_PAD)
+                .width(Length::Fixed(cell))
+                .height(Length::Fixed(cell))
+                .style(theme::dock_cell(self.cell_hover(a), 0.0))
+                .on_press(Message::OpenLauncher),
         )
         .on_enter(Message::AppsHover(true))
         .on_exit(Message::AppsHover(false));
@@ -1061,7 +1062,8 @@ impl Dock {
             .padding([CARD_PAD_Y, CARD_PAD_X])
             .width(Length::Fixed(layout.card_width()))
             .height(Length::Fixed(layout.card_height()))
-            .style(theme::dock_card);
+            .style(theme::shell_card);
+        let card = widgets::glass(card, theme::dock_shadow);
         // The whole card tracks the pointer so the wave keeps rolling over
         // gaps and dividers; it only settles once the pointer leaves.
         mouse_area(card)

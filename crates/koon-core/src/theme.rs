@@ -81,6 +81,10 @@ pub mod palette {
     pub const PRESSED: Color = hex(0xffffff, 0.16);
     /// `border-subtle`: the hairline on surfaces and cards.
     pub const BORDER: Color = hex(0xffffff, 0.09);
+    /// `border-glass`: the rim of the glass surfaces ([`super::glass`]).
+    pub const BORDER_GLASS: Color = hex(0xffffff, 0.13);
+    /// `edge-light`: the lit line along the top of a glass surface.
+    pub const EDGE_LIGHT: Color = hex(0xffffff, 0.40);
     /// `border-strong`: focused inputs, the ring of a selected item.
     pub const BORDER_STRONG: Color = hex(0xffffff, 0.18);
 
@@ -88,6 +92,9 @@ pub mod palette {
     pub const TEXT: Color = hex(0xf4f5f8, 1.0);
     /// `text-secondary`: metadata, inactive icons, hints.
     pub const TEXT_SECONDARY: Color = hex(0xb0b6c6, 1.0);
+    /// `text-glass`: secondary text right on the panel's glass or on a tinted
+    /// selection, where whatever shines through eats into the contrast.
+    pub const TEXT_GLASS: Color = hex(0xf4f5f8, 0.82);
     /// `text-muted`: disabled states, timestamps.
     pub const TEXT_MUTED: Color = hex(0x747b8e, 1.0);
 
@@ -206,6 +213,8 @@ pub mod metrics {
 
     /// Small chips, tooltips, inline buttons.
     pub const RADIUS_SM: f32 = 6.0;
+    /// Tiles behind app icons (launcher rows).
+    pub const RADIUS_TILE: f32 = 8.0;
     /// List rows, inputs, icon hover backgrounds, buttons.
     pub const RADIUS_MD: f32 = 10.0;
     /// Popovers, notification cards, cards inside dialogs.
@@ -549,29 +558,125 @@ fn hover_mix(base: Color, amount: f32) -> Color {
 
 const NOTHING: Color = hex(0xffffff, 0.0);
 
+/// Direction of a gradient from top to bottom / from left to right.
+const DOWN: Radians = Radians(std::f32::consts::PI);
+const RIGHT: Radians = Radians(std::f32::consts::FRAC_PI_2);
+
+fn blend(angle: Radians, from: Color, to: Color) -> Background {
+    gradient::Linear::new(angle)
+        .add_stop(0.0, from)
+        .add_stop(1.0, to)
+        .into()
+}
+
+/// The body of a glass surface: `base` with a breath of the accent, lit
+/// from above. Only the colour changes, never the alpha, so text keeps the
+/// contrast the opacity setting promises.
+fn glass_body(base: Color, lift: f32) -> (Color, Color) {
+    /// Share of the accent in the tint.
+    const TINT: f32 = 0.05;
+    let tinted = palette::alpha(lerp_color(base, accent(), TINT), base.a);
+    (lighten(tinted, lift), tinted)
+}
+
+/// White at the top edge of cards. The panel gets less: it has text right
+/// there, and often a bright sky behind it.
+const LIFT_CARD: f32 = 0.07;
+const LIFT_PANEL: f32 = 0.03;
+
+/// The material of every Kōon surface: a lit, tinted body and a rim.
+/// [`edge_light`] along the top completes it (`widgets::glass`).
+fn glass(base: Color, radius: f32) -> container::Style {
+    let (top, bottom) = glass_body(base, LIFT_CARD);
+    container::Style {
+        background: Some(blend(DOWN, top, bottom)),
+        text_color: Some(TEXT),
+        // One colour all around, so it is mixed with the middle of the body.
+        border: border(over(BORDER_GLASS, lerp_color(top, bottom, 0.5)), radius),
+        ..container::Style::default()
+    }
+}
+
+/// A shadow or glow `drop` px below its quad. None in light mode: the
+/// software renderer would draw it beneath translucent fills too.
+fn shadow(color: Color, drop: f32, blur: f32) -> Shadow {
+    if crate::anim::light() {
+        return Shadow::default();
+    }
+    Shadow {
+        color,
+        offset: Vector::new(0.0, drop),
+        blur_radius: blur,
+    }
+}
+
+/// A shadow on a quad of its own: iced draws none for gradient fills.
+fn cast_shadow(strength: f32, drop: f32, blur: f32) -> container::Style {
+    container::Style {
+        border: no_border(RADIUS_XL),
+        shadow: shadow(hex(0x000000, strength), drop, blur),
+        ..container::Style::default()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Surfaces
 // ---------------------------------------------------------------------------
 
-/// The top panel's strip: `surface-base`, edge to edge.
+/// The top panel's strip: the glass of the dock and launcher, edge to edge,
+/// so without a rim ([`panel_edge`] closes it off at the bottom).
 pub fn panel_bar(_theme: &Theme) -> container::Style {
+    let (top, bottom) = glass_body(surface_base(), LIFT_PANEL);
     container::Style {
-        background: Some(Background::Color(surface_base())),
+        background: Some(blend(DOWN, top, bottom)),
         text_color: Some(TEXT),
         ..container::Style::default()
     }
 }
 
-/// Outer shell of the large blurred surfaces (launcher, lock card):
-/// `surface-base` with a hairline.
-pub fn shell_card(_theme: &Theme) -> container::Style {
-    filled(surface_base(), BORDER, RADIUS_XL).grouped()
+/// The panel's lower edge (use on a 1 px tall container).
+pub fn panel_edge(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(BORDER_GLASS)),
+        ..container::Style::default()
+    }
 }
 
-/// Popovers, menus, drawers and toasts: `surface-elevated` with a hairline.
+/// Outer shell of the large blurred surfaces (launcher, dock, lock card):
+/// `surface-base` glass.
+pub fn shell_card(_theme: &Theme) -> container::Style {
+    glass(surface_base(), RADIUS_XL).grouped()
+}
+
+/// Shadow of the launcher, which floats above everything.
+pub fn launcher_shadow(_theme: &Theme) -> container::Style {
+    cast_shadow(0.55, 16.0, 48.0)
+}
+
+/// Shadow of the dock, which hovers just above the wallpaper.
+pub fn dock_shadow(_theme: &Theme) -> container::Style {
+    cast_shadow(0.36, 4.0, 16.0)
+}
+
+/// Light caught by the top edge of a glass surface: brightest in the middle,
+/// gone where the corners begin (use on a 1 px tall container).
+pub fn edge_light(_theme: &Theme) -> container::Style {
+    let light = gradient::Linear::new(RIGHT)
+        .add_stop(0.0, NOTHING)
+        .add_stop(0.25, EDGE_LIGHT)
+        .add_stop(0.75, EDGE_LIGHT)
+        .add_stop(1.0, NOTHING);
+    container::Style {
+        background: Some(light.into()),
+        ..container::Style::default()
+    }
+    .grouped()
+}
+
+/// Popovers, menus, drawers and toasts: `surface-elevated` glass.
 /// No shadow: their surfaces are exactly as large as the card.
 pub fn popover_card(_theme: &Theme) -> container::Style {
-    filled(surface_elevated(), BORDER, RADIUS_LG).grouped()
+    glass(surface_elevated(), RADIUS_LG).grouped()
 }
 
 /// Modal dialog (`koon-polkit-agent`): the popover surface with the outer
@@ -812,18 +917,18 @@ pub fn thumbnail(selected: bool) -> impl Fn(&Theme, button::Status) -> button::S
     }
 }
 
-/// Tab or segment of a segmented control (`active` 0..1, a tween): accent
-/// tint and accent label when active.
+/// Tab or segment of a segmented control (`active` 0..1, a tween). Neutral:
+/// the accent belongs to the selection below it.
 pub fn tab_pill(active: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let a = active.clamp(0.0, 1.0);
         button::Style {
             background: Some(Background::Color(lerp_color(
                 state_fill(status, NOTHING),
-                accent_soft(),
+                PRESSED,
                 a,
             ))),
-            text_color: lerp_color(TEXT_SECONDARY, accent(), a),
+            text_color: lerp_color(TEXT_SECONDARY, TEXT, a),
             border: no_border(RADIUS_PILL),
             ..button::Style::default()
         }
@@ -1095,10 +1200,12 @@ pub fn badge(_theme: &Theme) -> container::Style {
     style.grouped()
 }
 
-/// Keyboard-key chip (`Enter`, `Tab`, `Esc`).
+/// Keyboard-key chip (`Enter`, `Tab`, `Esc`): a raised cap with a hard
+/// lower edge.
 pub fn kbd(_theme: &Theme) -> container::Style {
-    let mut style = filled(INTERACTIVE, BORDER, RADIUS_SM);
-    style.text_color = Some(TEXT_SECONDARY);
+    let mut style = filled(HOVER, BORDER_GLASS, RADIUS_SM);
+    style.text_color = Some(TEXT);
+    style.shadow = shadow(hex(0x000000, 0.40), 1.0, 0.0);
     style.grouped()
 }
 
@@ -1209,12 +1316,17 @@ pub fn glass_button_icon(armed: f32) -> Color {
 
 /// Panel module. `hover` (0..1) fades in the fill; `active` (0..1, a tween)
 /// blends in the accent tint of a module whose popover is open.
-pub fn capsule(hover: f32, active: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
+/// `raised` ones have a fill at rest too.
+pub fn capsule(
+    raised: bool,
+    hover: f32,
+    active: f32,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let rest = if matches!(status, button::Status::Pressed) {
             PRESSED
         } else {
-            hover_mix(NOTHING, hover)
+            hover_mix(if raised { INTERACTIVE } else { NOTHING }, hover)
         };
         button::Style {
             background: Some(Background::Color(lerp_color(
@@ -1256,33 +1368,99 @@ pub fn workspace_indicator(_theme: &Theme) -> container::Style {
 // Launcher
 // ---------------------------------------------------------------------------
 
-/// Launcher result row: transparent (the moving highlight sits beneath it)
-/// with a faint hover.
+/// The launcher's search field: a raised well with an accent rim and a soft
+/// glow. It always has the keyboard focus, so there is no unfocused look.
+pub fn launcher_search(_theme: &Theme) -> container::Style {
+    let mut style = filled(
+        INTERACTIVE,
+        palette::alpha(accent(), 0.55),
+        concentric(RADIUS_XL, metrics::SPACE_2),
+    );
+    style.shadow = shadow(palette::alpha(accent(), 0.30), 0.0, 8.0);
+    style
+}
+
+/// Text of the [`launcher_search`] field.
+pub fn launcher_input(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    text_input::Style {
+        placeholder: palette::alpha(TEXT_SECONDARY, 0.85),
+        ..bare_input(theme, status)
+    }
+}
+
+/// Launcher result row: transparent, because the moving highlight beneath it
+/// already follows the pointer.
 pub fn result_row(theme: &Theme, status: button::Status) -> button::Style {
     let mut style = ghost_button(theme, status);
-    if matches!(status, button::Status::Hovered) {
-        style.background = Some(Background::Color(gf(INTERACTIVE)));
+    if !matches!(status, button::Status::Pressed) {
+        style.background = None;
     }
     style
 }
 
-/// The sliding selection highlight behind launcher rows.
+/// The sliding selection behind launcher rows: a tinted pill, strongest
+/// where [`selection_edge`] marks it.
 pub fn selection_highlight(_theme: &Theme) -> container::Style {
+    let tint = |a| palette::alpha(accent(), a);
     container::Style {
-        background: Some(Background::Color(accent_soft())),
-        border: no_border(RADIUS_MD),
+        background: Some(blend(RIGHT, tint(0.30), tint(0.14))),
+        border: border(
+            over(INTERACTIVE, tint(0.24)),
+            concentric(RADIUS_XL, metrics::SPACE_2),
+        ),
         ..container::Style::default()
     }
-    .grouped()
+}
+
+/// The accent mark on the left of the selection.
+pub fn selection_edge(theme: &Theme) -> container::Style {
+    status_dot(accent())(theme)
+}
+
+/// Tile behind an app icon in the launcher.
+pub fn app_tile(_theme: &Theme) -> container::Style {
+    filled(INTERACTIVE, BORDER, TILE_RADIUS)
+}
+
+/// [`app_tile`] of an action drawn by us, tinted with its `color` unless
+/// that is just the text colour.
+pub fn action_tile(color: Color) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        if color == TEXT {
+            return app_tile(theme);
+        }
+        filled(
+            palette::alpha(color, 0.16),
+            palette::alpha(color, 0.12),
+            TILE_RADIUS,
+        )
+    }
+}
+
+/// Between the row's corners and those of typical app icons.
+const TILE_RADIUS: f32 = metrics::RADIUS_TILE;
+
+/// The launcher's footer: a darker strip set into the bottom of the card,
+/// inside its 1 px rim.
+pub fn launcher_footer(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(hex(0x000000, 0.16))),
+        border: Border {
+            radius: Radius::default().bottom(RADIUS_XL - 1.0),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Dock
 // ---------------------------------------------------------------------------
 
-/// The floating dock.
-pub fn dock_card(_theme: &Theme) -> container::Style {
-    filled(surface_base(), BORDER, RADIUS_XL)
+/// Tile behind the dock's "all apps" glyph, so it weighs as much as the app
+/// icons beside it.
+pub fn dock_launcher_tile(hover: f32) -> impl Fn(&Theme) -> container::Style {
+    move |_| filled(hover_mix(INTERACTIVE, hover), BORDER, RADIUS_MD)
 }
 
 /// Dock icon cell: hover fill and a short accent flash when `flash` > 0.
@@ -1300,7 +1478,7 @@ pub fn dock_cell(hover: f32, flash: f32) -> impl Fn(&Theme, button::Status) -> b
                 flash.clamp(0.0, 1.0),
             ))),
             text_color: TEXT,
-            border: no_border(concentric(RADIUS_XL, 6.0)),
+            border: no_border(concentric(RADIUS_XL, metrics::SPACE_1)),
             ..button::Style::default()
         }
     }
@@ -1358,7 +1536,9 @@ pub fn toast(critical: bool) -> impl Fn(&Theme) -> container::Style {
 #[cfg(test)]
 mod tests {
     use super::palette::{self, resolve, setting};
-    use super::{contrast, hex, legible_accent, metrics, over, readable_on};
+    use super::{
+        LIFT_PANEL, contrast, glass_body, hex, legible_accent, metrics, over, readable_on,
+    };
     use crate::config::Accent;
 
     fn colour_cube() -> impl Iterator<Item = u32> {
@@ -1419,6 +1599,19 @@ mod tests {
         assert!(edge.a >= surface.a && edge.r > surface.r);
         assert_eq!(over(palette::DANGER, surface), palette::DANGER);
         assert_eq!(over(hex(0xffffff, 0.0), surface).a, surface.a);
+    }
+
+    #[test]
+    fn panel_text_is_readable_over_a_white_wallpaper() {
+        let alpha = crate::config::GLASS_OPACITY_DEFAULT;
+        let (top, bottom) = glass_body(hex(0x121216, alpha), LIFT_PANEL);
+        for glass in [top, bottom] {
+            let shown = over(glass, iced::Color::WHITE);
+            for text in [palette::TEXT, palette::TEXT_GLASS] {
+                let ratio = contrast(over(text, shown), shown);
+                assert!(ratio >= 4.5, "{ratio}");
+            }
+        }
     }
 
     #[test]

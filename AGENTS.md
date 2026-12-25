@@ -126,6 +126,11 @@ unmaintained `users` crate. `koon_core::pam` binds the few functions needed.
   accent, opacity and blur are user settings: call the functions at draw
   time, never cache them. If you change the palette, update the colours in
   `assets/wayfire/wayfire.ini` and `assets/kitty/kitty.conf` too.
+- Large shell surfaces are one material: `theme::shell_card` / `panel_bar` /
+  `popover_card` (tinted, lit gradient) and `widgets::glass(card, shadow)`
+  for floating cards (lit top edge + shadow). iced draws no shadow for a
+  gradient fill, hence the separate quad. Check changes over a colourful
+  *and* a near-white wallpaper.
 - Text uses `Font::DEFAULT` / `widgets::{MEDIUM, SEMIBOLD}` /
   `Font::MONOSPACE`; `koon_core::fonts` (called by `theme::apply`) maps them
   to Inter and JetBrains Mono. Numbers that change in place go through
