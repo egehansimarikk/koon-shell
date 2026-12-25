@@ -139,17 +139,27 @@ impl std::fmt::Debug for Secret {
 /// Data shared with the conversation callback.
 struct Conversation {
     password: CString,
-    /// Info/error texts PAM wants shown (e.g. "account locked for 10 min")
-    /// since it last asked for the password.
+    /// Info/error texts PAM wants shown since it last asked for the password.
     messages: Vec<String>,
+    /// Its notice that the account is locked, whenever that came: the
+    /// password makes no difference then.
+    locked: Option<String>,
     progress: UnboundedSender<Progress>,
 }
 
 impl Conversation {
     /// What to tell the user after a failure PAM itself calls `generic`.
     fn failure(&self, generic: String) -> String {
-        self.messages.last().cloned().unwrap_or(generic)
+        let reason = self.locked.as_ref().or(self.messages.last());
+        reason.cloned().unwrap_or(generic)
     }
+}
+
+/// Does `text` say that the account is locked ("The account is locked due to 3
+/// failed logins.")? Always English: we never call `setlocale`.
+fn is_lockout(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|word| word.eq_ignore_ascii_case("locked"))
 }
 
 /// What [`check`] reports.
@@ -206,6 +216,9 @@ unsafe extern "C" fn converse(
                         let _ = conv
                             .progress
                             .unbounded_send(Progress::Message(text.clone()));
+                        if is_lockout(&text) {
+                            conv.locked = Some(text.clone());
+                        }
                         conv.messages.push(text);
                     }
                 }
@@ -279,6 +292,7 @@ fn authenticate(
     let mut conversation = Box::new(Conversation {
         password: password_c,
         messages: Vec::new(),
+        locked: None,
         progress,
     });
     let conv = PamConv {
@@ -419,6 +433,7 @@ mod tests {
         let conversation = Conversation {
             password: c"hunter2".into(),
             messages: Vec::new(),
+            locked: None,
             progress,
         };
         (conversation, events)
@@ -448,6 +463,30 @@ mod tests {
             conversation.failure("wrong".into()),
             "locked for 10 minutes"
         );
+    }
+
+    /// `pam_faillock preauth` says so before the password is asked for, and
+    /// how long it lasts after that.
+    #[test]
+    fn a_locked_account_explains_the_failure() {
+        let (mut conversation, _events) = conversation();
+        let locked = "The account is locked due to 3 failed logins.";
+        say(
+            &mut conversation,
+            PAM_TEXT_INFO,
+            c"The account is locked due to 3 failed logins.",
+        )
+        .unwrap();
+        say(
+            &mut conversation,
+            PAM_TEXT_INFO,
+            c"(10 minutes left to unlock)",
+        )
+        .unwrap();
+        assert_eq!(conversation.failure("wrong".into()), locked);
+        say(&mut conversation, PAM_TEXT_INFO, c"Touch the reader").unwrap();
+        say(&mut conversation, PAM_PROMPT_ECHO_OFF, c"Password: ").unwrap();
+        assert_eq!(conversation.failure("wrong".into()), locked);
     }
 
     #[test]
